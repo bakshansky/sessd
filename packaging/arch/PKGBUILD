@@ -142,4 +142,4 @@ package_sessd-tools() {
 		"$pkgdir/usr/share/licenses/sessd-tools/LICENSE-MIT"
 	install -Dm644 "$srcdir/sessd-$_srcver/LICENSE-APACHE" \
 		"$pkgdir/usr/share/licenses/sessd-tools/LICENSE-APACHE"
-}:wq
+}
