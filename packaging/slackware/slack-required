@@ -1,0 +1,10 @@
+binutils
+flex
+icu4c
+jansson
+kernel-headers
+meson
+ninja
+pkg-config
+sqlite
+util-linux

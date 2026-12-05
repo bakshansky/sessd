@@ -1,0 +1,181 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# D6: fill the filesystem, verify disk-full degradation, PAM spooling, and
+# recovery after freeing space. A small tmpfs keeps the disk-full path from
+# filling the real disk, so we need a mount namespace and skip when one is
+# unavailable rather than risk the host filesystem.
+set -eu
+
+SESSD=${1:?usage: chaos_disk_full.sh SESSD PAM_MODULE PAM_HARNESS CALL}
+PAM_MODULE=${2:?}
+PAM_HARNESS=${3:?}
+CALL=${4:?}
+SPOOL=/var/lib/sessd/spool
+PAM_SERVICE=/etc/pam.d/sessd-disk-full
+TMP=$(mktemp -d /tmp/sessd-chaos-full.XXXXXX)
+DAEMON_PID=""
+PAM_BACKUP=""
+MOUNTED=0
+
+fail() {
+	echo "chaos-disk-full: $*" >&2
+	[ -f "$TMP/daemon.err" ] && tail -40 "$TMP/daemon.err" >&2
+	exit 1
+}
+
+cleanup() {
+	[ -n "$DAEMON_PID" ] && kill -TERM "$DAEMON_PID" 2>/dev/null || true
+	if [ -n "$PAM_BACKUP" ] && [ -f "$PAM_BACKUP" ]; then
+		cp "$PAM_BACKUP" "$PAM_SERVICE"
+	else
+		rm -f "$PAM_SERVICE"
+	fi
+	[ "$MOUNTED" -eq 1 ] && umount /var/lib/sessd 2>/dev/null || true
+	rm -rf "$TMP" 2>/dev/null || true
+}
+trap cleanup 0 1 2 15
+
+[ "$(id -u)" -eq 0 ] || {
+	echo "chaos-disk-full: SKIP requires root"
+	exit 0
+}
+if [ "${SESSD_CHAOS_TEST:-0}" != 1 ]; then
+	echo "chaos-disk-full: SKIP requires SESSD_CHAOS_TEST=1 (rootful integration)"
+	exit 0
+fi
+install -d -m 750 /var/lib/sessd
+if [ "${SESSD_DISK_FULL_INNER:-0}" != 1 ]; then
+	if ! command -v unshare >/dev/null 2>&1 || ! unshare -m true 2>/dev/null; then
+		echo "chaos-disk-full: SKIP mount namespace unavailable"
+		exit 0
+	fi
+	SESSD_DISK_FULL_INNER=1 unshare -m "$0" "$SESSD" "$PAM_MODULE" "$PAM_HARNESS" "$CALL"
+	exit $?
+fi
+if ! mount -t tmpfs -o size=2M tmpfs /var/lib/sessd 2>/dev/null; then
+	echo "chaos-disk-full: SKIP tmpfs mount is not permitted"
+	exit 0
+fi
+MOUNTED=1
+install -d -m 700 "$SPOOL"
+rm -f "$SPOOL"/*.json "$SPOOL"/*.state
+cat >"$TMP/sessd.conf" <<CONF
+[general]
+db_path = /var/lib/sessd/history.db
+socket_path = $TMP/io.sessd
+live_state = disabled
+log_level = debug
+CONF
+
+start_daemon() {
+	"$SESSD" --foreground --config "$TMP/sessd.conf" >"$TMP/daemon.out" 2>"$TMP/daemon.err" &
+	DAEMON_PID=$!
+	i=0
+	while [ "$i" -lt 100 ]; do
+		[ -S "$TMP/io.sessd" ] && return 0
+		sleep 0.1
+		i=$((i + 1))
+	done
+	return 1
+}
+
+stop_daemon() {
+	[ -n "$DAEMON_PID" ] || return 0
+	kill -TERM "$DAEMON_PID" 2>/dev/null || true
+	wait "$DAEMON_PID" 2>/dev/null || true
+	DAEMON_PID=""
+}
+
+call_json() {
+	python3 "$CALL" "$TMP/io.sessd" "$1" "$2"
+}
+
+start_daemon || fail "daemon did not start"
+i=1
+while [ "$i" -le 10 ]; do
+	call_json io.sessd.LoginConfirmed \
+		"{\"event_id\":\"full-$i\",\"user\":\"disk\",\"tty\":\"pts/$i\",\"service\":\"disk\"}" \
+		>/dev/null || fail "login $i failed"
+	i=$((i + 1))
+done
+
+# Fill the two-megabyte tmpfs on purpose. The DB and WAL are already there, so
+# the next write hit SQLITE_FULL instead of quietly succeeding on free space.
+dd if=/dev/zero of=/var/lib/sessd/fill bs=1k count=4096 >/dev/null 2>&1 || true
+df -h /var/lib/sessd | tail -1
+login=$(call_json io.sessd.LoginConfirmed '{"event_id":"full-blocked","user":"disk"}')
+echo "$login" | python3 -c '
+import json, sys
+assert json.load(sys.stdin).get("error") == "io.sessd.Error.DatabaseUnavailable"
+' || fail "write was not rejected on a full filesystem: $login"
+status=$(call_json io.sessd.Status '{}')
+echo "$status" | python3 -c '
+import json, sys
+p = json.load(sys.stdin)["parameters"]
+assert p["healthy"] is False, p
+assert p["db_ok"] is False, p
+assert p["db_degraded"] is True, p
+assert p["db_degraded_reason"] == "disk_full", p
+' || fail "Status did not report disk-full degradation: $status"
+
+# Free the filler before the PAM call: with a full filesystem the module cannot
+# write its fallback spool, and the test would fail for the wrong reason.
+rm -f /var/lib/sessd/fill
+install -d -m 755 /etc/pam.d
+if [ -f "$PAM_SERVICE" ]; then
+	PAM_BACKUP="$TMP/pam.orig"
+	cp "$PAM_SERVICE" "$PAM_BACKUP"
+fi
+cat >"$PAM_SERVICE" <<PAM
+account required pam_permit.so
+session optional $PAM_MODULE socket_path=$TMP/io.sessd spool_dir=$SPOOL timeout_ms=500
+PAM
+"$PAM_HARNESS" sessd-disk-full disk || fail "PAM login failed after freeing space"
+i=0
+while [ "$i" -lt 50 ]; do
+	[ -n "$(ls -A "$SPOOL"/ 2>/dev/null)" ] && break
+	sleep 0.1
+	i=$((i + 1))
+done
+[ -n "$(ls -A "$SPOOL"/ 2>/dev/null)" ] || fail "PAM did not spool an event"
+
+stop_daemon
+# The spool lives inside the tmpfs, so copy it out before unmounting or the
+# replay evidence disappear with the filesystem we are tearing down.
+mkdir -p "$TMP/spool-save"
+cp -a "$SPOOL"/. "$TMP/spool-save/"
+umount /var/lib/sessd
+MOUNTED=0
+install -d -m 700 "$SPOOL"
+rm -f "$SPOOL"/*.json "$SPOOL"/*.state
+cp -a "$TMP/spool-save"/. "$SPOOL"/
+
+start_daemon || fail "daemon did not restart on the underlying filesystem"
+status=$(call_json io.sessd.Status '{}')
+echo "$status" | python3 -c '
+import json, sys
+p = json.load(sys.stdin)["parameters"]
+assert p["db_ok"] is True, p
+assert p["db_degraded"] is False, p
+assert p["db_degraded_reason"] == "none", p
+assert p["healthy"] is True, p
+' || fail "Status did not recover after freeing space: $status"
+
+i=0
+while [ "$i" -lt 50 ]; do
+	[ -z "$(ls -A "$SPOOL"/ 2>/dev/null)" ] && break
+	sleep 0.1
+	i=$((i + 1))
+done
+last=$(call_json io.sessd.Last '{"user":"disk"}')
+echo "$last" | python3 -c '
+import json, sys
+sessions = json.load(sys.stdin)["parameters"]["sessions"]
+assert len(sessions) == 1, sessions
+assert sessions[0]["still_logged_in"] is False, sessions
+' || fail "PAM spool replay did not produce exactly one closed session: $last"
+
+stop_daemon
+echo "chaos-disk-full: all checks passed"

@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+* text=auto eol=lf
+
+*.c       text
+*.h       text
+*.md      text
+*.py      text eol=lf
+*.sh      text eol=lf
+*.yaml    text eol=lf
+*.yml     text eol=lf
+LICENSE*  text
+
+# Binary wtmp/lastlog fixtures wich carry raw CRLF and NUL bytes get rewritten
+# by git LF-normalization, breaking the checksum the tests compare.
+*.db      -text
+*.wtmp    -text
+*.btmp    -text
+*.lastlog -text
+*.state   -text
+*.gz      -text
+
+# Distribution packaging carries checksums and Gentoo Manifest entries for the
+# source tarball itself. Exclude it from the release tarball; the cross-build
+# file is kept in contrib/ so the tarball remains self-contained. The root
+# `debian` symlink points into packaging/, so it must be excluded as well.
+packaging/** export-ignore
+debian      export-ignore

@@ -1,0 +1,53 @@
+#!/sbin/openrc-run
+# shellcheck shell=sh
+# shellcheck disable=SC2034
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# sessd runs as the dedicated sessd account, never as root. The production
+# binary verifies geteuid and the effective capability set at startup, so a
+# misconfigured service file fail loudly instead of running with too much power.
+
+name="sessd"
+description="sessd session state daemon"
+command="/usr/sbin/sessd"
+command_args="--foreground --config /etc/sessd/sessd.conf"
+supervisor="supervise-daemon"
+# supervise-daemon reads command_user; --chuid is not a valid OpenRC option and
+# silently get ignored, leaving the daemon running as root.
+command_user="sessd:sessd"
+# The '^' prefix makes both capabilities ambient so they survive the setuid
+# transition to the sessd account. Effective-only capabilities would be lost.
+supervise_daemon_args="--capabilities ^cap_net_admin,^cap_sys_ptrace"
+# If the local OpenRC build lacks --capabilities, wrap the command with capsh:
+# command="/usr/bin/capsh"
+# command_args="--user=sessd --caps=cap_net_admin,cap_sys_ptrace+eip \
+# --addamb=cap_net_admin,cap_sys_ptrace --no-new-privs -- \
+# -c 'exec /usr/sbin/sessd --foreground --config /etc/sessd/sessd.conf'"
+pidfile="/run/sessd.pid"
+# The daemon drops to the sessd account, which cannot open a root-owned
+# /var/log/sessd.log. Send stdout/stderr to syslog instead, otherwise the
+# daemon lose its logging just because of the setuid transition.
+output_logger="logger -t sessd -p daemon.info"
+error_logger="logger -t sessd -p daemon.err"
+# Best-effort limits; systemd exposes the full sandbox and is recommended.
+rc_ulimit="-n 65536 -c 0"
+respawn_delay=5
+respawn_max=0
+
+depend() {
+	need localmount
+	after bootmisc
+	use net
+}
+
+start_pre() {
+	checkpath --directory --owner sessd:sessd --mode 0700 /var/lib/sessd
+	# Shared WAL: PAM writes as root, the sessd daemon reads/writes as group
+	# sessd. Setgid makes new spool files inherit the sessd group, otherwise a
+	# file created by PAM stay unreadable for the daemon.
+	checkpath --directory --owner root:sessd --mode 2770 /var/lib/sessd/spool
+	checkpath --directory --owner sessd:sessd --mode 0755 /run/sessd
+	# The shadow writer needs group utmp for wtmp/btmp when those files are
+	# group-writable. Add sessd to utmp with sysusers or usermod if required.
+}

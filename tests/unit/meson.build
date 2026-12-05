@@ -1,0 +1,353 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+test_log = executable(
+	'test-log',
+	'test_log.c',
+	include_directories: [sessd_source_inc, sessd_build_inc],
+	link_with: sessd_core,
+	dependencies: [dependency('threads')] + audit_link_deps,
+	c_args: audit_c_args,
+	link_args: ['-Wl,--wrap=vsyslog', '-Wl,--wrap=__vsyslog_chk', '-Wl,--wrap=syslog',
+							'-Wl,--wrap=__syslog_chk', '-Wl,--wrap=audit_open',
+							'-Wl,--wrap=audit_log_user_message', '-Wl,--wrap=audit_close'],
+)
+
+test('log', test_log, suite: 'unit')
+
+test_cli = executable(
+	'test-cli',
+	'test_cli.c',
+	include_directories: [sessd_source_inc, sessd_build_inc],
+	link_with: sessd_daemon,
+	dependencies: sessd_daemon_deps,
+)
+
+test('cli', test_cli, suite: 'unit')
+
+test_main = executable(
+	'test-main',
+	'test_main.c',
+	include_directories: [sessd_source_inc, sessd_build_inc],
+	link_with: sessd_daemon,
+	dependencies: sessd_daemon_deps,
+)
+
+test('cli-main', test_main, args: [sessd_exe.full_path()], suite: 'unit')
+
+test_main_lifecycle = executable(
+	'test-main-lifecycle',
+	'main_lifecycle_entry.c',
+	'test_main_lifecycle.c',
+	c_args: ['-Wno-missing-prototypes', '-DSESSD_TEST_ALLOW_UNPRIVILEGED=1'],
+	include_directories: [sessd_source_inc, sessd_build_inc],
+	link_with: [sessd_daemon, sessd_core],
+	dependencies: sessd_daemon_deps,
+	link_args: [
+		'-Wl,--wrap=sessd_config_load',
+		'-Wl,--wrap=daemon_detach',
+		'-Wl,--wrap=sessd_log_init',
+		'-Wl,--wrap=sessd_log_shutdown',
+		'-Wl,--wrap=sessd_log_error',
+		'-Wl,--wrap=sessd_log_warn',
+		'-Wl,--wrap=sessd_log_info',
+		'-Wl,--wrap=sessd_log_debug',
+		'-Wl,--wrap=sessd_db_open',
+		'-Wl,--wrap=sessd_db_close',
+		'-Wl,--wrap=sessd_session_init',
+		'-Wl,--wrap=sessd_session_configure_db_health',
+		'-Wl,--wrap=sessd_live_state_init',
+		'-Wl,--wrap=sessd_live_state_destroy',
+		'-Wl,--wrap=sessd_shadow_init',
+		'-Wl,--wrap=sessd_shadow_destroy',
+		'-Wl,--wrap=sessd_daemon_spool_replay',
+		'-Wl,--wrap=sessd_pid_monitor_init',
+		'-Wl,--wrap=sessd_pid_monitor_destroy',
+		'-Wl,--wrap=sessd_varlink_server_init',
+		'-Wl,--wrap=sessd_varlink_server_drain',
+		'-Wl,--wrap=sessd_varlink_server_destroy',
+		'-Wl,--wrap=daemon_run',
+	],
+)
+
+#TSan cannot follow daemon_detach's double-fork/setsid reliably. The
+#event - loop tests below must always run under TSan: they are the only guard
+#for the threads that step 2 adds to daemon_run.
+if not get_option('b_sanitize').contains('thread')
+	test_daemon_detach = executable(
+		'test-daemon-detach',
+		'test_daemon_detach.c',
+		include_directories: [sessd_source_inc, sessd_build_inc],
+		link_with: [sessd_core, sessd_daemon],
+		dependencies: sessd_daemon_deps,
+		link_args: [
+			'-Wl,--wrap=fork',
+			'-Wl,--wrap=setsid',
+			'-Wl,--wrap=dup2',
+			'-Wl,--wrap=write',
+			'-Wl,--wrap=open',
+			'-Wl,--wrap=open64',
+			'-Wl,--wrap=__open_2',
+			'-Wl,--wrap=__open64_2',
+			'-Wl,--wrap=poll',
+			'-Wl,--wrap=__poll_chk',
+		],
+	)
+
+endif
+
+test_daemon_run = executable(
+	'test-daemon-run',
+	'test_daemon_run.c',
+	include_directories: [sessd_source_inc, sessd_build_inc],
+	link_with: [sessd_core, sessd_daemon],
+	dependencies: sessd_daemon_deps,
+	link_args: [
+		'-Wl,--wrap=pipe',
+		'-Wl,--wrap=poll',
+		'-Wl,--wrap=__poll_chk',
+	],
+)
+
+test('daemon-run', test_daemon_run, suite: 'unit', timeout: 300)
+
+test_main_helpers = executable(
+	'test-main-helpers',
+	'test_main_helpers.c',
+	c_args: ['-Wno-missing-prototypes', '-DSESSD_TEST_ALLOW_UNPRIVILEGED=1'],
+	include_directories: [sessd_source_inc, sessd_build_inc],
+	link_with: [sessd_daemon, sessd_core],
+	dependencies: sessd_daemon_deps,
+	link_args: ['-Wl,--wrap=read', '-Wl,--wrap=__read_chk', '-Wl,--wrap=close'],
+)
+
+test('main-helpers', test_main_helpers, suite: 'unit')
+
+test_dispatch = executable(
+	'test-dispatch',
+	'test_dispatch.c',
+	include_directories: [sessd_source_inc, sessd_build_inc, include_directories('../../src/varlink')],
+	link_with: [sessd_daemon, sessd_core],
+	dependencies: sessd_daemon_deps,
+	link_args: [
+		'-Wl,--wrap=json_object',
+		'-Wl,--wrap=json_array',
+		'-Wl,--wrap=json_string',
+	],
+)
+
+test('dispatch', test_dispatch, suite: 'unit')
+
+
+
+test_db = executable(
+	'test-db',
+	'test_db.c',
+	include_directories: [sessd_source_inc, sessd_build_inc, include_directories('../../src')],
+	link_with: [sessd_daemon, sessd_core],
+	dependencies: sessd_daemon_deps,
+	link_args: [
+		'-Wl,--wrap=calloc',
+		'-Wl,--wrap=realloc',
+		'-Wl,--wrap=sqlite3_busy_timeout',
+		'-Wl,--wrap=sqlite3_open_v2',
+		'-Wl,--wrap=sqlite3_exec',
+		'-Wl,--wrap=sqlite3_step',
+		'-Wl,--wrap=sqlite3_prepare_v2',
+		'-Wl,--wrap=sqlite3_bind_text',
+		'-Wl,--wrap=sqlite3_bind_int',
+		'-Wl,--wrap=sqlite3_bind_int64',
+		'-Wl,--wrap=sqlite3_bind_null',
+	],
+)
+
+test('db', test_db, suite: 'unit')
+
+test_util = executable(
+	'test-util',
+	'test_util.c',
+	include_directories: [sessd_source_inc, sessd_build_inc],
+	link_with: sessd_core,
+	dependencies: [dependency('threads')] + audit_link_deps,
+	link_args: ['-Wl,--wrap=clock_gettime'],
+)
+
+test('util', test_util, suite: 'unit')
+
+test_util_wtmp = executable(
+	'test-util-wtmp',
+	'test_util_wtmp.c',
+	include_directories: [sessd_source_inc, sessd_build_inc],
+	link_with: sessd_wtmp,
+	link_args: ['-Wl,--wrap=malloc', '-Wl,--wrap=ferror'],
+)
+
+test(
+	'util-wtmp',
+	test_util_wtmp,
+	args: [join_paths(meson.current_source_dir(), '../fixtures/wtmp')],
+	suite: 'unit',
+)
+
+test_session = executable(
+	'test-session',
+	'test_session.c',
+	include_directories: [sessd_source_inc, sessd_build_inc],
+	link_with: [sessd_daemon, sessd_core],
+	dependencies: sessd_daemon_deps,
+)
+
+test('session', test_session, suite: 'unit')
+
+test_util_million = executable(
+	'test-util-million',
+	'test_util.c',
+	include_directories: [sessd_source_inc, sessd_build_inc],
+	link_with: sessd_core,
+	dependencies: [dependency('threads')] + audit_link_deps,
+	c_args: ['-DSESSD_UUID_TEST_COUNT=1000000U'],
+	link_args: ['-Wl,--wrap=clock_gettime'],
+)
+
+test('util-million', test_util_million, suite: 'unit-heavy')
+
+test_config = executable(
+	'test-config',
+	'test_config.c',
+	include_directories: [sessd_source_inc, sessd_build_inc],
+	link_with: sessd_core,
+	dependencies: audit_link_deps,
+)
+
+test('config', test_config, suite: 'unit')
+
+test_varlink = executable(
+	'test-varlink',
+	'test_varlink.c',
+	include_directories: [sessd_source_inc, sessd_build_inc, include_directories('../../src/varlink')],
+	link_with: [sessd_daemon, sessd_core],
+	dependencies: sessd_daemon_deps,
+)
+
+test('varlink', test_varlink, suite: 'unit')
+
+test_pid_monitor = executable(
+	'test-pid-monitor',
+	'test_pid_monitor.c',
+	include_directories: [sessd_source_inc, sessd_build_inc],
+	link_with: [sessd_daemon, sessd_core],
+	dependencies: sessd_daemon_deps,
+)
+
+test('pid-monitor', test_pid_monitor, suite: 'unit')
+
+test_maintenance = executable(
+	'test-maintenance',
+	'test_maintenance.c',
+	include_directories: [sessd_source_inc, sessd_build_inc],
+	link_with: [sessd_daemon, sessd_core],
+	dependencies: sessd_daemon_deps,
+)
+
+test('maintenance', test_maintenance, suite: 'unit')
+
+if pam_usable
+	if cc.has_function('pam_start_confdir', dependencies: [pam_dep])
+		test_pam_stack = executable(
+			'test-pam-stack',
+			'test_pam_stack.c',
+			include_directories: [sessd_source_inc, sessd_build_inc],
+			dependencies: [pam_dep],
+		)
+
+		test(
+			'pam-stack',
+			test_pam_stack,
+			args: [pam_sessd.full_path()],
+			suite: 'unit',
+		)
+	endif
+
+	test_pam = executable(
+		'test-pam',
+		'test_pam.c',
+		include_directories: [sessd_source_inc, sessd_build_inc],
+		link_with: [sessd_pam, sessd_varlink_client],
+		dependencies: [jansson_dep, pam_dep],
+	)
+
+	test('pam', test_pam, suite: 'unit')
+endif
+
+if shadow_enabled
+	test_spool_replay = executable(
+		'test-spool-replay',
+		'test_spool_replay.c',
+		include_directories: [sessd_source_inc, sessd_build_inc],
+		link_with: [sessd_daemon, sessd_core],
+		dependencies: sessd_daemon_deps,
+		link_args: [
+			'-Wl,--wrap=link',
+			'-Wl,--wrap=rename',
+		],
+	)
+
+	test('spool-replay', test_spool_replay, suite: 'unit')
+
+	test_shadow = executable(
+		'test-shadow',
+		'test_shadow.c',
+		include_directories: [sessd_source_inc, sessd_build_inc],
+		link_with: [sessd_daemon, sessd_core],
+		dependencies: sessd_daemon_deps,
+		link_args: ['-Wl,--wrap=vsyslog', '-Wl,--wrap=__vsyslog_chk'],
+	)
+
+	test('shadow', test_shadow, suite: 'unit')
+endif
+
+test_client_common = executable(
+	'test-client-common',
+	'test_client_common.c',
+	include_directories: [sessd_source_inc, sessd_build_inc, include_directories('../../clients')],
+	link_with: [client_common, sessd_varlink_client],
+	dependencies: [jansson_dep],
+)
+
+test('client-common', test_client_common, suite: 'unit')
+
+test_client_timestamp = executable(
+	'test-client-timestamp',
+	'test_client_timestamp.c',
+	include_directories: [sessd_source_inc, sessd_build_inc, include_directories('../../clients')],
+	link_with: [client_common, sessd_varlink_client],
+	dependencies: [jansson_dep],
+)
+
+test('client-timestamp', test_client_timestamp, suite: 'unit')
+
+python3 = find_program('python3', required: false)
+if python3.found()
+	test(
+		'clients',
+		python3,
+		args: [
+			files('test_clients.py'),
+			last2_exe.full_path(),
+			who2_exe.full_path(),
+			lastlog2_exe.full_path(),
+			lastb2_exe.full_path(),
+		],
+		suite: 'unit',
+	)
+endif
+
+test_live_state = executable(
+	'test-live-state',
+	'test_live_state.c',
+	include_directories: [sessd_source_inc, sessd_build_inc],
+	link_with: [sessd_daemon, sessd_core],
+	dependencies: sessd_daemon_deps,
+)
+
+test('live-state', test_live_state, suite: 'unit')

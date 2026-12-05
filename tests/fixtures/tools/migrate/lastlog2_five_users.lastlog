@@ -1,0 +1,6 @@
+user|timestamp_us|tty|host|service
+user0|1705314600000000|pts/0|192.0.2.1|sshd
+user1|1705318200000000|pts/1|192.0.2.2|sshd
+user2|1705321800000000|pts/2|192.0.2.3|sshd
+user3|1705325400000000|pts/3|192.0.2.4|sshd
+user4|1705329000000000|pts/4|192.0.2.5|sshd

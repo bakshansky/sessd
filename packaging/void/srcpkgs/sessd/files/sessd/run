@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+exec 2>&1
+
+# shellcheck disable=SC1091
+[ -r ./conf ] && . ./conf
+
+/usr/bin/install -d -o sessd -g sessd -m 0700 /var/lib/sessd
+/usr/bin/install -d -o root -g sessd -m 2770 /var/lib/sessd/spool
+/usr/bin/install -d -o sessd -g sessd -m 0755 /run/sessd
+
+# shellcheck disable=SC2086
+# OPTS is split into arguments on purpose, so a user can override the whole
+# config option in conf without editing this script. Bounding-set and
+# no-new-privs matter here: dropping the bounding set first means the daemon
+# cannot regain a capability later through a setuid helper.
+exec /usr/bin/setpriv --reuid=sessd --regid=sessd --clear-groups \
+	--bounding-set=-all \
+	--inh-caps=+net_admin,+sys_ptrace \
+	--ambient-caps=+net_admin,+sys_ptrace \
+	--no-new-privs \
+	/usr/sbin/sessd --foreground ${OPTS:---config /etc/sessd/sessd.conf}

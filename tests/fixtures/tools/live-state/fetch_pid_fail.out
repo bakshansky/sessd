@@ -1,0 +1,6 @@
+scenario=fetch_pid_fail
+bus_fd=42
+status[0] mode=systemd healthy=1 pam=1 logind=1
+count=2
+session[0] source=pam user=alice tty=pts/0 host=pam-host service=sshd pid=123 login_us=1700000000000000 idle_known=0 idle_us=0 session_id=pam-session-1 event_id=pam-event-1
+session[1] source=logind user=bob tty=pts/2 host=host service=sshd pid=202 login_us=1700000002000000 idle_known=1 idle_us=42000000 session_id= event_id=

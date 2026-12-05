@@ -1,0 +1,9 @@
+/* SPDX-FileCopyrightText: 2026 Roman Bakshansky */
+/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+
+#ifndef SESSD_VERSION_H
+#define SESSD_VERSION_H
+
+#define SESSD_VERSION_STRING @SESSD_VERSION_STRING@
+
+#endif /* SESSD_VERSION_H */

@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# sessd is designed to run unprivileged, so this profile stay deliberately narrow;
+# letting more through would only hide a capability bug until it is too late.
+#include <tunables/global>
+
+profile sessd /usr/{sbin,bin}/sessd flags=(attach_disconnected,mediate_deleted) {
+	#include <abstractions/base>
+
+	capability net_admin,
+	capability sys_ptrace,
+
+	network unix,
+	network netlink,
+
+	/run/sessd/ r,
+	/run/sessd/** rwkl,
+	/run/dbus/system_bus_socket rw,
+	/run/systemd/private rw,
+	/run/systemd/journal/socket rw,
+	/var/lib/sessd/ r,
+	/var/lib/sessd/** rwkl,
+	/etc/sessd/sessd.conf r,
+	/etc/machine-id r,
+	/var/lib/dbus/machine-id r,
+	/var/log/wtmp rw,
+	/var/log/btmp rw,
+	/var/log/faillog rw,
+	# logrotate recreate wtmp/btmp as bare /var/log entries, so write access
+	# to the directory itself is needed, not just to the old file paths.
+	/var/log/ rw,
+	/dev/log rw,
+	/dev/null rw,
+	/dev/urandom r,
+
+	/proc/[0-9]*/stat r,
+	/proc/1/environ r,
+	/proc/1/root r,
+	/proc/self/status r,
+	/proc/self/cgroup r,
+	/proc/sys/kernel/random/boot_id r,
+
+	# The pid monitor verifies process identity through /proc; AppArmor
+	# mediates the underlying ptrace read on session processes. The peer is
+	# usually unconfined, but confined login/PAM services must be allowed too,
+	# otherwise their session lookup fail even when the credential is valid.
+	ptrace (read) peer=unconfined,
+	ptrace (read) peer=/usr/sbin/sshd,
+	ptrace (read) peer=/usr/sbin/crond,
+	ptrace (read) peer=login,
+
+	# Redundant with AppArmor deny-by-default, but spelled out so a future
+	# widening of the profile can't quietly open the credential files.
+	deny /etc/shadow rwkl,
+	deny /etc/gshadow rwkl,
+	deny /etc/passwd rwkl,
+	deny /etc/group rwkl,
+	deny /proc/sys/kernel/modules_disabled rwkl,
+	deny /sys/** rwkl,
+}

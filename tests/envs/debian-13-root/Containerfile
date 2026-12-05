@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+FROM debian:13
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Rootful integration image: the normal build dependencies plus a real systemd
+# and sshd for PAM integration tests. STOPSIGNAL+CMD below let the container act
+# as a small VM, so PAM code runs under the same init it sees in production; with
+# a plain shell as CMD, PAM would never see a real session leader and systemd
+# would treat the container as a short-lived job instead of a booted host.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    sshpass \
+    expect \
+    cron \
+    clang \
+    clang-format \
+    clang-tidy \
+    build-essential \
+    dbus \
+    gcovr \
+    git \
+    iproute2 \
+    libaudit-dev \
+    libjansson-dev \
+    libpam0g-dev \
+    libpam-systemd \
+    libsqlite3-dev \
+    libsystemd-dev \
+    meson \
+    ninja-build \
+    nodejs \
+    openssh-server \
+    procps \
+    pkg-config \
+    python3 \
+    systemd \
+    systemd-sysv \
+    uuid-dev \
+    valgrind \
+    && rm -rf /var/lib/apt/lists/*
+
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]

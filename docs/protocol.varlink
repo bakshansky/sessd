@@ -1,0 +1,153 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# io.sessd - session state daemon interface.
+# Framing is NUL-terminated JSON as defined by the Varlink specification.
+
+interface io.sessd
+
+# source is "pam" for recorded sessions and "logind" for logind-only rows.
+type SessionInfo (
+	session_id: string,
+	event_id: string,
+	user: string,
+	tty: string,
+	host: string,
+	service: string,
+	# Empty on a host; the raw container ID/name for a PAM session.
+	container: string,
+	source: string,
+	login_us: int,
+	idle_us: int,
+	idle_known: bool,
+	logout_us: ?int,
+	still_logged_in: bool,
+	status: string,
+	type: string
+)
+
+type FailedEntry (
+	event_id: string,
+	user: string,
+	tty: string,
+	host: string,
+	service: string,
+	timestamp_us: int
+)
+
+type EventEntry (
+	session_id: string,
+	timestamp_us: int,
+	type: string,
+	user: string,
+	tty: string,
+	host: string,
+	service: string,
+	source_ip: string
+)
+
+type LastlogEntry (
+	user: string,
+	last_login_us: int,
+	tty: string,
+	host: string,
+	service: string
+)
+
+# GetInfo and GetInterfaceDescription belong to org.varlink.service and are
+# described in docs/service.varlink.
+
+method Login(
+	event_id: string,
+	user: string,
+	tty: ?string,
+	host: ?string,
+	service: ?string,
+	source_ip: ?string,
+	container: ?string,
+	pid: ?int,
+	pid_start_ticks: ?int,
+	boot_id: ?string
+) -> (session_id: string, status: string, existing: bool)
+
+method LoginConfirmed(
+	event_id: string,
+	user: string,
+	tty: ?string,
+	host: ?string,
+	service: ?string,
+	source_ip: ?string,
+	container: ?string,
+	pid: ?int,
+	pid_start_ticks: ?int,
+	boot_id: ?string,
+	# Original login time. Omitted selects the current clock.
+	timestamp_us: ?int,
+	# true: live PAM call, use the SO_PEERCRED host PID and /proc start time.
+	# false: spool replay, store pid 0 and never match it in the PID monitor.
+	# Omitted: keep the supplied pid (direct clients).
+	use_peer_pid: ?bool
+) -> (session_id: string, status: string, existing: bool)
+
+method LoginFailed(
+	event_id: string,
+	user: string,
+	tty: ?string,
+	host: ?string,
+	service: ?string,
+	source_ip: ?string,
+	container: ?string,
+	pid: ?int,
+	pid_start_ticks: ?int,
+	boot_id: ?string,
+	timestamp_us: ?int,
+	# Same live/replay rule as LoginConfirmed.
+	use_peer_pid: ?bool
+) -> (session_id: string, existing: bool)
+
+method Confirm(session_id: string) -> ()
+
+method Logout(
+	# Exactly one of session_id or event_id identifies the session. Attribute
+	# matching is not supported: it is ambiguous when a user has several
+	# sessions on the same tty.
+	session_id: ?string,
+	event_id: ?string,
+	logout_us: ?int
+) -> ()
+
+method Who() -> (sessions: []SessionInfo)
+
+method Last(
+	user: ?string,
+	limit: ?int,
+	since_us: ?int,
+	until_us: ?int
+) -> (sessions: []SessionInfo)
+
+method Lastlog(user: ?string) -> (entries: []LastlogEntry)
+
+method Status() -> (
+	healthy: bool,
+	db_ok: bool,
+	db_degraded: bool,
+	db_degraded_reason: string,
+	version: string,
+	schema_version: int,
+	live_state_mode: string,
+	logind_healthy: bool,
+	active_sessions_pam: int,
+	active_sessions_logind: int,
+	# Active PAM rows with a non-empty container ID.
+	active_sessions_container: int
+)
+
+method Prune(before_timestamp_us: int) -> (deleted_count: int)
+
+# Failed-login history. Root-only; the daemon checks SO_PEERCRED.
+method Lastb(
+	user: ?string,
+	limit: ?int,
+	since_us: ?int,
+	until_us: ?int
+) -> (entries: []FailedEntry)

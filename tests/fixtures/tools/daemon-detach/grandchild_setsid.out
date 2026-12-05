@@ -1,0 +1,2 @@
+scenario=grandchild_setsid
+result=rc=0 zombie=0 session_changed=1 session_leader=0 pid_differs=1 cwd_ok=1

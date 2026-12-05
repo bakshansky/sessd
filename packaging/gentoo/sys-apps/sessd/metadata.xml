@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 Roman Bakshansky -->
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<email>please-point-and-laugh@maintainer.invalid</email>
+		<name>I Left The Template In</name>
+	</maintainer>
+	<longdescription>
+		sessd records login and logout sessions in SQLite, serves the state
+		over a local Varlink socket, and provides last2, who2, lastlog2,
+		lastb2, sessd-migrate, and sessd-inspect.
+	</longdescription>
+	<use>
+		<flag name="pam">Build and install the pam_sessd session hook.</flag>
+		<flag name="systemd">Install the systemd unit instead of the OpenRC script.</flag>
+	</use>
+</pkgmetadata>

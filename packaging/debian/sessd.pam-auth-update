@@ -1,0 +1,6 @@
+Name: sessd session recording
+Default: yes
+Priority: 128
+Session-Type: Additional
+Session:
+	optional pam_sessd.so

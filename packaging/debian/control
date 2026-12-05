@@ -1,0 +1,59 @@
+Source: sessd
+Section: admin
+Priority: optional
+Maintainer: I Left The Template In <please-point-and-laugh@maintainer.invalid>
+Build-Depends: debhelper-compat (= 13),
+               meson,
+               ninja-build,
+               pkg-config,
+               libsqlite3-dev,
+               libaudit-dev,
+               libjansson-dev,
+               libpam0g-dev,
+               libsystemd-dev
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: sessd
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, adduser, libsqlite3-0, libjansson4, libsystemd0
+Recommends: libpam-sessd
+Description: session tracking daemon with a SQLite journal
+ sessd records login and logout sessions in a SQLite history database,
+ exposes the current and historical state over a local Varlink socket,
+ and provides standalone PID monitoring plus optional systemd-logind
+ integration.
+ .
+ This package contains the daemon, its systemd service, tmpfiles rules,
+ and the default configuration.
+
+Package: libpam-sessd
+Section: admin
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, sessd (= ${binary:Version}), libpam0g, libpam-runtime
+Description: PAM session hook for sessd
+ The pam_sessd module records successful logins and logouts in sessd and
+ optionally observes authentication failures for lastb2. It never denies
+ a login when the daemon is unavailable.
+ .
+ The package installs a pam-auth-update profile for the session stack.
+ The authfail stack for failed-login recording remains an explicit
+ administrator choice.
+
+Package: sessd-clients
+Section: admin
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, libjansson4
+Description: command-line clients for sessd
+ The last2, who2, lastlog2, and lastb2 clients query the sessd daemon over
+ the local Varlink socket. last2 and lastb2 also read legacy wtmp/btmp files
+ offline.
+
+Package: sessd-tools
+Section: admin
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, libsqlite3-0
+Description: migration and inspection tools for sessd
+ sessd-migrate imports legacy binary wtmp/btmp/lastlog files and SQLite
+ wtmpdb/lastlog2 databases. sessd-inspect opens a sessd database read-only
+ for offline diagnostics.

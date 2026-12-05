@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+set -e
+
+case "$1" in
+	remove|purge)
+		rm -f /var/lib/sessd/spool/*.json /var/lib/sessd/spool/*.state
+		;;
+esac
+
+if [ "$1" = purge ]; then
+	rm -f /var/lib/sessd/history.db \
+		  /var/lib/sessd/history.db-wal \
+		  /var/lib/sessd/history.db-shm \
+		  /var/lib/sessd/.clean_shutdown
+	rmdir /var/lib/sessd/spool /var/lib/sessd 2>/dev/null || true
+	userdel sessd 2>/dev/null || true
+	groupdel sessd 2>/dev/null || true
+fi
+
+#DEBHELPER#
+
+exit 0

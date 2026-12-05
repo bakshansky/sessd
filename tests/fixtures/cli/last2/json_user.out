@@ -1,0 +1,21 @@
+{
+  "sessions": [
+    {
+      "session_id": "golden-s-carol",
+      "event_id": "golden-carol",
+      "user": "carol",
+      "tty": "pts/3",
+      "host": "2001:db8::1",
+      "service": "sshd",
+      "container": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "source": "pam",
+      "login_us": 1705395600000000,
+      "idle_us": 0,
+      "idle_known": false,
+      "logout_us": null,
+      "still_logged_in": true,
+      "status": "confirmed",
+      "type": "login"
+    }
+  ]
+}

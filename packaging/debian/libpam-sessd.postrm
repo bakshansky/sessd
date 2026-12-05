@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+set -e
+
+# Drop the profile on remove/purge; a leftover profile would keep pulling the
+# pam_sessd module into stacks after the module file itself is gone.
+if { [ "$1" = remove ] || [ "$1" = purge ]; } &&
+	command -v pam-auth-update >/dev/null 2>&1; then
+	pam-auth-update --package --remove sessd
+fi
+
+#DEBHELPER#
+
+exit 0

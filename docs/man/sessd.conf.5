@@ -1,0 +1,201 @@
+.\" SPDX-FileCopyrightText: 2026 Roman Bakshansky
+.\" SPDX-License-Identifier: MIT OR Apache-2.0
+.TH SESSD.CONF 5 "November 2026" "sessd 0.1.0" "File Formats"
+.SH NAME
+sessd.conf \- configuration file for sessd
+.SH SYNOPSIS
+.I /etc/sessd/sessd.conf
+.SH DESCRIPTION
+.B sessd.conf
+is an optional INI file for
+.BR sessd (8).
+The daemon reads no file unless
+.B \-\-config
+is given; the path above is the conventional location. Defaults are applied
+before the file is parsed, so an omitted key keeps its default.
+.PP
+The file configures the database and socket paths, logging, the live-state
+source, and the optional legacy wtmp/btmp writer. It does not configure PAM;
+PAM options are passed on the
+.B session
+line in
+.BR pam_sessd (8).
+.SH FORMAT
+The format is deliberately small:
+.IP \(bu 2
+Sections use
+.BR [name] .
+Section names are case-insensitive.
+.IP \(bu 2
+A line whose first non-whitespace character is
+.B #
+is a comment. There are no inline comments.
+.IP \(bu 2
+Keys use
+.B key = value
+on one line. Leading and trailing whitespace is trimmed. Key names are
+case-insensitive.
+.IP \(bu 2
+There is no quoting, escaping, line continuation, include directive, or
+environment substitution.
+.IP \(bu 2
+If a key is repeated, the last occurrence wins.
+.IP \(bu 2
+Unknown keys and unknown sections are counted and reported once as a warning
+after logging is initialized. They do not fail startup.
+.IP \(bu 2
+A malformed section header, a line without
+.BR = ,
+an empty key, and an empty value are fatal configuration errors. The error
+message includes the line number and the daemon exits with status 2.
+.IP \(bu 2
+Paths are absolute or relative to the process working directory, not to the
+configuration file. Paths at or above 4096 bytes are rejected.
+.SH KEYS
+.SS [general]
+.TP
+.BI db_path " = " PATH
+SQLite history database. Default:
+.IR /var/lib/sessd/history.db .
+.TP
+.BI socket_path " = " PATH
+Varlink UNIX socket. Default:
+.IR /run/sessd/io.sessd .
+.TP
+.BI log_level " = " LEVEL
+One of
+.BR error ,
+.BR warn ,
+.BR info ,
+or
+.BR debug ,
+case-insensitive. Default:
+.BR info .
+.TP
+.BI prune_after_days " = " DAYS
+Retention window for maintenance pruning. Accepted range is 1 to 36500; default:
+.BR 365 .
+SIGHUP applies a new value to the next maintenance pass.
+.TP
+.BI live_state " = " MODE
+One of
+.BR auto ,
+.BR enabled ,
+or
+.BR disabled .
+.B auto
+tries systemd-logind and falls back to standalone with a warning.
+.B enabled
+requires a working systemd-logind and fails startup if it is unavailable.
+.B disabled
+uses the PAM read model and PID monitoring only. Default:
+.BR auto .
+The choice is startup-only; there is no runtime switching.
+.SS [shadow]
+.TP
+.BI wtmp " = " BOOL
+Enable the compatibility wtmp writer. Accepted values are
+.BR true ,
+.BR false ,
+.BR yes ,
+.BR no ,
+.B 1 ,
+and
+.BR 0 ,
+case-insensitive. Default:
+.BR false .
+.TP
+.BI btmp " = " BOOL
+Enable the compatibility btmp writer. Same values and default as
+.BR wtmp .
+The PAM authfail hook produces live failed-login events; imported btmp
+history is stored in SQLite. The writer appends live failed attempts to the
+legacy btmp file when this option is enabled.
+.TP
+.BI wtmp_path " = " PATH
+Compatibility wtmp target. Default:
+.IR /var/log/wtmp .
+.TP
+.BI btmp_path " = " PATH
+Compatibility btmp target. Default:
+.IR /var/log/btmp .
+.SH SIGHUP
+On SIGHUP the daemon rereads the file. Runtime-safe keys are
+.BR general.log_level ,
+.BR general.prune_after_days ,
+and the
+.B [shadow]
+enable flags and paths. Shadow writers are reopened or closed as needed.
+Changes to
+.BR general.db_path ,
+.BR general.socket_path ,
+or
+.B general.live_state
+are reported as restart-only and ignored. A malformed file is rejected as a
+whole; the daemon keeps the old configuration and continues.
+.SH DEFAULTS
+With no configuration file, or with omitted keys:
+.PP
+.nf
+[general]
+db_path = /var/lib/sessd/history.db
+socket_path = /run/sessd/io.sessd
+log_level = info
+prune_after_days = 365
+live_state = auto
+
+[shadow]
+wtmp = false
+btmp = false
+wtmp_path = /var/log/wtmp
+btmp_path = /var/log/btmp
+.fi
+.SH EXAMPLES
+A minimal configuration that only changes the database path:
+.PP
+.nf
+[general]
+db_path = /srv/sessd/history.db
+.fi
+.PP
+A configuration with standalone live state and compatibility wtmp:
+.PP
+.nf
+[general]
+db_path = /var/lib/sessd/history.db
+socket_path = /run/sessd/io.sessd
+log_level = info
+live_state = disabled
+
+[shadow]
+wtmp = true
+wtmp_path = /var/log/wtmp
+.fi
+.PP
+Start the daemon with:
+.PP
+.nf
+sessd --config /etc/sessd/sessd.conf
+.fi
+.SH NOTES
+.B live_state = enabled
+fails startup on a build without libsystemd. A later logind failure is logged
+and turns
+.B logind_healthy
+false, but it does not stop the daemon.
+.PP
+The shadow writer appends the 384-byte legacy record. A timestamp beyond
+2038-01-19 is skipped with a warning because the legacy field is signed 32-bit;
+the SQLite history keeps the full 64-bit timestamp.
+.PP
+SIGHUP reloads the runtime-safe keys listed above. Changes to
+.BR db_path ,
+.BR socket_path ,
+or
+.B live_state
+require a restart.
+.SH "SEE ALSO"
+.BR sessd (8),
+.BR pam_sessd (8),
+.BR sessd-migrate (8),
+.BR sessd-inspect (8)

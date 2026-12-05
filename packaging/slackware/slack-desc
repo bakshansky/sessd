@@ -1,0 +1,11 @@
+sessd: sessd (Y2038-safe session tracking daemon)
+sessd:
+sessd: sessd records login and logout sessions in SQLite, serves live
+sessd: state over a local Varlink socket, and provides last2, who2,
+sessd: lastlog2, lastb2, sessd-migrate, and sessd-inspect.
+sessd:
+sessd: The native package is built without PAM and systemd. Use the
+sessd: shipped rc.sessd script with sysvinit and add it to rc.local.
+sessd:
+sessd: Homepage: https://github.com/bakshansky/sessd
+sessd:

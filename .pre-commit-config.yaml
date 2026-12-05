@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+minimum_pre_commit_version: "4.0.0"
+default_install_hook_types: [pre-commit, commit-msg]
+default_stages: [pre-commit]
+fail_fast: false
+
+repos:
+  - repo: local
+    hooks:
+      - id: clang-format
+        name: clang-format
+        entry: clang-format -i --style=file
+        language: system
+        files: \.(c|h)$
+        require_serial: true
+
+      - id: clang-tidy
+        name: clang-tidy
+        entry: tools/dev/run-clang-tidy.sh
+        language: system
+        files: \.c$
+        require_serial: true
+
+      # Run the public-header documentation/completeness gate locally
+      # as well as in CI, so a missing @param or definition is caught before
+      # review instead of failing the build later. pass_filenames is false:
+      # the gate scans all public headers, not only the staged ones.
+      - id: audit-public-headers
+        name: audit public headers
+        entry: python3 tools/dev/audit_public_headers.py
+        language: system
+        files: ^(include/sessd/.*\.h|src/.*\.c|tools/dev/audit_public_headers\.py|Doxyfile)$
+        pass_filenames: false
+
+      - id: trailing-whitespace
+        name: trailing whitespace
+        entry: python3 tools/dev/pre_commit_hooks.py trailing-whitespace
+        language: system
+        types: [text]
+
+      - id: end-of-file-fixer
+        name: end of file fixer
+        entry: python3 tools/dev/pre_commit_hooks.py end-of-file-fixer
+        language: system
+        types: [text]
+
+      - id: gitlint
+        name: gitlint
+        entry: gitlint --ignore-stdin --msg-filename
+        language: system
+        stages: [commit-msg]
+        pass_filenames: true

@@ -1,0 +1,79 @@
+# Template file for 'sessd'
+pkgname=sessd
+version=0.1.0
+revision=1
+build_style=meson
+configure_args="-Dsystemd=disabled -Dpam=enabled -Daudit=disabled -Dtests=false"
+hostmakedepends="pkgconf"
+makedepends="sqlite-devel jansson-devel pam-devel linux-headers"
+depends="sqlite jansson util-linux"
+short_desc="Y2038-safe session tracking daemon"
+maintainer="I Left The Template In <please-point-and-laugh@maintainer.invalid>"
+license="MIT OR Apache-2.0"
+homepage="https://github.com/bakshansky/sessd"
+distfiles="sessd-0.1.0.tar.gz"
+checksum="0000000000000000000000000000000000000000000000000000000000000000"
+subpackages="sessd-pam sessd-clients sessd-tools"
+# The system-accounts trigger creates the account at configure time; pre_install
+# is a build hook and must never run useradd on the build host.
+system_accounts="sessd"
+sessd_groups="utmp"
+sessd_homedir="/var/lib/sessd"
+sessd_shell="/sbin/nologin"
+sessd_descr="sessd session state daemon"
+make_dirs="/var/lib/sessd 0700 sessd sessd
+ /var/lib/sessd/spool 2770 root sessd"
+conf_files="/etc/sessd/sessd.conf /etc/pam.d/sessd-example"
+
+post_install() {
+	vlicense LICENSE-MIT
+	vlicense LICENSE-APACHE
+	vinstall "${wrksrc}/config/sessd.conf" 644 etc/sessd
+	vinstall "${wrksrc}/contrib/pam/README.pam" 644 usr/share/doc/sessd-pam
+	vinstall "${wrksrc}/contrib/pam/sessd-example" 644 etc/pam.d
+	rm -rf "${DESTDIR}/usr/lib/systemd" "${DESTDIR}/usr/lib/tmpfiles.d" "${DESTDIR}/usr/lib/sysusers.d"
+	vsv sessd
+	rm -rf "${DESTDIR}/etc/sv/sessd/log"
+}
+
+sessd-pam_package() {
+	depends="sessd>=${version}_${revision} pam"
+	short_desc="PAM session hook for sessd"
+	pkg_install() {
+		install -d "$PKGDESTDIR/usr/lib" "$PKGDESTDIR/usr/share/doc" \
+			"$PKGDESTDIR/etc/pam.d" "$PKGDESTDIR/usr/share/man/man8"
+		mv "$DESTDIR/usr/lib/security" "$PKGDESTDIR/usr/lib/"
+		mv "$DESTDIR/usr/share/doc/sessd-pam" "$PKGDESTDIR/usr/share/doc/"
+		mv "$DESTDIR/etc/pam.d/sessd-example" "$PKGDESTDIR/etc/pam.d/"
+		mv "$DESTDIR/usr/share/man/man8/pam_sessd.8" "$PKGDESTDIR/usr/share/man/man8/"
+	}
+}
+
+sessd-clients_package() {
+	depends="jansson"
+	short_desc="Command-line clients for sessd"
+	pkg_install() {
+		install -d "$PKGDESTDIR/usr/bin" "$PKGDESTDIR/usr/share/man"
+		# vmove on a file path moves the containing directory in this xbps-src,
+		# so move the whole tree and return the daemon and tools to the main pkg.
+		vmove usr/bin
+		install -d "$DESTDIR/usr/bin"
+		mv "$PKGDESTDIR/usr/bin/sessd" "$DESTDIR/usr/bin/"
+		mv "$PKGDESTDIR/usr/bin/sessd-migrate" "$DESTDIR/usr/bin/"
+		mv "$PKGDESTDIR/usr/bin/sessd-inspect" "$DESTDIR/usr/bin/"
+		mv "$PKGDESTDIR/usr/share/man/man1" "$PKGDESTDIR/usr/share/man/"
+	}
+}
+
+sessd-tools_package() {
+	depends="sqlite"
+	short_desc="Migration and inspection tools for sessd"
+	pkg_install() {
+		install -d "$PKGDESTDIR/usr/bin" "$PKGDESTDIR/usr/share/man/man8"
+		mv "$DESTDIR/usr/bin/sessd-migrate" "$DESTDIR/usr/bin/sessd-inspect" \
+			"$PKGDESTDIR/usr/bin/"
+		mv "$DESTDIR/usr/share/man/man8/sessd-migrate.8" \
+			"$DESTDIR/usr/share/man/man8/sessd-inspect.8" \
+			"$PKGDESTDIR/usr/share/man/man8/"
+	}
+}

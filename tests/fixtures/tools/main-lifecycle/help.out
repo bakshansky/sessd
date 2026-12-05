@@ -1,0 +1,14 @@
+Usage: sessd [OPTIONS]
+
+Options:
+  --config PATH   configuration file path (last occurrence wins)
+  --foreground    stay in the foreground and mirror logs to stderr
+  --help          show this help and exit
+  --version       show version and exit
+
+Values are space-separated only; --config=PATH is not supported.
+Short options are not supported.
+Positional arguments are not accepted.
+scenario=help
+sequence=
+logs=

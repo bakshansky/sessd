@@ -1,0 +1,47 @@
+.\" SPDX-FileCopyrightText: 2026 Roman Bakshansky
+.\" SPDX-License-Identifier: MIT OR Apache-2.0
+.TH LASTLOG2 1 "November 2026" "sessd 0.1.0" "User Commands"
+.SH NAME
+lastlog2 \- show the most recent login for users from sessd
+.SH SYNOPSIS
+.B lastlog2
+[\fB-u\fR \fIUSER\fR] [\fB--socket\fR \fIPATH\fR] [\fB--json\fR]
+.SH DESCRIPTION
+.B lastlog2
+prints the most recent login recorded in the sessd lastlog read model. With no
+.B \-u
+it prints all users that have a lastlog entry. If the requested user has never
+logged in, it prints
+.BI "USER: Never logged in"
+and exits successfully.
+.SH OPTIONS
+.TP
+.BR \-u ", " \-\-user " " \fIUSER\fR
+Show only \fIUSER\fR.
+.TP
+.BR \-\-socket " " \fIPATH\fR
+Daemon socket. The default is
+.BR /run/sessd/io.sessd .
+.TP
+.B \-\-json
+Print the daemon response as JSON.
+.TP
+.B \-\-help
+Show usage.
+.TP
+.B \-\-version
+Show the version.
+.SH "EXIT STATUS"
+.TP
+.B 0
+Success, including "Never logged in".
+.TP
+.B 1
+The daemon is unavailable or returned an error.
+.TP
+.B 2
+Invalid command line.
+.SH "SEE ALSO"
+.BR last2 (1),
+.BR who2 (1),
+.BR lastb2 (1)

@@ -1,0 +1,221 @@
+.\" SPDX-FileCopyrightText: 2026 Roman Bakshansky
+.\" SPDX-License-Identifier: MIT OR Apache-2.0
+.TH PAM_SESSD 8 "November 2026" "sessd 0.1.0" "System Administration"
+.SH NAME
+pam_sessd \- PAM session and authfail hook for sessd
+.SH SYNOPSIS
+.B session optional pam_sessd.so
+[\fBsocket_path=\fR\fIPATH\fR] [\fBspool_dir=\fR\fIPATH\fR]
+[\fBtimeout_ms=\fR\fIMS\fR]
+.br
+.B auth [default=die] pam_sessd.so authfail
+[\fBsocket_path=\fR\fIPATH\fR] [\fBspool_dir=\fR\fIPATH\fR]
+[\fBtimeout_ms=\fR\fIMS\fR]
+.SH DESCRIPTION
+.B pam_sessd
+implements
+.BR pam_sm_open_session (),
+.BR pam_sm_close_session (),
+and an
+.B authfail
+observer in
+.BR pam_sm_authenticate ().
+On session open it writes a durable login event to the fallback spool and sends
+.B io.sessd.LoginConfirmed
+to the daemon. On session close it sends
+.BR io.sessd.Logout
+with the stored session id. The method requires exactly one identifier: the
+module sends the session id when it is known and otherwise falls back to the
+login event id. It never sends a freshly generated logout id, which the daemon
+could not resolve, and does not accept attribute-only logout.
+.PP
+Before each call the module checks
+.B org.varlink.service.GetInfo
+and requires
+.B api_version=1
+from the daemon; a version mismatch leaves the event spooled and returns
+.BR PAM_SUCCESS .
+The module never denies a login. A daemon outage or a transport timeout leaves
+the event in the spool and returns
+.BR PAM_SUCCESS .
+The event is replayed before the next hook and by the daemon at startup.
+.PP
+The
+.B authfail
+instance is not an authentication module. It is placed after
+.B pam_unix
+and sees only failures because the preceding
+.B pam_unix
+uses
+.BR [success=done default=ignore] :
+a successful auth returns success immediately and skips authfail. The instance records a failed attempt and
+returns
+.BR PAM_IGNORE ,
+so it never changes the authentication result. It does not implement
+credentials, account management, or password changes.
+.SH OPTIONS
+.TP
+.BI socket_path= PATH
+Varlink socket for the daemon. Default:
+.IR /run/sessd/io.sessd .
+.TP
+.BI spool_dir= PATH
+Fallback spool directory. Default:
+.IR /var/lib/sessd/spool .
+.TP
+.BI timeout_ms= MS
+Total deadline for one daemon call, in milliseconds. The accepted range is
+1 to 5000. Default:
+.BR 500 .
+An invalid value is ignored and the default remains in effect.
+.PP
+Unknown options are ignored in v0.1.0. The module never logs passwords or
+authentication tokens.
+.SH FILES
+.TP
+.I /etc/pam.d/sshd
+Recommended PAM service file for SSH logins. Add the session line here.
+.TP
+.I /etc/pam.d/login
+Recommended PAM service file for local logins. Add the session line here.
+.TP
+.I /var/lib/sessd/spool
+Durable fallback spool. The directory is mode 2770
+.B root:sessd
+and files are mode 0640 so root PAM writers and the unprivileged daemon share
+it through group
+.BR sessd .
+Files are named by event id.
+.TP
+.I /run/sessd/io.sessd
+Daemon Varlink socket.
+.SH NOTES
+Add the module only to the
+.B session
+stack of the service files that should be recorded:
+.PP
+.nf
+session optional pam_sessd.so
+.fi
+.PP
+Use
+.B optional
+so that a module failure cannot deny a login.
+.B Do not edit
+.I /etc/pam.d/common-session
+or the shared
+.B common-auth
+and
+.B common-account
+stacks. Those files are shared by many services and a mistake can lock the
+administrator out. Test containers may add the module to
+.I /etc/pam.d/su
+and
+.I /etc/pam.d/cron
+for coverage; those edits are not part of production installation.
+.PP
+The module stores the PAM tty verbatim, including values such as
+.B ssh
+that are not a terminal device. It reads the current boot id and resolves the
+container ID from cgroup data or the runtime bind mounts. It reads
+.B PAM_RUSER
+only for an informational syslog line: the value is remote-originated and is
+not persisted in the event or sent to the daemon.
+.PP
+It does not try to derive a host PID from
+.BR NSpid :
+a private PID namespace exposes only container-local PIDs. The daemon resolves
+the host PID from
+.B SO_PEERCRED
+on the live connection and reads the peer start time from
+.IR /proc/<peer_pid>/stat .
+.PP
+Live login and failed-login requests set
+.B use_peer_pid=true
+and omit
+.BR pid .
+A replay from the spool sends
+.B use_peer_pid=false
+and stores
+.B pid
+0, because the original peer process is gone. See
+.IR docs/adr/0009-live-state-and-pid.md .
+.PP
+For failed-login tracking add exactly this pair to the auth stack of the
+service file, after any earlier auth modules:
+.PP
+.nf
+auth [success=done default=ignore] pam_unix.so
+auth [default=die] pam_sessd.so authfail
+.fi
+.PP
+The
+.B success=done
+skips the authfail instance when
+.B pam_unix
+succeeds. Do not use
+.B success=1
+without a following success-setting module: that is the pam_faillock
+`authsucc` pattern, and without it a successful auth has no module setting the
+stack result. Do not add authfail to
+.I common-auth
+before testing the service-specific stack.
+.PP
+OpenSSH does not call PAM authentication for publickey authentication; failed
+publickey attempts are not recorded. Password and keyboard-interactive
+failures are recorded when the stack reaches the authfail instance.
+.PP
+The total socket deadline is bounded, but a local
+.BR fsync (2)
+inside the spool writer cannot be timed out. A hung local disk can therefore
+block the PAM hook until the disk recovers. This residual risk is shared with
+syslog and is documented in
+.I docs/limitations.md
+and
+.IR docs/adr/0008-pam-integration.md .
+.SH "KNOWN LIMITATIONS"
+.TP
+.B Publickey failures
+OpenSSH publickey authentication does not invoke
+.BR pam_sm_authenticate (),
+so those failures are not recorded by
+.B lastb2
+and do not produce btmp records. Password and keyboard-interactive failures
+are recorded.
+.TP
+.B Alpine
+BusyBox
+.BR login ,
+.BR su ,
+and
+.B crond
+do not call PAM. Real Alpine PAM logins are not supported in 0.1.0; direct
+Varlink clients still work. Use a non-BusyBox service built with PAM for real
+integration.
+.TP
+.B Replayed container logins
+A live container session is closed by its host PID. A login replayed from the
+spool after a daemon outage loses the original host PID, stores
+.B pid
+0, and is not closed by the PID monitor. It remains open until a PAM logout or
+retention. Live container sessions require the daemon to run with
+.B \-\-pid=host
+when the daemon itself is containerized. See
+.IR docs/adr/0009-live-state-and-pid.md .
+.TP
+.B Direct clients
+The PENDING/Confirm path is reserved for direct Varlink clients. PAM uses the
+atomic
+.B LoginConfirmed
+method instead; see
+.IR docs/adr/0008-pam-integration.md .
+.PP
+The complete list is in
+.I INSTALL.md
+in the source distribution.
+.SH "SEE ALSO"
+.BR sessd (8),
+.BR sessd.conf (5),
+.BR pam.d (5),
+.BR pam_systemd (8),
+.BR lastb2 (1)

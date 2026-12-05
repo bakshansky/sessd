@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# Doxygen configuration for the sessd C API. Source paths are relative to the
+# repository root, so invoke doxygen from there (the meson docs target does).
+#
+# WARN_AS_ERROR=YES: any undocumented public API, malformed documentation, or
+# missing parameter documentation fails the Documentation job. The release
+# gates are tracked in docs/development/release.md; decisions are in
+# docs/adr/README.md.
+
+PROJECT_NAME           = sessd
+# Keep in sync with version: '0.1.0' in meson.build (release gate:
+# docs/development/release.md). The generated tarball and packaging metadata
+# must carry the same version.
+PROJECT_NUMBER         = 0.1.0
+PROJECT_BRIEF          = "Session history daemon"
+
+OUTPUT_DIRECTORY       = docs/doxygen
+CREATE_SUBDIRS         = NO
+OUTPUT_LANGUAGE        = English
+OPTIMIZE_OUTPUT_FOR_C  = YES
+
+INPUT                  = include src tools
+FILE_PATTERNS          = *.c *.h
+RECURSIVE              = YES
+EXCLUDE                = tests build build-* docs/doxygen
+EXCLUDE_PATTERNS       = */build-*/*
+
+# EXTRACT_ALL=YES documents entities without a Doxygen block, so missing docs
+# do not by themselves produce a warning; WARN_IF_UNDOCUMENTED covers the
+# entities that do have blocks but incomplete fields. WARN_NO_PARAMDOC=YES
+# below is what actually enforces parameter documentation.
+EXTRACT_ALL            = YES
+EXTRACT_STATIC         = YES
+EXTRACT_PRIVATE        = NO
+EXTRACT_LOCAL_CLASSES  = NO
+HIDE_UNDOC_MEMBERS     = NO
+HIDE_UNDOC_CLASSES     = NO
+
+WARN_IF_UNDOCUMENTED   = YES
+WARN_IF_DOC_ERROR      = YES
+WARN_NO_PARAMDOC       = YES
+WARN_AS_ERROR          = YES
+QUIET                  = NO
+
+GENERATE_HTML          = YES
+HTML_OUTPUT            = html
+GENERATE_LATEX         = NO
+GENERATE_MAN           = NO
+GENERATE_XML           = NO
+GENERATE_TREEVIEW      = NO
+HAVE_DOT               = NO
+
+INPUT_ENCODING         = UTF-8

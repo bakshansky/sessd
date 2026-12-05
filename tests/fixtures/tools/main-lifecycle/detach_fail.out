@@ -1,0 +1,3 @@
+scenario=detach_fail
+sequence=config_load,daemon_detach
+logs=

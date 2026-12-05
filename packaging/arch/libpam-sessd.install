@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+post_install() {
+	cat <<'EOF'
+libpam-sessd installed the module but did not enable it.
+
+Add the following line to the session stack of the service you want to
+record, for example /etc/pam.d/sshd or /etc/pam.d/system-login:
+
+	session optional pam_sessd.so
+
+See /usr/share/doc/libpam-sessd/README.pam for the full instructions,
+including the optional authfail pair for lastb2.
+EOF
+}
+
+post_upgrade() {
+	post_install
+}

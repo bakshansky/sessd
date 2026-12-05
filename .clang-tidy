@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+# Adjacent scalar parameters are normal in the C API (uid/gid, limit/since).
+# To please this check we would have to hide every such pair in opaque wrapper
+# types, wich is out of scope for v0.1 and would make the API harder to read.
+# (Yes, uid and gid really do look alike, and yes, I already swapped them
+# once... okay, in v0.0.3, v0.0.6, v0.0.7...)
+#
+# readability-identifier-length: short names (i, n, rc, fd) are idiomatic C.
+# Requiring three characters make the code worse, not clearer; renaming rc to
+# result would hurt readability more than it helps. Disabled with rationale.
+#
+# C11 Annex K (*_s) is optional and absent in glibc/musl, so it cannot be used
+# portably. Bounded snprintf/memcpy/memset with explicit sizeof are the idiom
+# the project uses instead.
+Checks: >
+  -*,
+  bugprone-*,
+  clang-analyzer-*,
+  cert-*,
+  performance-*,
+  -bugprone-easily-swappable-parameters,
+  -readability-identifier-length,
+  -readability-magic-numbers,
+  -clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*/(include/sessd|src|clients|tools)/.*'
+FormatStyle: none
+UseColor: false
+SystemHeaders: false

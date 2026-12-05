@@ -1,0 +1,55 @@
+{
+  "sessions": [
+    {
+      "session_id": "golden-s-carol",
+      "event_id": "golden-carol",
+      "user": "carol",
+      "tty": "pts/3",
+      "host": "2001:db8::1",
+      "service": "sshd",
+      "container": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "source": "pam",
+      "login_us": 1705395600000000,
+      "idle_us": 0,
+      "idle_known": false,
+      "logout_us": null,
+      "still_logged_in": true,
+      "status": "confirmed",
+      "type": "login"
+    },
+    {
+      "session_id": "golden-s-alice",
+      "event_id": "golden-alice",
+      "user": "alice",
+      "tty": "pts/0",
+      "host": "192.0.2.1",
+      "service": "sshd",
+      "container": "",
+      "source": "pam",
+      "login_us": 1705314600000000,
+      "idle_us": 0,
+      "idle_known": false,
+      "logout_us": 1705318200000000,
+      "still_logged_in": false,
+      "status": "closed",
+      "type": "login"
+    },
+    {
+      "session_id": "golden-s-bob",
+      "event_id": "golden-bob",
+      "user": "bob",
+      "tty": "tty1",
+      "host": "",
+      "service": "login",
+      "container": "",
+      "source": "pam",
+      "login_us": 1705226400000000,
+      "idle_us": 0,
+      "idle_known": false,
+      "logout_us": 1705228200000000,
+      "still_logged_in": false,
+      "status": "closed",
+      "type": "login"
+    }
+  ]
+}

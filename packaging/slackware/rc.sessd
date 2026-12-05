@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# sysvinit script for sessd on Slackware. The daemon runs in foreground so the
+# pid we record is the real process, not a wrapper we would have to reap.
+
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/usr/sbin:/bin:/usr/bin
+PIDFILE=/var/run/sessd.pid
+SOCKET=/run/sessd/io.sessd
+
+sessd_running() {
+	[ -r "$PIDFILE" ] || return 1
+	pid=$(cat "$PIDFILE" 2>/dev/null) || return 1
+	[ -n "$pid" ] || return 1
+	kill -0 "$pid" 2>/dev/null
+}
+
+sessd_start() {
+	if sessd_running; then
+		echo "sessd is already running."
+		return 0
+	fi
+	# A leftover PID file from a crash makes sessd_running() check a dead or
+	# reused pid. Remove it before start, otherwise this script refuses to
+	# start a daemon that is actually not there.
+	if [ -e "$PIDFILE" ]; then
+		rm -f "$PIDFILE"
+	fi
+
+	echo "Starting sessd..."
+	mkdir -p /var/lib/sessd/spool /run/sessd
+	chown sessd:sessd /var/lib/sessd /run/sessd
+	chown root:sessd /var/lib/sessd/spool
+	chmod 0700 /var/lib/sessd
+	chmod 2770 /var/lib/sessd/spool
+	chmod 0755 /run/sessd
+
+	setpriv --reuid=sessd --regid=sessd --clear-groups \
+		--bounding-set=-all \
+		--inh-caps=+net_admin,+sys_ptrace \
+		--ambient-caps=+net_admin,+sys_ptrace \
+		--no-new-privs \
+		/usr/sbin/sessd --foreground --config /etc/sessd/sessd.conf &
+	echo $! >"$PIDFILE"
+
+	i=0
+	while [ "$i" -lt 5 ]; do
+		if [ -S "$SOCKET" ]; then
+			return 0
+		fi
+		sleep 1
+		i=$((i + 1))
+	done
+
+	echo "sessd did not create $SOCKET" >&2
+	return 1
+}
+
+sessd_stop() {
+	if ! sessd_running; then
+		echo "sessd is not running."
+		rm -f "$PIDFILE" "$SOCKET"
+		return 0
+	fi
+
+	echo "Stopping sessd..."
+	pid=$(cat "$PIDFILE")
+	kill "$pid" 2>/dev/null || true
+
+	i=0
+	while [ "$i" -lt 10 ]; do
+		kill -0 "$pid" 2>/dev/null || break
+		sleep 1
+		i=$((i + 1))
+	done
+
+	if kill -0 "$pid" 2>/dev/null; then
+		echo "sessd did not stop; sending SIGKILL." >&2
+		kill -9 "$pid" 2>/dev/null || true
+	fi
+
+	rm -f "$PIDFILE" "$SOCKET"
+	return 0
+}
+
+sessd_restart() {
+	sessd_stop
+	sleep 1
+	sessd_start
+}
+
+sessd_status() {
+	if sessd_running; then
+		echo "sessd is running (pid $(cat "$PIDFILE"))."
+		return 0
+	fi
+	echo "sessd is stopped."
+	return 1
+}
+
+case "$1" in
+	start) sessd_start ;;
+	stop) sessd_stop ;;
+	restart) sessd_restart ;;
+	status) sessd_status ;;
+	*)
+		echo "Usage: $0 {start|stop|restart|status}" >&2
+		exit 1
+		;;
+esac

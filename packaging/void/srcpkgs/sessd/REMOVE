@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+
+case "$ACTION" in
+pre)
+	if [ "$UPDATE" = no ]; then
+		sv stop sessd >/dev/null 2>&1 || true
+	fi
+	;;
+post)
+	if [ "$UPDATE" = no ]; then
+		rm -rf /var/lib/sessd /run/sessd
+	fi
+	;;
+esac

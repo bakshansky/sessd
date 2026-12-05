@@ -1,0 +1,5 @@
+scenario=dedup_hit
+bus_fd=42
+status[0] mode=systemd healthy=1 pam=1 logind=0
+count=1
+session[0] source=pam user=alice tty=pts/0 host=pam-host service=sshd pid=123 login_us=1700000000000000 idle_known=1 idle_us=9000000 session_id=pam-session-1 event_id=pam-event-1

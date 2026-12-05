@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+[Unit]
+Description=sessd session state daemon
+Documentation=man:sessd(8)
+After=local-fs.target network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/sessd --foreground --config /etc/sessd/sessd.conf
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2
+User=sessd
+Group=sessd
+RuntimeDirectory=sessd
+RuntimeDirectoryMode=0755
+StateDirectory=sessd
+StateDirectoryMode=0700
+# Never run as UID 0: the daemon check geteuid and fail closed, so a root
+# service dies at startup instead of running with too much privilege. Both
+# capabilities must be effective at startup too, or the daemon cannot raise
+# them later, after privileges are dropped, to write the utmp files.
+AmbientCapabilities=CAP_NET_ADMIN CAP_SYS_PTRACE
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_PTRACE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectClock=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+ProtectControlGroups=yes
+SystemCallArchitectures=native
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+PrivateDevices=yes
+DevicePolicy=closed
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+PrivateTmp=yes
+SupplementaryGroups=utmp
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+# logrotate recreates wtmp/btmp as new inodes, so the directory itself must be
+# writable; listing only the files breaks writes after a rotate. The leading
+# '-' lets the unit start if the directory is absent. This is broader than
+# ideal; pair it with the AppArmor profile, which still denies unrelated files.
+ReadWritePaths=-/var/log
+OOMScoreAdjust=-500
+LimitNOFILE=65536
+LimitCORE=0
+MemoryMax=256M
+MemoryHigh=192M
+# Defense in depth for history.db, WAL, and SHM: without 0077, the database
+# inherit a too-wide umask from the service manager and leak login history.
+# The daemon also sets this umask itself, so the database stay private even
+# when it run outside systemd.
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

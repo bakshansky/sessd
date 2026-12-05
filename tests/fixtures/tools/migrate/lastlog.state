@@ -1,0 +1,6 @@
+events_closed=0
+events_failed=0
+events_login=0
+events_reboot=0
+events_total=0
+lastlog_entries=1

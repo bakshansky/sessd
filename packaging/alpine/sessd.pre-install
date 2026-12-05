@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+if ! getent group sessd >/dev/null 2>&1; then
+	addgroup -S sessd || exit 1
+fi
+if ! getent passwd sessd >/dev/null 2>&1; then
+	adduser -S -D -H -h /var/lib/sessd -s /sbin/nologin -G sessd sessd || exit 1
+fi
+# The optional wtmp/btmp writer opens /var/log/{wtmp,btmp}, which on many
+# systems are group-utmp writable. Joining here avoids EACCES later, when the
+# daemon has already dropped privileges. The getent guard keeps the install
+# working on Alpine hosts that have no utmp group at all.
+if getent group utmp >/dev/null 2>&1; then
+	addgroup sessd utmp 2>/dev/null || true
+fi
+
+install -d -o sessd -g sessd -m 0700 /var/lib/sessd || exit 1
+install -d -o root -g sessd -m 2770 /var/lib/sessd/spool || exit 1
+install -d -o sessd -g sessd -m 0755 /run/sessd || exit 1
+
+exit 0

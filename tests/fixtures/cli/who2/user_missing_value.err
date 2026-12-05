@@ -1,0 +1,10 @@
+who2: --user requires a value
+Usage: who2 [options]
+
+Show currently active sessions from the sessd daemon.
+
+  -u, --user USER       only sessions for USER
+      --socket PATH     daemon socket (default /run/sessd/io.sessd)
+      --json            machine-readable output
+      --help            show this help
+      --version         show the version

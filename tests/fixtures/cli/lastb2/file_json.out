@@ -1,0 +1,12 @@
+{
+  "entries": [
+    {
+      "event_id": "83f920bb-0ab0-5afa-af78-55ccac878039",
+      "user": "mallory",
+      "tty": "ssh",
+      "host": "198.51.100.7",
+      "service": "",
+      "timestamp_us": 1705600200000000
+    }
+  ]
+}

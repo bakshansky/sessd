@@ -1,0 +1,135 @@
+sessd PAM integration
+=====================
+
+The PAM package installs pam_sessd.so. On Debian/Ubuntu the package registers
+a pam-auth-update profile that adds the session line automatically. On RPM,
+Arch, Alpine, Void, Gentoo, and Slackware, enabling session recording is an
+explicit administrator action: a wrong edit to a shared PAM stack can lock
+every account out of the machine.
+
+The installed path of this document and of pam_sessd.so depends on the
+distribution, so a fixed path in this README would go stale. Ask the package
+manager where it put them instead:
+
+	# Debian/Ubuntu
+	dpkg -L libpam-sessd | grep -E 'README\.pam|pam_sessd\.so'
+
+	# RPM distributions
+	rpm -ql libpam-sessd | grep -E 'README\.pam|pam_sessd\.so'
+
+	# Arch Linux
+	pacman -Ql libpam-sessd | grep -E 'README\.pam|pam_sessd\.so'
+
+	# Alpine Linux
+	apk info -L sessd-pam | grep -E 'README\.pam|pam_sessd\.so'
+
+	# Void Linux
+	xbps-query -R -f sessd-pam | grep -E 'README\.pam|pam_sessd\.so'
+
+	# Gentoo Linux
+	equery files -m sys-apps/sessd 2>/dev/null | grep -E 'README\.pam|pam_sessd\.so'
+
+1. Enable session recording
+---------------------------
+
+On Debian/Ubuntu pam-auth-update has already added the line. Elsewhere, or for
+one service, add this to the session stack after the existing session lines:
+
+	session optional pam_sessd.so
+
+For OpenSSH use /etc/pam.d/sshd. For console logins the file is usually
+/etc/pam.d/login (Debian, RPM, Void), /etc/pam.d/system-login (Arch, Gentoo),
+or /etc/pam.d/base-session (Alpine). "optional" is deliberate: a missing
+daemon or module error must never deny a login, because PAM stack used for
+recovery too and a required line can lock out every account. The module writes
+the event to /var/lib/sessd/spool before contacting the daemon; if sessd is
+down, no one is there to receive it, so the event stay on disk and is replayed
+later.
+
+Do not put the line in a shared authentication file such as
+/etc/pam.d/system-auth: many services, including recovery paths, include it.
+Prefer one service first and test in a second terminal before closing the
+current session.
+
+2. Shared system authentication
+-------------------------------
+
+Fedora and Rocky generate /etc/pam.d/system-auth and password-auth from the
+active authselect profile. Do not edit them; create a custom profile:
+
+	authselect create-profile sessd -b sssd
+	# Add the session line to
+	# /etc/authselect/custom/sessd/system-auth
+	# and, if you use it, password-auth.
+	authselect select custom/sessd
+	authselect check
+
+openSUSE ships /etc/pam.d/common-session. Add the line there only if every
+service including it should record sessions; otherwise use a service-specific
+file from section 1.
+
+3. Failed-login history for lastb2
+----------------------------------
+
+The session hook records successful logins and logouts. To record password and
+keyboard-interactive failures, keep the pam_unix line but replace its control
+field with:
+
+	[success=done default=ignore]
+
+Then put this line immediately after it:
+
+	auth [default=die] pam_sessd.so authfail
+
+For example, change:
+
+	auth sufficient pam_unix.so try_first_pass
+
+to:
+
+	auth [success=done default=ignore] pam_unix.so try_first_pass
+	auth [default=die] pam_sessd.so authfail
+
+The authfail instance runs only when pam_unix fails, because pam_unix with
+success=done stops the stack on success. It records the failure and returns
+PAM_IGNORE, so it does not turn a failure into a success or a denial: the
+authentication result is unchanged. OpenSSH does not call PAM authentication
+for publickey, so failed keys are not recorded.
+
+4. Alpine Linux
+---------------
+
+BusyBox login, su, and crond do not call PAM, so they cannot record sessions
+through this module. Use a PAM-enabled service such as an openssh-server built
+with PAM, or the direct Varlink clients. Alpine has no util-linux `last`; use
+`last2` for live and offline history.
+
+5. Verification and removal
+---------------------------
+
+After the first login:
+
+	who2
+	last2 -n 10
+
+Both read the local sessd socket. If the daemon is down, inspect
+/var/lib/sessd/spool and the daemon log:
+
+	# systemd distributions
+	journalctl -u sessd
+
+	# OpenRC (Alpine, Gentoo) and runit (Void)
+	tail -n 50 /var/log/sessd.log
+
+	sessd-inspect --json
+
+The module checks `GetInfo.api_version` and requires api_version=1 exactly; a
+mismatch keep the event in the spool rather than send an incompatible request
+that the daemon could not parse or, worse, misread as a different field.
+
+To disable recording, remove the lines you added from the service file (or the
+authselect profile). Removing the PAM package does not remove a hand-added
+line.
+
+An example service template is installed as /etc/pam.d/sessd-example; it is
+inactive unless a service named sessd-example uses it.

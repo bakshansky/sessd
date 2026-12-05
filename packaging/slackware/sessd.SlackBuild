@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# Slackware build script for sessd. Built without PAM and systemd, matching a
+# stock Slackware 15.0 system. Requires Meson >= 0.61.0 (15.0 ships 0.59.4).
+
+cd "$(dirname "$0")" || exit 1
+CWD=$(pwd)
+
+PRGNAM=sessd
+VERSION=${VERSION:-0.1.0}
+SRCVER=${SRCVER:-0.1.0}
+BUILD=${BUILD:-1}
+TAG=${TAG:-_sessd}
+
+TMP=${TMP:-/var/tmp}
+PKG=$TMP/package-$PRGNAM
+OUTPUT=${OUTPUT:-/var/tmp}
+
+if [ -z "$ARCH" ]; then
+	case "$(uname -m)" in
+		i?86) ARCH=i586 ;;
+		arm*) ARCH=arm ;;
+		*) ARCH=$(uname -m) ;;
+	esac
+fi
+
+case "$ARCH" in
+	x86_64) LIBDIRSUFFIX=64 ;;
+	*) LIBDIRSUFFIX= ;;
+esac
+
+SLKCFLAGS=${SLKCFLAGS:-"-O2 -fPIC"}
+
+set -e
+
+if ! command -v meson >/dev/null 2>&1; then
+	echo "sessd requires Meson >= 0.61.0; meson is not installed." >&2
+	echo "Install it, for example: python3 -m pip install --upgrade meson" >&2
+	exit 1
+fi
+if [ "$(printf '%s\n' 0.61.0 "$(meson --version)" | sort -V | head -n1)" != "0.61.0" ]; then
+	echo "sessd requires Meson >= 0.61.0 (found $(meson --version))." >&2
+	echo "Install it, for example: python3 -m pip install --upgrade meson" >&2
+	exit 1
+fi
+
+rm -rf "$PKG"
+mkdir -p "$TMP" "$PKG" "$OUTPUT"
+cd "$TMP"
+rm -rf "$PRGNAM-$SRCVER"
+tar xvf "$CWD/$PRGNAM-$SRCVER.tar.gz"
+cd "$PRGNAM-$SRCVER"
+chown -R root:root .
+find -L . -perm /111 -a \! -perm 755 -exec chmod 755 {} + 2>/dev/null || true
+
+CFLAGS="$SLKCFLAGS" \
+CXXFLAGS="$SLKCFLAGS" \
+meson setup build \
+	--prefix=/usr \
+	--libdir="/usr/lib${LIBDIRSUFFIX}" \
+	--mandir=/usr/man \
+	--buildtype=release \
+	-Dsystemd=disabled \
+	-Dpam=disabled \
+	-Dshadow=enabled \
+	-Daudit=disabled \
+	-Dtests=false
+
+meson compile -C build
+DESTDIR="$PKG" meson install -C build
+
+# Drop systemd/PAM files the shared Meson rules may install; stock Slackware 15
+# have neither, and shipping the units would just confuse the init system.
+rm -rf "$PKG/usr/lib/systemd" "$PKG/usr/lib/tmpfiles.d" "$PKG/usr/lib/sysusers.d" \
+			 "$PKG/usr/lib${LIBDIRSUFFIX}/systemd" \
+			 "$PKG/usr/lib${LIBDIRSUFFIX}/tmpfiles.d" \
+			 "$PKG/usr/lib/security" "$PKG/usr/lib${LIBDIRSUFFIX}/security"
+
+# Install the init script directly so removepkg removes it; ship the config as
+# .new for doinst.sh, which moves it only when no local config exists.
+mkdir -p "$PKG/etc/sessd" "$PKG/etc/rc.d"
+install -m 0755 "$CWD/rc.sessd" "$PKG/etc/rc.d/rc.sessd"
+install -m 0644 config/sessd.conf "$PKG/etc/sessd/sessd.conf.new"
+
+# Man pages are installed under /usr/man on Slackware, not /usr/share/man, so
+# they must be gzipped here by hand.
+if [ -d "$PKG/usr/man" ]; then
+	find "$PKG/usr/man" -type f -exec gzip -9 {} +
+fi
+
+# Strip ELF binaries to shrink the package; the shared objects are skipped
+# because PAM is off and the project ships no libraries in this build.
+find "$PKG" -print0 | xargs -0 file 2>/dev/null |
+	grep -e "executable" -e "shared object" | grep ELF |
+	cut -f 1 -d : | xargs strip --strip-unneeded 2>/dev/null || true
+
+mkdir -p "$PKG/usr/doc/$PRGNAM-$VERSION"
+cp -a README.md INSTALL.md LICENSE-MIT LICENSE-APACHE NOTICE "$PKG/usr/doc/$PRGNAM-$VERSION/"
+cp -a "$CWD/README.md" "$PKG/usr/doc/$PRGNAM-$VERSION/README.slackware"
+cat "$CWD/$PRGNAM.SlackBuild" \
+	> "$PKG/usr/doc/$PRGNAM-$VERSION/$PRGNAM.SlackBuild"
+
+mkdir -p "$PKG/install"
+cat "$CWD/slack-desc" > "$PKG/install/slack-desc"
+cat "$CWD/doinst.sh" > "$PKG/install/doinst.sh"
+chmod 0755 "$PKG/install/doinst.sh"
+
+cd "$PKG"
+/sbin/makepkg -l y -c n "$OUTPUT/$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.txz"
+
+echo "Package created: $OUTPUT/$PRGNAM-$VERSION-$ARCH-$BUILD$TAG.txz"

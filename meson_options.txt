@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+option(
+	'systemd',
+	type: 'combo',
+	choices: ['auto', 'enabled', 'disabled'],
+	value: 'auto',
+	description: 'Build systemd-logind live-state support when libsystemd is available',
+)
+
+option(
+	'shadow',
+	type: 'combo',
+	choices: ['auto', 'enabled', 'disabled'],
+	value: 'auto',
+	description: 'Legacy wtmp/btmp shadow writer (auto/enabled build it; disabled omits shadow.c)',
+)
+
+option(
+	'audit',
+	type: 'combo',
+	choices: ['auto', 'enabled', 'disabled'],
+	value: 'auto',
+	description: 'Send Linux audit records when libaudit is available',
+)
+
+option(
+	'tests',
+	type: 'boolean',
+	value: true,
+	description: 'Build unit and integration tests',
+)
+
+option(
+	'pam',
+	type: 'combo',
+	choices: ['auto', 'enabled', 'disabled'],
+	value: 'auto',
+	description: 'Build the pam_sessd module when PAM headers are available',
+)
+
+option(
+	'pamdir',
+	type: 'string',
+	value: '',
+	description: 'PAM module install directory (default: libdir/security)',
+)
+
+option(
+	'fuzz',
+	type: 'boolean',
+	value: false,
+	description: 'Build libFuzzer harnesses in tests/fuzz (requires Clang)',
+)

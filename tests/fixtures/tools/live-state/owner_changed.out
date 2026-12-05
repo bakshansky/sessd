@@ -1,0 +1,4 @@
+status[0] mode=systemd healthy=1 pam=1 logind=0
+status[1] mode=systemd healthy=0 pam=1 logind=0
+status[2] mode=systemd healthy=1 pam=1 logind=0
+status[3] mode=systemd healthy=1 pam=1 logind=0

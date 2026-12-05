@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# Example PAM service file for sessd.
+#
+# Inactive unless a service named sessd-example uses it. It holds only the
+# sessd session hook because auth, account, and password stacks differ between
+# distributions (system-auth, system-login, login, base-session, common-*).
+# Copy the session line into the service you want to record; do not replace
+# that service's existing stack, or you break pam_systemd and friends.
+#
+# See README.pam for distribution instructions, the optional authfail hook,
+# and verification. pam_sessd.so requires GetInfo.api_version=1.
+
+session    optional     pam_sessd.so

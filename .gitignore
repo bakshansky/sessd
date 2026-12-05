@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+# Public mid migration from Forgejo to GitHub Actions. Hide .forgejo/ and
+# docs/development/ci.md so nobody mistakes a half-dismantled setup for
+# working CI. I would write the forbidden four letter T-word here, but
+# docs/development/coding-style.md demands an issue link, and filing a
+# ticket on the very forge we are actively abandoning feels like peak comedy.
+# Forgive this heinous crime just this once pleeeease.
+.forgejo/
+docs/development/ci.md
+
+# Build outputs; keep these out of the tree so status stays usable
+# after several build directories are created during a release.
+build/
+build-*/
+builddir/
+*.o
+*.a
+*.so
+compile_commands.json
+*.log
+*.profraw
+*.profdata
+*.dSYM/
+
+# Generated Doxygen HTML (regenerated from source docs, never edit by hand).
+docs/doxygen/
+
+# Test and coverage outputs; these change on every run and are not source.
+tests/results/
+*.gcda
+*.gcno
+*.gcov
+coverage/
+
+# Python development environment (local virtualenv is not part of the repo).
+.venv/
+__pycache__/
+*.py[cod]
+
+# Editor and tooling state (per-user, would cause noise in every diff).
+.cache/
+.clangd/
+tags
+*.swp
+*.swo

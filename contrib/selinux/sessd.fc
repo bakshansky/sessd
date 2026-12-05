@@ -1,0 +1,11 @@
+/usr/sbin/sessd -- gen_context(system_u:object_r:sessd_exec_t,s0)
+/usr/bin/sessd -- gen_context(system_u:object_r:sessd_exec_t,s0)
+/etc/sessd/sessd\.conf -- gen_context(system_u:object_r:sessd_etc_t,s0)
+/etc/sessd/sessd\.conf\.example -- gen_context(system_u:object_r:sessd_etc_t,s0)
+/etc/apparmor\.d/usr\.sbin\.sessd -- gen_context(system_u:object_r:sessd_etc_t,s0)
+/var/lib/sessd(/.*)? gen_context(system_u:object_r:sessd_var_lib_t,s0)
+# Keep the spool rule after the generic state rule: matchpathcon use the last
+# matching expression, not the first one, so the more specific type must come
+# last or the spool silently inherits the broad /var/lib type.
+/var/lib/sessd/spool(/.*)? gen_context(system_u:object_r:sessd_spool_t,s0)
+/run/sessd(/.*)? gen_context(system_u:object_r:sessd_var_run_t,s0)

@@ -1,0 +1,15 @@
+Usage: sessd-migrate [options]
+
+Import legacy binary and SQLite wtmpdb/lastlog2 history into sessd.
+
+  --db PATH        history database (default /var/lib/sessd/history.db)
+  --wtmp PATH      wtmp file (default /var/log/wtmp)
+  --btmp PATH      btmp file (default /var/log/btmp)
+  --lastlog PATH   lastlog file (default /var/log/lastlog)
+  --from-wtmpdb PATH  import a wtmpdb SQLite database (explicit path)
+  --from-lastlog2 PATH import a lastlog2 SQLite database (explicit path)
+  --dry-run        parse and report without writing the database
+  --resolve-uid    resolve lastlog UIDs with getpwuid (default)
+  --no-resolve     skip lastlog UID resolution
+  --help           show this help
+  --version        show the version

@@ -1,0 +1,1 @@
+{"method":"io.sessd.Login","parameters":{"event_id":"01900000-0000-7000-8000-000000000010","user":"alice","tty":"pts/0","host":"host.example","service":"sshd","source_ip":"192.0.2.1","container":"","pid":1234,"pid_start_ticks":5678,"boot_id":"01234567-89ab-cdef-0123-456789abcdef"}}

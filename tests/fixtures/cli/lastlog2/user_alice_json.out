@@ -1,0 +1,11 @@
+{
+  "entries": [
+    {
+      "user": "alice",
+      "last_login_us": 1705314600000000,
+      "tty": "pts/0",
+      "host": "192.0.2.1",
+      "service": "sshd"
+    }
+  ]
+}

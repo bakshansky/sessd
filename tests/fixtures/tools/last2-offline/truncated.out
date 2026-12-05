@@ -1,0 +1,10 @@
+USER     TTY          FROM                 LOGIN@           DURATION
+user8    pts/8        -                    Wed Jan 17 14:00 still logged in
+user7    pts/7        -                    Wed Jan 17 14:00 still logged in
+user6    pts/6        -                    Wed Jan 17 14:00 still logged in
+user5    pts/5        -                    Wed Jan 17 14:00 still logged in
+user4    pts/4        -                    Wed Jan 17 14:00 still logged in
+user3    pts/3        -                    Wed Jan 17 14:00 still logged in
+user2    pts/2        -                    Wed Jan 17 14:00 still logged in
+user1    pts/1        -                    Wed Jan 17 14:00 still logged in
+user0    pts/0        -                    Wed Jan 17 14:00 still logged in

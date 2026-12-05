@@ -1,0 +1,2 @@
+usr/lib/*/security/pam_sessd.so
+usr/share/man/man8/pam_sessd.8

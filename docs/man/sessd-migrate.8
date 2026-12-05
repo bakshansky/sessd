@@ -1,0 +1,169 @@
+.\" SPDX-FileCopyrightText: 2026 Roman Bakshansky
+.\" SPDX-License-Identifier: MIT OR Apache-2.0
+.TH SESSD-MIGRATE 8 "November 2026" "sessd 0.1.0" "System Administration"
+.SH NAME
+sessd-migrate \- import legacy binary and SQLite login history into sessd
+.SH SYNOPSIS
+.B sessd-migrate
+[\fB--db\fR \fIPATH\fR] [\fB--wtmp\fR \fIPATH\fR] [\fB--btmp\fR \fIPATH\fR]
+[\fB--lastlog\fR \fIPATH\fR]
+[\fB--from-wtmpdb\fR \fIPATH\fR] [\fB--from-lastlog2\fR \fIPATH\fR]
+[\fB--dry-run\fR] [\fB--resolve-uid\fR|\fB--no-resolve\fR]
+[\fB--help\fR] [\fB--version\fR]
+.SH DESCRIPTION
+.B sessd-migrate
+imports login history into the sessd history database. It is an offline admin
+tool; the daemon does not need to be running. Legacy binary sources are read
+by default. SQLite sources are read only when explicitly requested:
+.BR \-\-from-wtmpdb
+and
+.BR \-\-from-lastlog2 .
+There is no probing or guessed default path.
+.PP
+Each imported binary login gets a deterministic event id:
+.IP
+.nf
+uuid5(SESSD_NAMESPACE_SESSD, "{source}:{user}:{timestamp_us}:{tty}:{pid}")
+.fi
+.PP
+The source is `wtmp` or `btmp`; `timestamp_us` is the login time for wtmp and
+the failure time for btmp. lastlog has no event id. The source prefix keeps a
+wtmp login and a btmp failure with identical fields distinct. The session id is
+`uuid5("session:{event_id}:0::0")`. Re-running the command therefore does not
+create duplicates, even after a partial import.
+.PP
+Binary logout records are paired with logins by \fB(user, tty, pid)\fR, not by
+timestamp. A login without a logout is imported as a closed session whose
+logout time equals its login time; a logout without a login is skipped with a
+warning. A logout earlier than its login is closed at the login time.
+.PP
+A wtmpdb row is one session and carries its own optional
+.B Logout
+value, so no pairing step is needed. Its event id is
+.IP
+.nf
+uuid5(SESSD_NAMESPACE_SESSD, "wtmpdb:{ID}")
+.fi
+.PP
+A lastlog2 row updates the sessd lastlog table. The newest timestamp wins, so
+lastlog2 and the binary lastlog can be imported into the same database.
+.SH OPTIONS
+.TP
+.BR \-\-db " " \fIPATH\fR
+History database. The default is
+.BR /var/lib/sessd/history.db .
+.TP
+.BR \-\-wtmp " " \fIPATH\fR
+Binary wtmp source. The default is
+.BR /var/log/wtmp .
+.TP
+.BR \-\-btmp " " \fIPATH\fR
+Binary btmp source. The default is
+.BR /var/log/btmp .
+.TP
+.BR \-\-lastlog " " \fIPATH\fR
+Binary lastlog source. The default is
+.BR /var/log/lastlog .
+.TP
+.BR \-\-from-wtmpdb " " \fIPATH\fR
+Read a wtmpdb SQLite database. The path is required. The expected table is
+.B wtmp
+with columns
+.BR ID ,
+.BR Type ,
+.BR User ,
+.BR Login ,
+.BR Logout ,
+.BR TTY ,
+.BR RemoteHost ,
+and
+.BR Service .
+Type 3 (USER_PROCESS) becomes a LOGIN event, type 1 (BOOT_TIME) becomes a
+REBOOT event, and type 2 (RUNLEVEL), type 0 (EMPTY), and unknown types are
+skipped with a warning. A missing table or required column is a schema
+mismatch and exits 1.
+.TP
+.BR \-\-from-lastlog2 " " \fIPATH\fR
+Read a lastlog2 SQLite database. The path is required. The expected table is
+.B Lastlog2
+with columns
+.BR Name ,
+.BR Time ,
+.BR TTY ,
+.BR RemoteHost ,
+and
+.BR Service .
+.B Time
+is in seconds. A zero or NULL time means "never logged in" and is skipped with
+a warning. The row is written only when it is newer than the stored lastlog
+entry.
+.TP
+.B \-\-dry-run
+Parse and print statistics without writing the database. The database is
+opened read-only.
+.TP
+.B \-\-resolve-uid
+Resolve binary lastlog UIDs through getpwuid (default).
+.TP
+.B \-\-no-resolve
+Do not import the binary lastlog; UID resolution is skipped. This does not
+affect
+.BR \-\-from-lastlog2 .
+.TP
+.B \-\-help
+Show usage.
+.TP
+.B \-\-version
+Show the version.
+.SH OUTPUT
+The command prints counters:
+.BR records_read ,
+.BR sessions_paired ,
+.BR orphan_logins ,
+.BR orphan_logouts ,
+.BR unknown_uids ,
+.BR corrupted_records ,
+.BR lastlog_entries ,
+.BR failed_records ,
+.BR clock_regressions ,
+.BR wtmpdb_records ,
+.BR wtmpdb_sessions ,
+.BR wtmpdb_reboots ,
+.BR wtmpdb_skipped ,
+.BR lastlog2_entries ,
+.BR lastlog2_skipped ,
+and an estimated database growth. A truncated final binary record is counted
+as corruption and the command still exits successfully after importing
+complete records.
+.SH "EXIT STATUS"
+.TP
+.B 0
+Import completed, including warnings and skipped rows.
+.TP
+.B 1
+The database or an explicitly requested source file could not be opened, a
+source schema did not match, or a write failed.
+.TP
+.B 2
+Invalid command line.
+.SH NOTES
+The wtmpdb Type values are the upstream wtmpdb values
+.RB ( EMPTY=0 ,
+.BR BOOT_TIME=1 ,
+.BR RUNLEVEL=2 ,
+.BR USER_PROCESS=3 ),
+not the legacy utmp values. There is no DEAD_PROCESS row: logout is the
+.B Logout
+column on the session row.
+.PP
+lastlog2
+.B Time
+is in seconds, not microseconds. The adapter converts it to sessd's
+microsecond timestamps.
+.PP
+Binary imports use one transaction for all sources. A schema mismatch or write
+failure rolls the whole import back. Warnings for skipped rows do not fail the
+import.
+.SH "SEE ALSO"
+.BR sessd-inspect (8),
+.BR last2 (1)

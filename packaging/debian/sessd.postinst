@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+set -e
+
+# Create the service account before dh_installsystemd starts the unit; without
+# it the start fail with "user sessd does not exist" on a fresh install.
+if [ "$1" = configure ]; then
+	if command -v systemd-sysusers >/dev/null 2>&1; then
+		systemd-sysusers /usr/lib/sysusers.d/sessd.conf || true
+	fi
+	# Non-systemd or minimal installs still need the service account, because
+	# systemd-sysusers above is skipped when the binary is absent.
+	if ! getent group sessd >/dev/null 2>&1; then
+		addgroup --system sessd || true
+	fi
+	if ! getent passwd sessd >/dev/null 2>&1; then
+		adduser --system --no-create-home --home /var/lib/sessd \
+			--shell /usr/sbin/nologin --ingroup sessd sessd || true
+	fi
+	if ! getent group sessd >/dev/null 2>&1 ||
+		! getent passwd sessd >/dev/null 2>&1; then
+		echo "sessd: cannot create the sessd service account" >&2
+		exit 1
+	fi
+fi
+
+# The daemon runs as sessd and must own its state files; older installs could
+# leave root-owned databases behind from when the service was started by root.
+if [ "$1" = configure ]; then
+	install -d -o sessd -g sessd -m 0700 /var/lib/sessd
+	install -d -o root -g sessd -m 2770 /var/lib/sessd/spool
+	for file in history.db history.db-wal history.db-shm; do
+		if [ -e "/var/lib/sessd/$file" ]; then
+			chown sessd:sessd "/var/lib/sessd/$file" 2>/dev/null || true
+			chmod 0600 "/var/lib/sessd/$file" 2>/dev/null || true
+		fi
+	done
+fi
+
+#DEBHELPER#
+
+exit 0

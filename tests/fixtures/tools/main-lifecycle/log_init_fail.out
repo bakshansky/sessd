@@ -1,0 +1,3 @@
+scenario=log_init_fail
+sequence=config_load,log_init
+logs=

@@ -1,0 +1,18 @@
+sessd -- Y2038-safe session tracking daemon
+Copyright 2026 Roman Bakshansky
+
+This project is dual-licensed under your choice of:
+
+	- MIT License        (see LICENSE-MIT)
+	- Apache License 2.0 (see LICENSE-APACHE)
+
+SPDX-License-Identifier: MIT OR Apache-2.0
+
+You may use sessd under either license, at your option. You do not have to
+choose now; the dual license permits redistribution under either set of terms.
+
+For contributions: unless you explicitly state otherwise, any contribution
+you submit is licensed under the same dual license (MIT OR Apache-2.0).
+
+Third-party dependencies (SQLite, jansson, Linux-PAM, libsystemd, musl/glibc)
+remain under their own licenses and are not relicensed by this notice.

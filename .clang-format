@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+Standard:        Auto
+IndentWidth:     8
+TabWidth:        8
+UseTab:          AlignWithSpaces
+ColumnLimit:     100
+DerivePointerAlignment: false
+PointerAlignment: Right
+IndentPPDirectives: AfterHash
+AlignAfterOpenBracket: Align
+AlignOperands:   Align
+ContinuationIndentWidth: 8
+SpaceBeforeParens: ControlStatements
+SpaceAfterCStyleCast: false
+MaxEmptyLinesToKeep: 1
+
+SortIncludes:    false
+IncludeBlocks:   Preserve
+
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterFunction: true
+  AfterControlStatement: Never
+  AfterEnum: false
+  AfterStruct: false
+  AfterUnion: false
+  AfterExternBlock: false
+  BeforeElse: false
+  IndentBraces: false
+  SplitEmptyFunction: true
+  SplitEmptyRecord: true
+
+AllowShortFunctionsOnASingleLine: None
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortCaseLabelsOnASingleLine: false
+
+BinPackArguments: true
+BinPackParameters: true
+
+AlwaysBreakAfterDefinitionReturnType: All
+AlwaysBreakAfterReturnType: AllDefinitions
+
+AlignConsecutiveDeclarations: true
+AlignTrailingComments: true
+BreakBeforeBinaryOperators: None
+Cpp11BracedListStyle: false
+IndentCaseLabels: false
+IndentGotoLabels: false
+ReflowComments: false

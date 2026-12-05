@@ -1,0 +1,73 @@
+.\" SPDX-FileCopyrightText: 2026 Roman Bakshansky
+.\" SPDX-License-Identifier: MIT OR Apache-2.0
+.TH SESSD-INSPECT 8 "November 2026" "sessd 0.1.0" "System Administration"
+.SH NAME
+sessd-inspect \- offline diagnostics and maintenance for a sessd database
+.SH SYNOPSIS
+.B sessd-inspect
+[\fB--db\fR \fIPATH\fR] [\fB--stats\fR] [\fB--integrity-check\fR] [\fB--vacuum\fR]
+[\fB--json\fR]
+.SH DESCRIPTION
+.B sessd-inspect
+opens the history database directly and does not contact the daemon. Without a
+mode option it runs
+.BR "PRAGMA quick_check" ,
+reports the schema version, database and WAL sizes, event status counters,
+lastlog row count, oldest and newest event timestamps, and boot ids.
+.PP
+.B --integrity-check
+runs the full
+.BR "PRAGMA integrity_check" ,
+which scans every page and reports all errors.
+.B --vacuum
+is an offline operation: stop the daemon first. It runs
+.BR "PRAGMA wal_checkpoint(TRUNCATE)" " and " VACUUM;
+it requires read-write access and an exclusive lock. If the daemon holds the
+database, SQLite's busy timeout applies and the command reports a locked
+database instead of corrupting or force-unlocking it. Because auto_vacuum is
+not enabled, this is the manual way to reclaim space.
+.SH OPTIONS
+.TP
+.BR \-\-db " " \fIPATH\fR
+History database. The default is
+.BR /var/lib/sessd/history.db .
+.TP
+.B \-\-stats
+Print size, WAL size, event counters, lastlog count, and timestamp bounds
+without running an integrity scan.
+.TP
+.B \-\-integrity-check
+Run the full SQLite integrity check and print every reported error.
+.TP
+.B \-\-vacuum
+Checkpoint and truncate the WAL, then vacuum the database to reclaim space.
+.TP
+.B \-\-json
+Print a JSON object with the same fields.
+.TP
+.B \-\-help
+Show usage.
+.TP
+.B \-\-version
+Show the version.
+.SH "EXIT STATUS"
+.TP
+.B 0
+Database is readable and the requested operation succeeded.
+.TP
+.B 1
+The file is missing, permission is denied, the database is locked or busy, or
+the operation could not run. In particular a \fB\-\-vacuum\fR that cannot get
+the exclusive lock exits 1 with a lock/busy diagnostic.
+.TP
+.B 2
+The integrity check reported corruption.
+.SH NOTES
+.B \-\-vacuum
+is the only mutating mode. Stop the daemon before running it; a running daemon
+can hold the exclusive locks and SQLite's busy timeout applies. The command
+reports a locked or busy database and exits 1 rather than corrupting or
+force-unlocking it.
+.SH "SEE ALSO"
+.BR sessd-migrate (8),
+.BR sqlite3 (1)

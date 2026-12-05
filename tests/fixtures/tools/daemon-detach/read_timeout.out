@@ -1,0 +1,2 @@
+scenario=read_timeout
+result=rc=-110 zombie=0

@@ -1,0 +1,2 @@
+scenario=open_fail
+result=rc=-5 zombie=0

@@ -1,0 +1,138 @@
+.\" SPDX-FileCopyrightText: 2026 Roman Bakshansky
+.\" SPDX-License-Identifier: MIT OR Apache-2.0
+.TH LAST2 1 "November 2026" "sessd 0.1.0" "User Commands"
+.SH NAME
+last2 \- show session history from sessd
+.SH SYNOPSIS
+.B last2
+[\fB-u\fR \fIUSER\fR] [\fB-n\fR \fIN\fR]
+[\fB--since\fR \fIWHEN\fR] [\fB--until\fR \fIWHEN\fR]
+[\fB-f\fR \fIFILE\fR] [\fB--socket\fR \fIPATH\fR] [\fB--json\fR]
+.SH DESCRIPTION
+.B last2
+prints one line per session, not one line per login and logout event. A session
+still open is marked
+.RB "still logged in" ;
+a closed session shows its duration. A session in a container appends
+.BI "(" container: ID ")"
+to the user name. The JSON form includes the raw
+.B container
+field; an offline wtmp session has an empty value.
+.PP
+By default
+.B last2
+queries the sessd daemon and the history database is the source of truth.
+With
+.BR \-f ,
+it instead reads a legacy 384-byte wtmp file directly. Offline mode does not
+contact the daemon, open SQLite, or write anything. It is intended for rotated
+files such as
+.IR /var/log/wtmp.1
+and for inspecting history before an import.
+.SH OPTIONS
+.TP
+.BR \-u ", " \-\-user " " \fIUSER\fR
+Show only sessions for \fIUSER\fR.
+.TP
+.BR \-n ", " \-\-limit " " \fIN\fR
+Show at most \fIN\fR sessions; the default is 10 and values above 1000 are
+clamped to 1000. \fIN\fR must be non-negative; zero prints nothing and exits
+successfully, matching
+.BR last (1).
+.TP
+.BR \-\-since " " \fIWHEN\fR
+Lower timestamp bound. \fIWHEN\fR is \fIYYYY-MM-DD\fR,
+\fIYYYY-MM-DDTHH:MM:SS\fR, or \fI@epoch\fR.
+.TP
+.BR \-\-until " " \fIWHEN\fR
+Upper timestamp bound with the same formats. A date-only value includes the
+whole day.
+.TP
+.BR \-f " " \fIFILE\fR ", " \-\-file " " \fIFILE\fR
+Read a legacy 384-byte wtmp file in offline mode. The file is opened
+read-only. Logins and logouts are paired by \fB(user, tty, pid)\fR, the same
+rule used by
+.BR sessd-migrate (8).
+.TP
+.BR \-\-socket " " \fIPATH\fR
+Daemon socket. The default is
+.BR /run/sessd/io.sessd .
+Ignored with
+.BR \-f .
+.TP
+.B \-\-json
+Print the session response as JSON instead of the text table.
+.TP
+.B \-\-help
+Show usage.
+.TP
+.B \-\-version
+Show the version.
+.SH "EXIT STATUS"
+.TP
+.B 0
+Success. Offline mode also exits 0 after reporting a truncated final record or
+skipping a malformed record; complete records are still printed.
+.TP
+.B 1
+The daemon is unavailable or returned an error, or the
+.B \-f
+file cannot be opened or read.
+.TP
+.B 2
+Invalid command line, including a missing
+.B \-f
+value.
+.SH "OFFLINE NOTES"
+Offline mode is session-oriented like the daemon view:
+.IP \(bu 2
+.B USER_PROCESS
+starts a session and
+.B DEAD_PROCESS
+closes the newest unmatched login with the same \fB(user, tty, pid)\fR.
+.IP \(bu 2
+.BR BOOT_TIME ,
+.BR RUN_LVL ,
+.BR INIT_PROCESS ,
+and
+.B LOGIN_PROCESS
+records do not describe a session and are not printed. Use classic
+.BR last (1)
+when boot and run-level lines are required.
+.IP \(bu 2
+A login without a logout is printed as
+.RB "still logged in" .
+The file cannot prove that the process is still alive, so this differs from
+classic
+.BR last 's
+"gone - no logout" marker.
+.IP \(bu 2
+A logout earlier than its login is clamped to the login time and reported.
+.IP \(bu 2
+A record with an overlong legacy field is skipped with a warning instead of
+being truncated. This is the same strict field rule as
+.BR sessd-migrate (8)
+and differs from classic
+.BR last .
+.IP \(bu 2
+.B btmp
+is not read by this option; failed-login history has a separate reader.
+.PP
+With
+.BR \-\-json ,
+offline sessions use the same shape as the daemon response. The
+\fBevent_id\fR and \fBsession_id\fR values are the deterministic UUIDv5 values
+that
+.BR sessd-migrate (8)
+would assign to the same login, so an offline view and a later import describe
+the same sessions.
+.PP
+On Alpine, BusyBox
+.B last
+uses musl's 400-byte layout and cannot read sessd's 384-byte compatibility
+wtmp; use
+.BR last2 .
+.SH "SEE ALSO"
+.BR who2 (1),
+.BR lastlog2 (1),
+.BR lastb2 (1)

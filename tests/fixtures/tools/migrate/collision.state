@@ -1,0 +1,8 @@
+734f052a-7d3d-511a-a1d7-bdb1a9bcd10d type=1 status=2 user=collision tty=pts/8 login_us=1705314600000000 logout_us=1705314600000000
+8e2a13c7-56a8-50d4-8a33-5cb18bc4b898 type=4 status=2 user=collision tty=pts/8 login_us=1705314600000000 logout_us=1705314600000000
+events_closed=2
+events_failed=1
+events_login=1
+events_reboot=0
+events_total=2
+lastlog_entries=1

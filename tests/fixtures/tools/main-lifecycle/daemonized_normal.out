@@ -1,0 +1,3 @@
+scenario=daemonized_normal
+sequence=config_load,daemon_detach,log_init,db_open,session_init,db_health,live_state_init,shadow_init,spool_replay,pid_monitor_init,varlink_init,daemon_run[signals_blocked],varlink_destroy,pid_monitor_destroy,shadow_destroy,live_state_destroy,db_close,log_shutdown
+logs=

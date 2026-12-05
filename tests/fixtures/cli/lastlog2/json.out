@@ -1,0 +1,25 @@
+{
+  "entries": [
+    {
+      "user": "carol",
+      "last_login_us": 1705395600000000,
+      "tty": "pts/3",
+      "host": "2001:db8::1",
+      "service": "sshd"
+    },
+    {
+      "user": "alice",
+      "last_login_us": 1705314600000000,
+      "tty": "pts/0",
+      "host": "192.0.2.1",
+      "service": "sshd"
+    },
+    {
+      "user": "bob",
+      "last_login_us": 1705226400000000,
+      "tty": "tty1",
+      "host": "",
+      "service": "login"
+    }
+  ]
+}

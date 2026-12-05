@@ -1,0 +1,1 @@
+{"version":1,"kind":"login_failed","event_id":"01900000-0000-7000-8000-000000000003","user":"mallory","tty":"pts/1","host":"host.example","service":"sshd","source_ip":"192.0.2.2","pid":4321,"timestamp_us":1700000002000000}

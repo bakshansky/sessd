@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "db_size_bytes": <BYTES>,
+  "wal_size_bytes": 0,
+  "events_total": 2,
+  "events_confirmed": 0,
+  "events_pending": 0,
+  "events_closed": 2,
+  "events_aborted": 0,
+  "lastlog_entries": 2,
+  "oldest_event_us": 1705314600000000,
+  "newest_event_us": 1705600200000000,
+  "current_boot_id": "<BOOT_ID>",
+  "oldest_boot_id_in_db": "<BOOT_ID>",
+  "integrity_check": "ok"
+}

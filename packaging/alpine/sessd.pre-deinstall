@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+rc-service sessd stop >/dev/null 2>&1 || true
+rc-update del sessd default >/dev/null 2>&1 || true

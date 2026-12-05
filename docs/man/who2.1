@@ -1,0 +1,69 @@
+.\" SPDX-FileCopyrightText: 2026 Roman Bakshansky
+.\" SPDX-License-Identifier: MIT OR Apache-2.0
+.TH WHO2 1 "November 2026" "sessd 0.1.0" "User Commands"
+.SH NAME
+who2 \- show currently active sessions from sessd
+.SH SYNOPSIS
+.B who2
+[\fB-u\fR \fIUSER\fR] [\fB--socket\fR \fIPATH\fR] [\fB--json\fR]
+.SH DESCRIPTION
+.B who2
+prints the user, terminal, login time, idle time, and remote host for each
+active session. The columns are:
+.PP
+.nf
+USER     TTY      LOGIN@   IDLE   FROM
+.fi
+.PP
+IDLE is provided by logind when sessd runs in systemd mode. In standalone mode
+the idle source is unavailable and
+.B ?
+is printed. A known zero idle time is printed as
+.BR 0 .
+.PP
+A session in a container appends
+.BI "(" container: ID ")"
+to the user name. A 64-hex container ID is shortened to eight characters; an
+LXC or systemd-nspawn name is shown in full. The JSON form includes the raw
+.B container
+field.
+.SH OPTIONS
+.TP
+.BR \-u ", " \-\-user " " \fIUSER\fR
+Show only sessions for \fIUSER\fR.
+.TP
+.BR \-\-socket " " \fIPATH\fR
+Daemon socket. The default is
+.BR /run/sessd/io.sessd .
+.TP
+.B \-\-json
+Print the response as an object with a
+.B sessions
+array. With
+.BR \-u ,
+the array is filtered locally to the requested user; the daemon returns all
+sessions. Each session includes
+.BR container ,
+.BR session_id ,
+and the other fields documented in
+.BR sessd (8).
+.TP
+.B \-\-help
+Show usage.
+.TP
+.B \-\-version
+Show the version.
+.SH "EXIT STATUS"
+.TP
+.B 0
+Success.
+.TP
+.B 1
+The daemon is unavailable or returned an error.
+.TP
+.B 2
+Invalid command line.
+.SH "SEE ALSO"
+.BR last2 (1),
+.BR lastlog2 (1),
+.BR lastb2 (1)

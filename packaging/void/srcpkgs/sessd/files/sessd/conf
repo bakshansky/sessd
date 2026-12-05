@@ -1,0 +1,3 @@
+# Options passed to the sessd run script; keep the config path explicit so the
+# daemon does not pick up a different file from its working directory.
+OPTS="--config /etc/sessd/sessd.conf"

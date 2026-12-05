@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# org.varlink.service - standard Varlink introspection interface.
+# Every Varlink service implements it.
+#
+# sessd extension: GetInfo additionally returns api_version: int.
+# api_version follows protocol SemVer MAJOR, not package SemVer; version 1 is
+# the first protocol version.
+
+interface org.varlink.service
+
+method GetInfo() -> (
+	vendor: string,
+	product: string,
+	version: string,
+	url: string,
+	interfaces: []string
+)
+
+method GetInterfaceDescription(interface: string) -> (description: string)
+
+error InterfaceNotFound (interface: string)
+error MethodNotFound (method: string)
+error MethodNotImplemented (method: string)
+error InvalidParameter (parameter: string)
+error PermissionDenied ()
+error ExpectedMore ()

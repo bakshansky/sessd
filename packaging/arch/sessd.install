@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+post_install() {
+	systemd-sysusers /usr/lib/sysusers.d/sessd.conf >/dev/null 2>&1 || true
+	systemd-tmpfiles --create /usr/lib/tmpfiles.d/sessd.conf >/dev/null 2>&1 || true
+	systemctl daemon-reload >/dev/null 2>&1 || true
+	systemctl enable --now sessd.service >/dev/null 2>&1 || true
+}
+
+post_upgrade() {
+	systemd-sysusers /usr/lib/sysusers.d/sessd.conf >/dev/null 2>&1 || true
+	systemd-tmpfiles --create /usr/lib/tmpfiles.d/sessd.conf >/dev/null 2>&1 || true
+	systemctl daemon-reload >/dev/null 2>&1 || true
+	systemctl try-restart sessd.service >/dev/null 2>&1 || true
+}
+
+pre_remove() {
+	systemctl disable --now sessd.service >/dev/null 2>&1 || true
+}
+
+post_remove() {
+	systemctl daemon-reload >/dev/null 2>&1 || true
+	rm -f /var/lib/sessd/spool/*.json /var/lib/sessd/spool/*.state
+	rm -f /var/lib/sessd/history.db /var/lib/sessd/history.db-wal \
+		/var/lib/sessd/history.db-shm /var/lib/sessd/.clean_shutdown
+	rmdir /var/lib/sessd/spool /var/lib/sessd /run/sessd 2>/dev/null || true
+}

@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+set -e
+
+if [ "$1" = configure ] && command -v pam-auth-update >/dev/null 2>&1; then
+	pam-auth-update --package
+fi
+
+#DEBHELPER#
+
+exit 0

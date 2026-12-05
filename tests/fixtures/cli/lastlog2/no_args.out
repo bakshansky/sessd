@@ -1,0 +1,4 @@
+Username         Port     From                 Latest
+carol            pts/3    2001:db8::1          Tue Jan 16 09:00:00 2024
+alice            pts/0    192.0.2.1            Mon Jan 15 10:30:00 2024
+bob              tty1     -                    Sun Jan 14 10:00:00 2024

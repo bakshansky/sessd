@@ -1,0 +1,3 @@
+sessd-migrate: wtmpdb RUNLEVEL record 12 skipped (no session identity)
+sessd-migrate: wtmpdb EMPTY record 13 skipped
+sessd-migrate: unsupported wtmpdb record type 8 skipped (ID 14)

@@ -1,0 +1,145 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+pkgbase=sessd
+pkgname=(sessd libpam-sessd sessd-clients sessd-tools)
+pkgver=0.1.0
+_srcver=0.1.0
+pkgrel=1
+pkgdesc="Y2038-safe session tracking daemon"
+arch=('x86_64' 'aarch64')
+url="https://github.com/bakshansky/sessd"
+license=('MIT OR Apache-2.0')
+options=('!debug')
+makedepends=('meson' 'ninja' 'gcc' 'pkgconf' 'sqlite' 'jansson' 'pam'
+             'systemd' 'audit' 'doxygen' 'python')
+source=("sessd-$_srcver.tar.gz")
+# Template: checksums are intentionally SKIP. This is not a release recipe.
+sha256sums=('SKIP')
+
+build() {
+	cd "$srcdir/sessd-$_srcver"
+	meson setup build \
+		--prefix=/usr \
+		--sbindir=/usr/bin \
+		--buildtype=release \
+		-Dsystemd=enabled \
+		-Dpam=enabled \
+		-Daudit=enabled \
+		-Dtests=false
+	meson compile -C build
+	rm -rf "$srcdir/stage"
+	DESTDIR="$srcdir/stage" meson install -C build --no-rebuild
+}
+
+package_sessd() {
+	pkgdesc="Y2038-safe session tracking daemon"
+	depends=('sqlite' 'jansson' 'systemd')
+	backup=('etc/sessd/sessd.conf')
+	install=sessd.install
+
+	install -d "$pkgdir"
+	cp -a "$srcdir/stage/." "$pkgdir/"
+	rm -rf "$pkgdir/usr/lib/security" "$pkgdir/usr/share/man/man1" \
+		"$pkgdir/usr/share/doc"
+	rm -f "$pkgdir/usr/bin/last2" "$pkgdir/usr/bin/who2" \
+		"$pkgdir/usr/bin/lastlog2" "$pkgdir/usr/bin/lastb2" \
+		"$pkgdir/usr/bin/sessd-migrate" "$pkgdir/usr/bin/sessd-inspect" \
+		"$pkgdir/usr/share/man/man8/pam_sessd.8" \
+		"$pkgdir/usr/share/man/man8/sessd-migrate.8" \
+		"$pkgdir/usr/share/man/man8/sessd-inspect.8"
+	# Clients and tools drop these /etc files from their stages to avoid file
+	# conflicts; only the daemon package keep them, so install them here.
+
+	install -Dm644 "$srcdir/sessd-$_srcver/config/sessd.conf" \
+		"$pkgdir/etc/sessd/sessd.conf"
+	install -Dm644 "$srcdir/sessd-$_srcver/contrib/sysusers.d/sessd.conf" \
+		"$pkgdir/usr/lib/sysusers.d/sessd.conf"
+	install -Dm644 "$srcdir/sessd-$_srcver/contrib/tmpfiles.d/sessd.conf" \
+		"$pkgdir/usr/lib/tmpfiles.d/sessd.conf"
+	install -Dm644 "$srcdir/sessd-$_srcver/LICENSE-MIT" \
+		"$pkgdir/usr/share/licenses/sessd/LICENSE-MIT"
+	install -Dm644 "$srcdir/sessd-$_srcver/LICENSE-APACHE" \
+		"$pkgdir/usr/share/licenses/sessd/LICENSE-APACHE"
+}
+
+package_libpam-sessd() {
+	pkgdesc="PAM session hook for sessd"
+	depends=('sessd' 'pam')
+	install=libpam-sessd.install
+
+	install -d "$pkgdir"
+	cp -a "$srcdir/stage/." "$pkgdir/"
+	rm -rf "$pkgdir/usr/bin" "$pkgdir/usr/lib/systemd" \
+		"$pkgdir/usr/lib/tmpfiles.d" "$pkgdir/usr/lib/sysusers.d" \
+		"$pkgdir/usr/share/man/man1" "$pkgdir/usr/share/man/man5"
+	rm -f "$pkgdir/usr/share/man/man8/sessd.8" \
+		"$pkgdir/usr/share/man/man8/sessd-migrate.8" \
+		"$pkgdir/usr/share/man/man8/sessd-inspect.8" \
+		"$pkgdir/etc/sessd/sessd.conf.example" \
+		"$pkgdir/etc/apparmor.d/usr.sbin.sessd"
+
+	install -Dm644 "$srcdir/sessd-$_srcver/contrib/pam/README.pam" \
+		"$pkgdir/usr/share/doc/libpam-sessd/README.pam"
+	install -Dm644 "$srcdir/sessd-$_srcver/contrib/pam/sessd-example" \
+		"$pkgdir/etc/pam.d/sessd-example"
+	install -Dm644 "$srcdir/sessd-$_srcver/LICENSE-MIT" \
+		"$pkgdir/usr/share/licenses/libpam-sessd/LICENSE-MIT"
+	install -Dm644 "$srcdir/sessd-$_srcver/LICENSE-APACHE" \
+		"$pkgdir/usr/share/licenses/libpam-sessd/LICENSE-APACHE"
+}
+
+package_sessd-clients() {
+	pkgdesc="Command-line clients for sessd"
+	depends=('jansson')
+
+	install -d "$pkgdir"
+	cp -a "$srcdir/stage/." "$pkgdir/"
+	rm -rf "$pkgdir/usr/lib" "$pkgdir/usr/share/man/man5" \
+		"$pkgdir/usr/share/man/man8"
+	rm -f "$pkgdir/usr/bin/sessd" "$pkgdir/usr/bin/sessd-migrate" \
+		"$pkgdir/usr/bin/sessd-inspect" \
+		"$pkgdir/etc/sessd/sessd.conf.example" \
+		"$pkgdir/etc/apparmor.d/usr.sbin.sessd"
+
+	# util-linux owns /usr/bin/lastlog2, so use a non-conflicting name or
+	# pacman will refuse the file clash.
+	mv "$pkgdir/usr/bin/lastlog2" "$pkgdir/usr/bin/sessd-lastlog2"
+	# Rename the man page too; depending on host tools its installed plain or
+	# gzipped, and a stale lastlog2.1 would document a name we no longer ship.
+	if [ -f "$pkgdir/usr/share/man/man1/lastlog2.1" ]; then
+		mv "$pkgdir/usr/share/man/man1/lastlog2.1" \
+			"$pkgdir/usr/share/man/man1/sessd-lastlog2.1"
+	fi
+	if [ -f "$pkgdir/usr/share/man/man1/lastlog2.1.gz" ]; then
+		mv "$pkgdir/usr/share/man/man1/lastlog2.1.gz" \
+			"$pkgdir/usr/share/man/man1/sessd-lastlog2.1.gz"
+	fi
+
+	install -Dm644 "$srcdir/sessd-$_srcver/LICENSE-MIT" \
+		"$pkgdir/usr/share/licenses/sessd-clients/LICENSE-MIT"
+	install -Dm644 "$srcdir/sessd-$_srcver/LICENSE-APACHE" \
+		"$pkgdir/usr/share/licenses/sessd-clients/LICENSE-APACHE"
+}
+
+package_sessd-tools() {
+	pkgdesc="Migration and inspection tools for sessd"
+	depends=('sqlite')
+
+	install -d "$pkgdir"
+	cp -a "$srcdir/stage/." "$pkgdir/"
+	rm -rf "$pkgdir/usr/lib" "$pkgdir/usr/share/man/man1" \
+		"$pkgdir/usr/share/man/man5"
+	rm -f "$pkgdir/usr/bin/sessd" "$pkgdir/usr/bin/last2" \
+		"$pkgdir/usr/bin/who2" "$pkgdir/usr/bin/lastlog2" \
+		"$pkgdir/usr/bin/lastb2" \
+		"$pkgdir/usr/share/man/man8/sessd.8" \
+		"$pkgdir/usr/share/man/man8/pam_sessd.8" \
+		"$pkgdir/etc/sessd/sessd.conf.example" \
+		"$pkgdir/etc/apparmor.d/usr.sbin.sessd"
+
+	install -Dm644 "$srcdir/sessd-$_srcver/LICENSE-MIT" \
+		"$pkgdir/usr/share/licenses/sessd-tools/LICENSE-MIT"
+	install -Dm644 "$srcdir/sessd-$_srcver/LICENSE-APACHE" \
+		"$pkgdir/usr/share/licenses/sessd-tools/LICENSE-APACHE"
+}:wq

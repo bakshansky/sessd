@@ -1,0 +1,8 @@
+USER     TTY          FROM                 LOGIN@           DURATION
+user9    pts/9        192.0.2.10           Tue Jan 16 10:28 00:00
+user8    pts/8        192.0.2.9            Tue Jan 16 10:26 00:00
+user7    pts/7        192.0.2.8            Tue Jan 16 10:25 00:00
+user6    pts/6        192.0.2.7            Tue Jan 16 10:23 00:00
+user5    pts/5        192.0.2.6            Tue Jan 16 10:21 00:00
+user4    pts/4        192.0.2.5            Tue Jan 16 10:20 00:00
+user3    pts/3        192.0.2.4            Tue Jan 16 10:18 00:00

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+rm -f /var/lib/sessd/spool/*.json /var/lib/sessd/spool/*.state
+rm -f /var/lib/sessd/history.db /var/lib/sessd/history.db-wal \
+	/var/lib/sessd/history.db-shm /var/lib/sessd/.clean_shutdown
+rmdir /var/lib/sessd/spool /var/lib/sessd /run/sessd 2>/dev/null || true
+# Left over from older versions; service now logs to syslog, so this file
+# survive only on upgrades from a very old install.
+rm -f /var/log/sessd.log

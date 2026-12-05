@@ -1,0 +1,3 @@
+USER     TTY          LOGIN@  IDLE   FROM
+carol    pts/3        09:00   ?      2001:db8::1
+dave     pts/5        10:30   00:02  198.51.100.9

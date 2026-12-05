@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+types:
+	- type: feat
+		section: Added
+		increment: Minor
+	- type: fix
+		section: Fixed
+		increment: Patch
+	- type: refactor
+		section: Changed
+		increment: None
+		hidden: false
+	- type: perf
+		section: Changed
+		increment: None
+		hidden: false
+	- type: revert
+		section: Removed
+		increment: None
+		hidden: false
+	- type: build
+		section: Build
+		increment: None
+		hidden: true
+	- type: chore
+		section: Chores
+		increment: None
+		hidden: true
+	- type: ci
+		section: CI
+		increment: None
+		hidden: true
+	- type: docs
+		section: Documentation
+		increment: None
+		hidden: true
+	- type: style
+		section: Style
+		increment: None
+		hidden: true
+	- type: test
+		section: Tests
+		increment: None
+		hidden: true
+
+scopeRegex: '^(core|log|cli|daemon|db|session|varlink|live-state|pid-monitor|shadow|pam|fallback|clients|config|tools|meson|deps|packaging|ci|quality|repo|legal|tests|integration|fuzz|envs|adr|docs|readme|man|arch|security|migration|build)$'
+lineLength: 100
+description:
+	length:
+		min: 1
+		max: 72
+initialBumpVersion: 0.1.0

@@ -1,0 +1,3 @@
+USER     TTY          FROM                 LOGIN@           DURATION
+alice    pts/0        192.0.2.1            Mon Jan 15 10:30 <DURATION>
+bob      tty1         -                    Sun Jan 14 10:00 <DURATION>

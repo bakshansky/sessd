@@ -1,0 +1,3 @@
+scenario=db_open_fail
+sequence=config_load,log_init,db_open,log_shutdown
+logs=error: database open failed: <ERRNO>

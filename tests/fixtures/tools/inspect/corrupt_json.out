@@ -1,0 +1,4 @@
+{
+  "corrupted": true,
+  "integrity_check": "*** in database main ***\nTree 2 page 2: btreeInitPage() returns error code 11"
+}

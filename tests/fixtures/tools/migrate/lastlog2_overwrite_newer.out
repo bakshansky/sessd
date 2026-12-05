@@ -1,0 +1,17 @@
+sessd-migrate: imported
+records_read = 0
+sessions_paired = 0
+orphan_logins = 0
+orphan_logouts = 0
+unknown_uids = 0
+corrupted_records = 0
+lastlog_entries = 1
+failed_records = 0
+clock_regressions = 0
+wtmpdb_records = 0
+wtmpdb_sessions = 0
+wtmpdb_reboots = 0
+wtmpdb_skipped = 0
+lastlog2_entries = 1
+lastlog2_skipped = 0
+estimated_db_growth = <BYTES>

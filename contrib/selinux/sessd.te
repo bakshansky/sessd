@@ -1,0 +1,126 @@
+policy_module(sessd, 1.0.0)
+
+require {
+	type wtmp_t;
+	type faillog_t;
+	type proc_t;
+	type sysctl_kernel_t;
+	type lib_t;
+	class capability { net_admin sys_ptrace };
+	class file { create read write open getattr setattr lock append unlink rename map execute };
+	class dir { create read write search open getattr setattr add_name remove_name rmdir };
+	class sock_file { create read write open getattr setattr lock append unlink rename };
+	class unix_stream_socket { create bind listen accept connect read write getattr setopt getopt shutdown };
+	class netlink_connector_socket { create bind read write getattr setopt getopt };
+	class process { signal getattr setcurrent ptrace };
+}
+
+type sessd_t;
+type sessd_exec_t;
+type sessd_var_lib_t;
+# The PAM fallback spool is shared with sshd_t and must be usable by both:
+# keep it as a dedicated type instead of reusing sessd_var_lib_t, else the
+# root-side hook would get write access to the daemon's private state.
+type sessd_spool_t;
+type sessd_var_run_t;
+type sessd_tmp_t;
+type sessd_etc_t;
+
+init_daemon_domain(sessd_t, sessd_exec_t)
+files_type(sessd_var_lib_t)
+files_type(sessd_spool_t)
+files_pid_file(sessd_var_run_t)
+files_tmp_file(sessd_tmp_t)
+files_config_file(sessd_etc_t)
+
+allow sessd_t self:capability { net_admin sys_ptrace };
+allow sessd_t self:process { signal getattr setcurrent };
+allow sessd_t self:unix_stream_socket { create bind listen accept connect read write getattr setopt getopt shutdown };
+allow sessd_t self:netlink_connector_socket { create bind read write getattr setopt getopt };
+
+allow sessd_t sessd_var_lib_t:dir { create read write search open getattr setattr add_name remove_name rmdir };
+allow sessd_t sessd_var_lib_t:file { create read write open getattr setattr lock append unlink rename map };
+allow sessd_t sessd_spool_t:dir { create read write search open getattr setattr add_name remove_name rmdir };
+allow sessd_t sessd_spool_t:file { create read write open getattr setattr lock append unlink rename map };
+allow sessd_t sessd_var_run_t:dir { create read write search open getattr setattr add_name remove_name rmdir };
+allow sessd_t sessd_var_run_t:file { create read write open getattr setattr lock append unlink rename map };
+# The daemon creates and owns the Varlink socket in /run/sessd; the type
+# transition keep it under sessd_var_run_t even when sshd connect to it.
+allow sessd_t sessd_var_run_t:sock_file manage_sock_file_perms;
+type_transition sessd_t sessd_var_run_t:sock_file sessd_var_run_t;
+allow sessd_t sessd_tmp_t:dir { create read write search open getattr setattr add_name remove_name rmdir };
+allow sessd_t sessd_tmp_t:file { create read write open getattr setattr lock append unlink rename map };
+allow sessd_t sessd_etc_t:file { read open getattr };
+
+# The shadow writer appends to wtmp/btmp and creates faillog when absent, hence
+# the create permission even though the files normally exist already.
+allow sessd_t wtmp_t:file { create read write open getattr lock append };
+allow sessd_t faillog_t:file { create read write open getattr lock append };
+allow sessd_t proc_t:dir { search read open getattr };
+allow sessd_t proc_t:file { read open getattr };
+allow sessd_t proc_t:lnk_file read;
+# PID-monitor identity checks read the peer's own /proc/<pid> files.
+allow sessd_t self:file { read open getattr };
+allow sessd_t sysctl_kernel_t:file { read open getattr };
+allow sessd_t lib_t:file { read open getattr map execute };
+
+# The pid monitor verifies /proc/<pid> credentials for login sessions. Those
+# processes are unconfined_t for unconfined users and user_t for confined
+# users; allow only the ptrace read that the /proc access check performs, not
+# full ptrace, so a bug can't turn this into process injection.
+optional_policy(`
+	gen_require(`
+		type unconfined_t;
+	')
+	allow sessd_t unconfined_t:process ptrace;
+	allow sessd_t unconfined_t:file { read open getattr };
+')
+optional_policy(`
+	gen_require(`
+		type user_t;
+	')
+	allow sessd_t user_t:process ptrace;
+	allow sessd_t user_t:file { read open getattr };
+')
+
+# The PAM hook runs inside root services. Grant them access to the dedicated
+# spool type only (never to the daemon's private state) and to the /proc domain
+# entries they read while establishing a session; if you widen this, remember
+# these domains run as root and one mistake become a privilege escalation.
+optional_policy(`
+	gen_require(`
+		type sshd_t;
+	')
+	allow sshd_t sessd_spool_t:dir { create read write search open getattr setattr add_name remove_name rmdir };
+	allow sshd_t sessd_spool_t:file { create read write open getattr setattr lock append unlink rename map };
+	allow sshd_t proc_t:dir { search read open getattr };
+	allow sshd_t proc_t:file { read open getattr };
+	allow sshd_t proc_t:lnk_file read;
+')
+optional_policy(`
+	gen_require(`
+		type login_t;
+	')
+	allow login_t sessd_spool_t:dir { create read write search open getattr setattr add_name remove_name rmdir };
+	allow login_t sessd_spool_t:file { create read write open getattr setattr lock append unlink rename map };
+	allow login_t proc_t:dir { search read open getattr };
+	allow login_t proc_t:file { read open getattr };
+	allow login_t proc_t:lnk_file read;
+')
+optional_policy(`
+	gen_require(`
+		type crond_t;
+	')
+	allow crond_t sessd_spool_t:dir { create read write search open getattr setattr add_name remove_name rmdir };
+	allow crond_t sessd_spool_t:file { create read write open getattr setattr lock append unlink rename map };
+	allow crond_t proc_t:dir { search read open getattr };
+	allow crond_t proc_t:file { read open getattr };
+	allow crond_t proc_t:lnk_file read;
+')
+
+optional_policy(`
+	gen_require(`
+		type system_dbusd_t;
+	')
+	allow sessd_t system_dbusd_t:unix_stream_socket connectto;
+')

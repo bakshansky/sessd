@@ -1,0 +1,1 @@
+sessd-migrate: cannot open <TMPDIR>/fixtures/does-not-exist.lastlog: No such file or directory

@@ -1,0 +1,3 @@
+sessd: [info] live-state: logind disappeared
+sessd: [warn] logind unavailable: <ERRNO>
+sessd: [info] live-state: logind appeared

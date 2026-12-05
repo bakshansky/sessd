@@ -1,0 +1,12 @@
+{
+  "entries": [
+    {
+      "event_id": "golden-failed",
+      "user": "mallory",
+      "tty": "ssh",
+      "host": "198.51.100.7",
+      "service": "sshd",
+      "timestamp_us": 1705314600000000
+    }
+  ]
+}

@@ -1,0 +1,2 @@
+scenario=first_fork_fail
+result=rc=-11 zombie=0

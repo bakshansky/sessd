@@ -1,0 +1,38 @@
+{
+  "sessions": [
+    {
+      "session_id": "e036f956-5e91-5899-aabc-2d57d72848ac",
+      "event_id": "f26a3c1d-a76c-5706-bfde-7f01e005f4c4",
+      "user": "user9",
+      "tty": "pts/9",
+      "host": "192.0.2.10",
+      "service": "imported",
+      "container": "",
+      "source": "pam",
+      "login_us": 1705400900000000,
+      "idle_us": 0,
+      "idle_known": false,
+      "logout_us": 1705400950000000,
+      "still_logged_in": false,
+      "status": "closed",
+      "type": "login"
+    },
+    {
+      "session_id": "6c5bb8e6-a188-5af0-8c79-1df19379e121",
+      "event_id": "8d8a0089-ffd3-574e-ab48-4fea0adf53e5",
+      "user": "user8",
+      "tty": "pts/8",
+      "host": "192.0.2.9",
+      "service": "imported",
+      "container": "",
+      "source": "pam",
+      "login_us": 1705400800000000,
+      "idle_us": 0,
+      "idle_known": false,
+      "logout_us": 1705400850000000,
+      "still_logged_in": false,
+      "status": "closed",
+      "type": "login"
+    }
+  ]
+}

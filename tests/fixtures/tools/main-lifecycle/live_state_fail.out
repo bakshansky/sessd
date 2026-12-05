@@ -1,0 +1,3 @@
+scenario=live_state_fail
+sequence=config_load,log_init,db_open,session_init,db_health,live_state_init,db_close,log_shutdown
+logs=error: live-state init failed: <ERRNO>

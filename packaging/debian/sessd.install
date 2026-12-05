@@ -1,0 +1,8 @@
+usr/sbin/sessd
+usr/lib/tmpfiles.d/sessd.conf
+usr/lib/sysusers.d/sessd.conf
+etc/apparmor.d/usr.sbin.sessd
+usr/share/man/man8/sessd.8
+usr/share/man/man5/sessd.conf.5
+config/sessd.conf etc/sessd/
+etc/sessd/sessd.conf.example

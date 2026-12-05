@@ -1,0 +1,7 @@
+3361429f-00c6-5d3c-b981-8f644fb15005 type=1 status=2 user=alice tty=pts/0 login_us=1705314600000000 logout_us=1705318200000000
+events_closed=1
+events_failed=0
+events_login=1
+events_reboot=0
+events_total=1
+lastlog_entries=1

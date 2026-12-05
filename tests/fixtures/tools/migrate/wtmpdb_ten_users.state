@@ -1,0 +1,17 @@
+3d0dd558-6aec-54b4-8a7f-be5def86017a type=3 status=1 user=reboot tty=~ login_us=1705311000000000 logout_us=None
+4a4b8d80-80ec-5fdb-b2d7-875079bb823b type=1 status=2 user=user1 tty=pts/1 login_us=1705318200000000 logout_us=1705320000000000
+5568de1c-0b03-5151-8b44-614949f28218 type=1 status=2 user=user5 tty=pts/5 login_us=1705332600000000 logout_us=1705334400000000
+5f6cf8d2-ffa2-5e5c-b663-bf203267e40a type=1 status=2 user=user4 tty=pts/4 login_us=1705329000000000 logout_us=1705330800000000
+9a47113e-a6e1-5ac7-96ae-e42f88e8da5d type=1 status=2 user=user0 tty=pts/0 login_us=1705314600000000 logout_us=1705316400000000
+9cbd7a19-005e-5251-bdad-1d70721f9733 type=1 status=2 user=user3 tty=pts/3 login_us=1705325400000000 logout_us=1705327200000000
+bdf9af36-9b0b-56ee-b5bd-694e9cc7ecd0 type=1 status=2 user=user7 tty=pts/7 login_us=1705339800000000 logout_us=1705341600000000
+bebeec42-2712-5e88-8de6-3bb2316e4e04 type=1 status=2 user=user8 tty=pts/8 login_us=1705343400000000 logout_us=1705345200000000
+cdae373e-696c-5646-9a9c-953b71bb6387 type=1 status=1 user=user9 tty=pts/9 login_us=1705347000000000 logout_us=None
+e31f6c38-9f37-5952-b99f-98daaf0ad8a3 type=1 status=2 user=user2 tty=pts/2 login_us=1705321800000000 logout_us=1705323600000000
+e637350f-2e9a-5f24-b0ac-a4b062fdd5de type=1 status=2 user=user6 tty=pts/6 login_us=1705336200000000 logout_us=1705338000000000
+events_closed=9
+events_failed=0
+events_login=10
+events_reboot=1
+events_total=11
+lastlog_entries=10

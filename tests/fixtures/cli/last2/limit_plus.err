@@ -1,0 +1,14 @@
+last2: --limit requires a non-negative number
+Usage: last2 [options]
+
+Show session history from the sessd daemon or a legacy wtmp file.
+
+  -u, --user USER       only sessions for USER
+  -n, --limit N         show at most N sessions (0 prints nothing)
+      --since WHEN      lower bound (YYYY-MM-DD[THH:MM:SS] or @epoch)
+      --until WHEN      upper bound (YYYY-MM-DD[THH:MM:SS] or @epoch)
+  -f, --file FILE       read a legacy 384-byte wtmp file (offline)
+      --socket PATH     daemon socket (default /run/sessd/io.sessd)
+      --json            machine-readable output
+      --help            show this help
+      --version         show the version

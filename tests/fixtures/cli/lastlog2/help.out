@@ -1,0 +1,9 @@
+Usage: lastlog2 [options]
+
+Show the most recent login for users from the sessd daemon.
+
+  -u, --user USER       show only USER
+      --socket PATH     daemon socket (default /run/sessd/io.sessd)
+      --json            machine-readable output
+      --help            show this help
+      --version         show the version

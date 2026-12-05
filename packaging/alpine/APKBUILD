@@ -1,0 +1,77 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+pkgname=sessd
+pkgver=0.1.0
+pkgrel=0
+pkgdesc="Y2038-safe session tracking daemon"
+url="https://github.com/bakshansky/sessd"
+arch="all"
+license="MIT OR Apache-2.0"
+depends="sqlite-libs jansson openrc"
+makedepends="meson ninja gcc musl-dev sqlite-dev jansson-dev linux-pam-dev linux-headers"
+options="!check"
+subpackages="$pkgname-doc $pkgname-clients $pkgname-tools $pkgname-pam"
+install="$pkgname.pre-install $pkgname.pre-deinstall $pkgname.post-deinstall $pkgname.post-upgrade"
+source="sessd-0.1.0.tar.gz"
+builddir="$srcdir/sessd-0.1.0"
+# Template: checksums are intentionally SKIP. This is not a release recipe.
+sha512sums="SKIP  sessd-0.1.0.tar.gz"
+
+build() {
+	meson setup build \
+		--prefix=/usr \
+		--buildtype=release \
+		-Dsystemd=disabled \
+		-Dpam=enabled \
+		-Daudit=disabled \
+		-Dtests=false
+	meson compile -C build
+}
+
+package() {
+	DESTDIR="$pkgdir" meson install -C build --no-rebuild
+
+	# Alpine uses OpenRC, so the systemd unit and tmpfiles from Meson have no
+	# consumer here; ship both and two supervisors will fight over the daemon,
+	# wich is not fun to debug at 3 a.m.
+	rm -rf "$pkgdir/usr/lib/systemd" "$pkgdir/usr/lib/tmpfiles.d" "$pkgdir/usr/lib/sysusers.d"
+
+	install -Dm755 "$builddir/contrib/openrc/sessd" "$pkgdir/etc/init.d/sessd"
+	install -Dm644 "$builddir/config/sessd.conf" "$pkgdir/etc/sessd/sessd.conf"
+	install -Dm644 "$builddir/LICENSE-MIT" "$pkgdir/usr/share/licenses/sessd/LICENSE-MIT"
+	install -Dm644 "$builddir/LICENSE-APACHE" "$pkgdir/usr/share/licenses/sessd/LICENSE-APACHE"
+
+	find "$pkgdir/usr/share/man" -type f -exec gzip -9 {} +
+}
+
+pam() {
+	pkgdesc="PAM session hook for sessd"
+	depends="sessd linux-pam"
+
+	amove usr/lib/security
+	install -Dm644 "$builddir/contrib/pam/README.pam" \
+		"$subpkgdir/usr/share/doc/sessd-pam/README.pam"
+	install -Dm644 "$builddir/contrib/pam/sessd-example" \
+		"$subpkgdir/etc/pam.d/sessd-example"
+}
+
+clients() {
+	pkgdesc="Command-line clients for sessd"
+	depends="jansson"
+
+	amove usr/bin
+}
+
+tools() {
+	pkgdesc="Migration and inspection tools for sessd"
+	depends="sqlite-libs"
+
+	amove usr/sbin/sessd-migrate
+	amove usr/sbin/sessd-inspect
+}
+
+doc() {
+	depends=""
+	amove usr/share/man
+}

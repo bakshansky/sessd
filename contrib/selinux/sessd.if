@@ -1,0 +1,58 @@
+## <summary>sessd session state daemon</summary>
+
+########################################
+## <summary>
+##	Execute the sessd daemon in the sessd domain.
+## </summary>
+## <param name="domain">
+##	<summary>
+##	Domain allowed to transition.
+##	</summary>
+## </param>
+#
+interface(`sessd_domtrans',`
+	gen_require(`
+		type sessd_t, sessd_exec_t;
+	')
+
+	corecmd_search_bin($1)
+	domtrans_pattern($1, sessd_exec_t, sessd_t)
+')
+
+########################################
+## <summary>
+##	Read the sessd state directory.
+## </summary>
+## <param name="domain">
+##	<summary>
+##	Domain allowed access.
+##	</summary>
+## </param>
+#
+interface(`sessd_read_state',`
+	gen_require(`
+		type sessd_var_lib_t;
+	')
+
+	read_files_pattern($1, sessd_var_lib_t, sessd_var_lib_t)
+	read_dirs_pattern($1, sessd_var_lib_t, sessd_var_lib_t)
+')
+
+########################################
+## <summary>
+##	Read the shared PAM fallback spool directory.
+## </summary>
+## <param name="domain">
+##	<summary>
+##	Domain allowed access.
+##	</summary>
+## </param>
+#
+interface(`sessd_read_spool',`
+	gen_require(`
+		type sessd_spool_t;
+	')
+
+	read_files_pattern($1, sessd_spool_t, sessd_spool_t)
+	read_dirs_pattern($1, sessd_spool_t, sessd_spool_t)
+')

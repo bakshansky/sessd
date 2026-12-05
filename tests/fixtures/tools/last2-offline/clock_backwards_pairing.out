@@ -1,0 +1,3 @@
+USER     TTY          FROM                 LOGIN@           DURATION
+bravo    pts/1        192.0.2.2            Mon Jan 15 11:30 00:00
+alpha    pts/0        192.0.2.1            Mon Jan 15 10:30 02:00

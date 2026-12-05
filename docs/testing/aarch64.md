@@ -1,0 +1,78 @@
+<!-- SPDX-FileCopyrightText: 2026 Roman Bakshansky -->
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+
+# aarch64
+
+aarch64 validation has three layers. Physical aarch64 hardware is not part of
+release validation.
+
+## 1. Cross-build and qemu-user
+
+Install the Debian aarch64 cross toolchain and arm64 development packages, then
+configure with `contrib/cross/aarch64.ini`:
+
+```sh
+meson setup build-aarch64 \
+    --cross-file contrib/cross/aarch64.ini \
+    -Dtests=true
+meson compile -C build-aarch64
+```
+
+`tests/integration/aarch64_cross_test.sh` runs the unit suite under qemu-user
+(`qemu-aarch64-static` in the cross file, with binfmt registration for the
+child processes the Python/C tests exec). The suite has 22 unit executables;
+`pid-monitor` is excluded because qemu-user cannot attach to the netlink
+process connector, so 21/22 run. PAM modules for arm64 are installed so the
+`pam-stack` test loads real `pam_permit.so`/`pam_deny.so`.
+
+## 2. qemu-system integration
+
+`tests/integration/aarch64_qemu_system_test.sh`:
+
+1. downloads or reuses a Debian 13 arm64 cloud image;
+2. creates a qcow2 overlay, an AAVMF variable store, and a cloud-init seed;
+3. starts `virtiofsd` with the source tree as the shared directory;
+4. boots `qemu-system-aarch64 -M virt -cpu cortex-a72` with UEFI firmware;
+5. mounts the source tree through virtiofs;
+6. installs native build dependencies and builds in `/home/ci`;
+7. runs the full 48-test Meson suite as root.
+
+The netlink test runs explicitly first and fails on `# SKIP` -- a TAP SKIP would
+otherwise be counted as a pass by Meson. The qemu-system job is the
+authoritative aarch64 integration gate: it exercises the process connector,
+`SO_PEERCRED`, PAM, the integration scripts, and the 1M-UUID unit test.
+
+The guest uses TCG, so the build and suite are slower than native x86_64. The
+base image is cached on the VM runner; the script downloads it when absent.
+
+## 3. ABI check
+
+`tests/integration/aarch64_abi_test.sh` builds x86_64 and aarch64 binaries with
+DWARF and compares the legacy structures:
+
+```sh
+pahole -F dwarf -C sessd_utmp_record build-abi-x86/sessd
+pahole -F dwarf -C sessd_utmp_record build-abi-aarch64/sessd
+pahole -F dwarf -C sessd_legacy_utmp build-abi-x86/tools/sessd-migrate
+pahole -F dwarf -C sessd_legacy_utmp build-abi-aarch64/tools/sessd-migrate
+```
+
+Both structures are 384 bytes with identical field offsets on the two
+architectures (little-endian aarch64 per `contrib/cross/aarch64.ini`). The
+compatibility file format is explicit; it does not depend on the host
+`struct utmp`. The script tolerate pahole's unrelated non-zero exit after it
+prints the DWARF type, but requires non-empty, identical output.
+
+## CI order
+
+On the VM runner, `aarch64-abi` and `aarch64-qemu-system` both depend on
+`cross-aarch64`; they do not depend on each other. The performance job waits for
+all three. The exact workflow is `.forgejo/workflows/ci.yml`; see
+[../development/ci.md](../development/ci.md).
+
+## Limitations
+
+Physical aarch64 hardware, firmware, and distribution packages are not tested.
+The QEMU evidence covers the ABI, the unit suite, and the full integration
+suite, not hardware-specific behavior. See
+[../limitations.md](../limitations.md).

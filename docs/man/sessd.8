@@ -1,0 +1,257 @@
+.\" SPDX-FileCopyrightText: 2026 Roman Bakshansky
+.\" SPDX-License-Identifier: MIT OR Apache-2.0
+.TH SESSD 8 "November 2026" "sessd 0.1.0" "System Administration"
+.SH NAME
+sessd \- session state daemon
+.SH SYNOPSIS
+.B sessd
+[\fB\-\-config\fR \fIPATH\fR] [\fB\-\-foreground\fR] [\fB\-\-help\fR] [\fB\-\-version\fR]
+.SH DESCRIPTION
+.B sessd
+records login and logout events in a SQLite history database, serves the
+.B io.sessd
+Varlink interface on a UNIX socket, and exposes the current session state.
+.PP
+PAM services call
+.BR pam_sessd (8)
+during session open and close. The daemon also supports a standalone live-state
+view through PID monitoring, or reads live sessions from
+.BR systemd-logind
+when it is available. An optional compatibility writer appends legacy 384-byte
+records to wtmp/btmp.
+.PP
+Without
+.B \-\-config
+the daemon uses built-in defaults and reads no configuration file. The
+conventional path is
+.IR /etc/sessd/sessd.conf ,
+but it is read only when passed explicitly.
+.SH OPTIONS
+.TP
+.BI \-\-config " " PATH
+Read the INI configuration from \fIPATH\fR. The value must be a separate
+argument; \fB\-\-config=\fIPATH\fR is rejected. If the option is repeated, the
+last occurrence wins. A missing or unreadable file is a startup error.
+.TP
+.B \-\-foreground
+Stay in the foreground and mirror log messages to standard error. Without this
+option the daemon double-forks, detaches from the terminal, and writes runtime
+messages to syslog.
+.TP
+.B \-\-help
+Print usage and exit.
+.TP
+.B \-\-version
+Print the version and exit.
+.PP
+Short options, the \fB\-\-\fR terminator, and positional arguments are not
+accepted.
+.SH FILES
+.TP
+.I /etc/sessd/sessd.conf
+Conventional configuration path. It is not read unless
+.B \-\-config /etc/sessd/sessd.conf
+is given. See
+.BR sessd.conf (5).
+.TP
+.I /var/lib/sessd/history.db
+SQLite history database. The parent directory must exist and be writable by the
+.B sessd
+service account. The daemon refuses to run as root.
+.TP
+.I /run/sessd/io.sessd
+Varlink UNIX socket. The daemon creates the directory and the socket (mode
+0666); authorization is enforced per method with
+.BR SO_PEERCRED .
+.TP
+.I /var/lib/sessd/spool
+Fallback spool written by
+.BR pam_sessd (8)
+while the daemon is unavailable. The packaged directory is mode 2770
+.B root:sessd
+and entries are mode 0640 so root PAM writers and the unprivileged daemon
+share it through group
+.BR sessd .
+.TP
+.I /var/log/wtmp
+Optional compatibility wtmp file. It is written only when
+.B shadow.wtmp
+is enabled.
+.TP
+.I /var/log/btmp
+Optional compatibility btmp file. It is written only when
+.B shadow.btmp
+is enabled and the PAM authfail handler records a failed login.
+.SH SIGNALS
+.TP
+.B SIGTERM, SIGINT
+Request a graceful shutdown. The daemon stops accepting clients, drains the
+Varlink server, closes the database and log, and exits with status 0.
+.TP
+.B SIGHUP
+Reread the configuration. Runtime-safe keys are
+.BR general.log_level ,
+.BR general.prune_after_days ,
+and the
+.B [shadow]
+enable flags and paths. Changes to
+.BR general.db_path ,
+.BR general.socket_path ,
+or
+.B general.live_state
+are reported as restart-only and ignored. An invalid file keeps the old
+configuration and leaves the daemon running.
+.TP
+.B SIGPIPE
+Ignored. A client that disconnects does not terminate the daemon.
+.SH "EXIT STATUS"
+.TP
+.B 0
+Normal shutdown, or a successful
+.B \-\-help
+or
+.B \-\-version
+request.
+.TP
+.B 1
+Startup or runtime failure: database open, live-state initialization, Varlink
+setup, logging initialization, or the daemon loop failed.
+.TP
+.B 2
+Invalid command line or configuration. This includes an unreadable
+.B \-\-config
+file, an invalid key, and unsupported syntax.
+.SH NOTES
+The daemon must not run as UID 0. Start it through
+.BR sessd.service ,
+which uses the dedicated
+.B sessd
+account and grants only
+.B CAP_NET_ADMIN
+and
+.BR CAP_SYS_PTRACE .
+The binary verifies both the effective UID and the effective capability set at
+startup and exits with a FATAL diagnostic otherwise. Write methods remain
+root-only at the protocol layer; read methods are available to any local user
+over the world-connectable socket, matching classic
+.BR who (1)
+and
+.BR last (1).
+.PP
+.B live_state
+selects the live-session source at startup:
+.B auto
+tries systemd-logind and falls back to standalone,
+.B enabled
+requires a working systemd-logind, and
+.B disabled
+uses the PAM read model and PID monitoring only. There is no runtime switching.
+.PP
+The SQLite history is authoritative. The optional wtmp/btmp compatibility files
+are an output copy, never a second source of truth.
+.PP
+PAM sessions in a private PID namespace are supported. The module records the
+container ID from cgroup data or the runtime bind mounts, and the daemon takes
+the host PID from
+.B SO_PEERCRED
+on the live Varlink connection. A login replayed from the spool after a daemon
+outage has no original peer process, so it stores
+.B pid
+0 and is not closed by the PID monitor; it remains until a PAM logout or
+retention. See
+.BR pam_sessd (8)
+and
+.IR docs/adr/0009-live-state-and-pid.md .
+.PP
+.B Status
+reports
+.BR active_sessions_pam ,
+.BR active_sessions_logind ,
+and
+.BR active_sessions_container .
+The last counter counts active PAM rows with a non-empty container ID.
+.B Who
+and
+.B Last
+include a
+.B container
+field in JSON; the text views append
+.BI "(" container: ID ")"
+to the user name.
+.SH "KNOWN LIMITATIONS"
+.TP
+.B Publickey failures
+OpenSSH does not invoke PAM authentication for publickey authentication, so
+.B lastb2
+does not record failed keys. Password and keyboard-interactive failures are
+recorded when the authfail PAM stack is installed. See
+.IR docs/adr/0010-legacy-and-migration.md .
+.TP
+.B Alpine
+BusyBox
+.BR login ,
+.BR su ,
+and
+.B crond
+do not call PAM, so real Alpine PAM logins are not supported. BusyBox
+.B last
+uses a 400-byte record and cannot read the 384-byte compatibility wtmp; use
+.BR last2 (1).
+.TP
+.B Classic who and lastlog
+The optional shadow writer updates wtmp/btmp, not utmp or lastlog. Classic
+.B who
+and
+.B lastlog
+are not updated; use
+.BR who2 (1)
+and
+.BR lastlog2 (1).
+.TP
+.B Shadow timestamps
+The legacy wtmp/btmp format stores signed 32-bit seconds. Records after
+2038-01-19 are skipped with a warning; the SQLite history is unaffected.
+.TP
+.B Replayed container logins
+A live container login is closed by its host PID. If the daemon was down and
+the login was replayed from the spool, the original host PID is lost. The
+session stores
+.B pid
+0 and is not closed by the PID monitor; it remains open until a PAM logout or
+retention. This avoids closing an unrelated process after PID reuse. See
+.IR docs/adr/0009-live-state-and-pid.md .
+.TP
+.B Containerized sessd
+Run
+.B sessd
+inside a container with
+.B \-\-pid=host
+so
+.B SO_PEERCRED
+and netlink use the host PID namespace. Use
+.B \-\-network=host
+and
+.B \-\-cap-add=NET_ADMIN
+for the kernel process connector; without them the daemon logs a netlink
+warning and uses the 30-second
+.I /proc
+poll. The Varlink socket is a bind mount, so the API itself does not require
+host networking. A daemon in a private PID namespace logs a warning at startup
+and cannot close host sessions.
+.TP
+.B Reload
+SIGHUP reloads log level, prune retention, and shadow enable flags/paths.
+Database path, socket path, and live-state mode require a restart.
+.PP
+The full list, including installation and Alpine details, is in
+.I INSTALL.md
+in the source distribution.
+.SH "SEE ALSO"
+.BR sessd.conf (5),
+.BR pam_sessd (8),
+.BR last2 (1),
+.BR who2 (1),
+.BR lastlog2 (1),
+.BR lastb2 (1),
+.BR sessd-migrate (8),
+.BR sessd-inspect (8)

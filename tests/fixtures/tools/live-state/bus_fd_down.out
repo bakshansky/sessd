@@ -1,0 +1,5 @@
+scenario=bus_fd_down
+bus_fd=-107
+status[0] mode=systemd healthy=0 pam=1 logind=0
+count=1
+session[0] source=pam user=alice tty=pts/0 host=pam-host service=sshd pid=123 login_us=1700000000000000 idle_known=0 idle_us=0 session_id=pam-session-1 event_id=pam-event-1

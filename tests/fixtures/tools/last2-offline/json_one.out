@@ -1,0 +1,21 @@
+{
+  "sessions": [
+    {
+      "session_id": "20687b57-907d-52c8-9b18-273e45921cea",
+      "event_id": "3361429f-00c6-5d3c-b981-8f644fb15005",
+      "user": "alice",
+      "tty": "pts/0",
+      "host": "192.0.2.1",
+      "service": "imported",
+      "container": "",
+      "source": "pam",
+      "login_us": 1705314600000000,
+      "idle_us": 0,
+      "idle_known": false,
+      "logout_us": 1705318200000000,
+      "still_logged_in": false,
+      "status": "closed",
+      "type": "login"
+    }
+  ]
+}

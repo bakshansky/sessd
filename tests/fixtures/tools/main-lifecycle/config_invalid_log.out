@@ -1,0 +1,3 @@
+scenario=config_invalid_log
+sequence=config_load
+logs=

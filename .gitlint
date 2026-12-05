@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+[general]
+ignore = B5,B6
+ignore-merge-commits = true
+regex-style-search = true
+
+[title-max-length]
+line-length = 72
+
+[title-match-regex]
+regex = ^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)\((core|log|cli|daemon|db|session|varlink|live-state|pid-monitor|shadow|pam|fallback|clients|config|tools|meson|deps|packaging|ci|quality|repo|legal|tests|integration|fuzz|envs|adr|docs|readme|man|arch|security|migration|build|install|license|release|chaos|load|void|gentoo|slackware|cross|abi)\)!?: [a-z0-9]([\x20-\x7E]*[\x21-\x2D\x2F-\x7E])?$
+
+[body-max-line-length]
+line-length = 100
+
+[body-match-regex]
+regex = ^[\x20-\x7E\n]*$

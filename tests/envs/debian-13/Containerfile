@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+FROM debian:13
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    clang \
+    clang-format \
+    clang-tidy \
+    doxygen \
+    build-essential \
+    gcovr \
+    git \
+    libaudit-dev \
+    libjansson-dev \
+    libpam0g-dev \
+    libsqlite3-dev \
+    libsystemd-dev \
+    meson \
+    ninja-build \
+    nodejs \
+    procps \
+    pkg-config \
+    python3 \
+    uuid-dev \
+    valgrind \
+    && rm -rf /var/lib/apt/lists/*

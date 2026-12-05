@@ -1,0 +1,4 @@
+usr/sbin/sessd-migrate
+usr/sbin/sessd-inspect
+usr/share/man/man8/sessd-migrate.8
+usr/share/man/man8/sessd-inspect.8

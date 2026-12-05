@@ -1,0 +1,131 @@
+.\" SPDX-FileCopyrightText: 2026 Roman Bakshansky
+.\" SPDX-License-Identifier: MIT OR Apache-2.0
+.TH LASTB2 1 "November 2026" "sessd 0.1.0" "User Commands"
+.SH NAME
+lastb2 \- show failed-login history from sessd or a legacy btmp file
+.SH SYNOPSIS
+.B lastb2
+[\fB-u\fR \fIUSER\fR] [\fB-n\fR \fIN\fR]
+[\fB--since\fR \fIWHEN\fR] [\fB--until\fR \fIWHEN\fR]
+[\fB-f\fR \fIFILE\fR] [\fB--socket\fR \fIPATH\fR] [\fB--json\fR]
+.SH DESCRIPTION
+.B lastb2
+prints one line per failed authentication attempt. By default it queries the
+sessd daemon and requires root; non-root callers receive
+.BR PermissionDenied .
+With
+.BR \-f ,
+it reads a legacy 384-byte btmp file directly, like
+.BR lastb (1).
+.PP
+Failures are produced by the PAM
+.B authfail
+instance. The administrator must install the auth-stage line described in
+.BR pam_sessd (8);
+a session-only configuration records successful logins but not failures.
+.PP
+OpenSSH does not invoke PAM authentication for publickey authentication, so
+publickey failures are not recorded. Password, keyboard-interactive,
+.BR login (1),
+and
+.BR su (1)
+failures are recorded when the PAM stack invokes
+.BR pam_unix (8)
+and then the sessd authfail instance.
+.SH OPTIONS
+.TP
+.BR \-u ", " \-\-user " " \fIUSER\fR
+Show only failures for \fIUSER\fR.
+.TP
+.BR \-n ", " \-\-limit " " \fIN\fR
+Show at most \fIN\fR failures; the default is 10 and values above 1000 are
+clamped to 1000. \fIN\fR must be non-negative; zero prints nothing and exits
+successfully.
+.TP
+.BR \-\-since " " \fIWHEN\fR
+Lower timestamp bound. \fIWHEN\fR is \fIYYYY-MM-DD\fR,
+\fIYYYY-MM-DDTHH:MM:SS\fR, or \fI@epoch\fR.
+.TP
+.BR \-\-until " " \fIWHEN\fR
+Upper timestamp bound with the same formats. A date-only value includes the
+whole day.
+.TP
+.BR \-f " " \fIFILE\fR ", " \-\-file " " \fIFILE\fR
+Read a legacy 384-byte btmp file in offline mode. btmp stores failed attempts
+as USER_PROCESS records; each record is one failure and no login/logout
+pairing is performed.
+.TP
+.BR \-\-socket " " \fIPATH\fR
+Daemon socket. The default is
+.BR /run/sessd/io.sessd .
+Ignored with
+.BR \-f .
+.TP
+.B \-\-json
+Print the failed-login response as JSON instead of the text table.
+.TP
+.B \-\-help
+Show usage.
+.TP
+.B \-\-version
+Show the version.
+.SH OUTPUT
+The text table has one row per failed attempt:
+.IP
+.nf
+USER     TTY          FROM                 FAILED@          END
+alice    ssh          192.0.2.1            Mon Jan 15 10:30 - 10:30 (00:00)
+.fi
+.PP
+The duration is always zero because btmp stores only the attempt time.
+.B \-\-json
+returns an object with an \fBentries\fR array; each entry has
+.BR event_id ,
+.BR user ,
+.BR tty ,
+.BR host ,
+.BR service ,
+and
+.BR timestamp_us .
+.SH "EXIT STATUS"
+.TP
+.B 0
+Success. Offline mode also exits 0 after reporting a truncated or malformed
+record; complete records are still printed.
+.TP
+.B 1
+The daemon is unavailable, the daemon returned an error (including
+.BR PermissionDenied
+for non-root callers), or the
+.B \-f
+file cannot be opened or read. An old daemon that does not implement
+.BR Lastb
+produces a version-skew message; JSON emits a
+.B NotImplemented
+error object.
+.TP
+.B 2
+Invalid command line, including a missing
+.B \-f
+value.
+.SH NOTES
+Classic
+.B lastb
+and the sessd btmp shadow file are typically readable only by root. The daemon
+enforces the same rule for the \fBLastb\fR method with
+.BR SO_PEERCRED .
+.PP
+The optional compatibility writer must be enabled with
+.B shadow.btmp = true
+in
+.BR sessd.conf (5)
+for classic
+.B lastb
+to see new failures. The sessd database is the primary source; the btmp file
+is an optional compatibility copy.
+.SH "SEE ALSO"
+.BR last2 (1),
+.BR who2 (1),
+.BR lastlog2 (1),
+.BR pam_sessd (8),
+.BR sessd.conf (5)
