@@ -52,8 +52,9 @@ systemd_dep = dependency('libsystemd', required: systemd_requested == 'enabled')
 # compiler builtin first and can report a symbol as present even when the
 # installed libsystemd cannot link it (Ubuntu 22.04 + -Wl,--fatal-warnings).
 systemd_probe = '''
-#include <systemd/sd-login.h>
+#include <stddef.h>
 #include <stdint.h>
+#include <systemd/sd-login.h>
 int main(void) {
 	char *s = NULL;
 	int n = 0;

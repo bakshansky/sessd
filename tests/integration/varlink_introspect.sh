@@ -48,8 +48,12 @@ while [ "$i" -lt 100 ]; do
 done
 [ -S "$TMP/io.sessd" ] || fail "daemon socket did not appear"
 
-varlinkctl validate-idl "$SOURCE_ROOT/docs/protocol.varlink" || fail "protocol.varlink is invalid"
-varlinkctl validate-idl "$SOURCE_ROOT/docs/service.varlink" || fail "service.varlink is invalid"
+# Do not call `varlinkctl validate-idl` on the docs here: older systemd
+# releases (e.g. 255 on Ubuntu 24.04) reject nullable fields inside `type`
+# declarations, while the daemon's protocol legitimately uses `logout_us: ?int`
+# for open sessions. `varlinkctl introspect` below validates the IDL actually
+# served by the daemon, and the byte-for-byte comparison verifies it matches
+# docs/protocol.varlink exactly.
 
 io_idl=$(varlinkctl introspect "$TMP/io.sessd" io.sessd) || fail "introspect io.sessd failed"
 printf '%s\n' "$io_idl" | grep -q 'method Login(' || fail "io.sessd IDL lacks Login"
