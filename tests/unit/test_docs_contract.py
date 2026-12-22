@@ -474,7 +474,10 @@ def test_t5_errors(report, doc_methods):
         for number, name in enumerate(
             re.findall(r"^error\s+([A-Za-z_]\w*)", text, re.M), 1
         ):
-            declared[interface + "." + name] = f"{rel} (error #{number})"
+            # The daemon emits io.sessd.Error.<Name> while Varlink IDL
+            # declares plain `error <Name>` inside interface io.sessd.
+            qual = interface + (".Error." if interface == "io.sessd" else ".")
+            declared[qual + name] = f"{rel} (error #{number})"
 
     method_names = {name.rsplit(".", 1)[1] for name in (doc_methods or set())}
     method_names.update({"GetInfo", "GetInterfaceDescription"})

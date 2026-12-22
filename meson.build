@@ -48,11 +48,25 @@ if audit_usable
 endif
 systemd_requested = get_option('systemd')
 systemd_dep = dependency('libsystemd', required: systemd_requested == 'enabled')
+# Use cc.links() rather than cc.has_function(): has_function() probes a
+# compiler builtin first and can report a symbol as present even when the
+# installed libsystemd cannot link it (Ubuntu 22.04 + -Wl,--fatal-warnings).
+systemd_probe = '''
+#include <systemd/sd-login.h>
+#include <stdint.h>
+int main(void) {
+	char *s = NULL;
+	int n = 0;
+	uint64_t usec = 0;
+	int rc = sd_session_get_username("0", &s);
+	rc += sd_session_get_leader("0", &n);
+	rc += sd_session_get_start_time("0", &usec);
+	return rc < 0 ? 0 : 1;
+}
+'''
 systemd_usable = false
 if systemd_requested != 'disabled' and systemd_dep.found()
-	systemd_usable = cc.has_function('sd_session_get_username', dependencies: systemd_dep) and \
-			cc.has_function('sd_session_get_leader', dependencies: systemd_dep) and \
-			cc.has_function('sd_session_get_start_time', dependencies: systemd_dep)
+	systemd_usable = cc.links(systemd_probe, dependencies: systemd_dep)
 	if not systemd_usable and systemd_requested == 'enabled'
 		error('systemd support requires libsystemd with sd_session_get_username, sd_session_get_leader, and sd_session_get_start_time')
 	endif

@@ -392,36 +392,47 @@ sessd_spool_init(struct sessd_spool *spool, const char *directory)
 			return -saved_errno;
 		}
 	}
-	/* Use lstat, not stat: following a symlink at the configured path while
-	 * running as root would let an attacker point us at any directory on the
-	 * box. The spool is shared by root PAM writers and the unprivileged daemon,
+	/* Open the directory with O_NOFOLLOW and inspect it through the fd:
+	 * lstat(directory) followed by chmod(directory) would be a TOCTOU race,
+	 * letting an attacker swap the path between the check and the mode change.
+	 * The spool is shared by root PAM writers and the unprivileged daemon,
 	 * so either owner or group may match, but a directory writable by "other"
 	 * must never be adopted. */
-	if (lstat(directory, &info) != 0) {
+	int dirfd = open(directory, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+
+	if (dirfd < 0) {
 		return -errno;
 	}
-	if (S_ISLNK(info.st_mode)) {
-		return -ELOOP;
+	if (fstat(dirfd, &info) != 0) {
+		int saved_errno = errno;
+
+		(void)close(dirfd);
+		return -saved_errno;
 	}
 	if (!S_ISDIR(info.st_mode)) {
+		(void)close(dirfd);
 		return -ENOTDIR;
 	}
 	{
 		bool owner_match = info.st_uid == geteuid();
 		bool group_match = info.st_gid == getegid();
+		int  rc = 0;
 
 		if (!owner_match && !group_match) {
-			return -EACCES;
+			rc = -EACCES;
+			goto out;
 		}
 		if ((info.st_mode & (mode_t)0007U) != 0U) {
 			mode_t tightened;
 
 			if (!owner_match) {
-				return -EACCES;
+				rc = -EACCES;
+				goto out;
 			}
 			tightened = (mode_t)(info.st_mode & ~(mode_t)0007U);
-			if (chmod(directory, tightened) != 0) {
-				return -errno;
+			if (fchmod(dirfd, tightened) != 0) {
+				rc = -errno;
+				goto out;
 			}
 			info.st_mode = tightened;
 		}
@@ -431,12 +442,12 @@ sessd_spool_init(struct sessd_spool *spool, const char *directory)
 			 * Mixing those two cases up breaks either sharing or isolation. */
 			if ((info.st_mode & (mode_t)S_ISGID) != 0U &&
 			    (info.st_mode & (mode_t)0070U) == (mode_t)0070U) {
-				return 0;
+				goto out;
 			}
-			if ((info.st_mode & (mode_t)0077U) != 0U && chmod(directory, 0700) != 0) {
-				return -errno;
+			if ((info.st_mode & (mode_t)0077U) != 0U && fchmod(dirfd, 0700) != 0) {
+				rc = -errno;
 			}
-			return 0;
+			goto out;
 		}
 		if (owner_match) {
 			/* Root PAM sharing the dir with the sessd group: the daemon
@@ -444,27 +455,30 @@ sessd_spool_init(struct sessd_spool *spool, const char *directory)
 			 * the group. Without setgid the daemon can read but files land in
 			 * root's group and the next writer cannot manage them. */
 			if ((info.st_mode & (mode_t)0070U) != (mode_t)0070U) {
-				return -EACCES;
+				rc = -EACCES;
+				goto out;
 			}
 			if ((info.st_mode & (mode_t)S_ISGID) == 0U) {
 				mode_t shared =
 					(mode_t)((info.st_mode & (mode_t)0777U) | (mode_t)S_ISGID);
 
-				if (chmod(directory, shared) != 0) {
-					return -errno;
+				if (fchmod(dirfd, shared) != 0) {
+					rc = -errno;
 				}
 			}
-			return 0;
+			goto out;
 		}
 		/* Daemon is admitted through its group here; the dir must already be
 		 * group-writable and setgid. We are not root and cannot chmod it, so
 		 * refuse instead of proceeding with a spool we cannot share. */
 		if ((info.st_mode & (mode_t)0070U) != (mode_t)0070U ||
 		    (info.st_mode & (mode_t)S_ISGID) == 0U) {
-			return -EACCES;
+			rc = -EACCES;
 		}
+out:
+		(void)close(dirfd);
+		return rc;
 	}
-	return 0;
 }
 
 int

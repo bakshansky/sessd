@@ -66,7 +66,7 @@ vl_file=src/varlink/varlink_server.c
 if [ -f "$vl_file" ]; then
 	mapfile -t vl_lines < "$vl_file"
 	bind_re='bind[[:space:]]*\('
-	chmod_re='chmod[[:space:]]*\(([A-Za-z_][A-Za-z0-9_]*)'
+	chmod_re='(^|[^A-Za-z_])chmod[[:space:]]*\(([A-Za-z_][A-Za-z0-9_]*)'
 	bind_line=
 	for i in "${!vl_lines[@]}"; do
 		line=${vl_lines[$i]}
@@ -74,7 +74,7 @@ if [ -f "$vl_file" ]; then
 			bind_line=$((i + 1))
 		fi
 		if [[ $line =~ $chmod_re ]]; then
-			chmod_path=${BASH_REMATCH[1]}
+			chmod_path=${BASH_REMATCH[2]}
 			# The socket path filled into address.sun_path and later chmod-ed
 			# is the path variable; any chmod(path) following a bind() in the
 			# listener is the vulnerable pattern (use fchmod(fd) instead).
@@ -92,7 +92,7 @@ for file in src/pam/spool.c src/shadow.c src/main.c; do
 	[ -f "$file" ] || continue
 	mapfile -t lines < "$file"
 	lstat_re='lstat\(([A-Za-z_][A-Za-z0-9_]*),'
-	chmod_re='chmod\(([A-Za-z_][A-Za-z0-9_]*),'
+	chmod_re='(^|[^A-Za-z_])chmod\(([A-Za-z_][A-Za-z0-9_]*),'
 	declare -a linted_paths=()
 	for i in "${!lines[@]}"; do
 		line=${lines[$i]}
@@ -100,7 +100,7 @@ for file in src/pam/spool.c src/shadow.c src/main.c; do
 			linted_paths+=("${BASH_REMATCH[1]}")
 		fi
 		if [[ $line =~ $chmod_re ]]; then
-			chmod_path=${BASH_REMATCH[1]}
+			chmod_path=${BASH_REMATCH[2]}
 			for lp in "${linted_paths[@]}"; do
 				[[ $lp == "$chmod_path" ]] &&
 					report "$file" "$((i + 1))" \

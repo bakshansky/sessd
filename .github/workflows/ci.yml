@@ -42,7 +42,12 @@ jobs:
       - name: Install gate tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang-format doxygen
+          sudo apt-get install -y --no-install-recommends doxygen
+          # Pin clang-format across CI and developer machines: formatting
+          # rules differ between LLVM releases, so an unpinned apt package
+          # makes this gate fail on some Ubuntu images and pass on others.
+          python3 -m pip install --user --disable-pip-version-check 'clang-format==23.1.8'
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       # Every gate writes gates/<name>.json with its name, exit code and a pass
       # flag; tools with a native --json mode also embed their report there.

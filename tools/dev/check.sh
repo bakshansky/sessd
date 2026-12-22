@@ -248,6 +248,13 @@ fi
 gate "check-adr-refs.sh" bash tools/dev/check-adr-refs.sh
 
 if [ "${#c_h_files[@]}" -gt 0 ]; then
+	if command -v clang-format >/dev/null 2>&1; then
+		cf_version="$(clang-format --version 2>/dev/null || true)"
+		case "$cf_version" in
+			*'version 23.1.8'*) ;;
+			*) printf '[WARN] clang-format %s; CI pins 23.1.8 (pip install clang-format==23.1.8)\n' "$cf_version" >&2 ;;
+		esac
+	fi
 	if [ "$fix" -eq 1 ]; then
 		gate "clang-format -i (autofix)" \
 			clang-format -i --style=file -- "${c_h_files[@]}"

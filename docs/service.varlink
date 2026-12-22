@@ -20,9 +20,9 @@ method GetInfo() -> (
 
 method GetInterfaceDescription(interface: string) -> (description: string)
 
-error InterfaceNotFound (interface: string)
-error MethodNotFound (method: string)
-error MethodNotImplemented (method: string)
-error InvalidParameter (parameter: string)
-error PermissionDenied ()
-error ExpectedMore ()
+error InterfaceNotFound(interface: string)
+error MethodNotFound(method: string)
+error MethodNotImplemented(method: string)
+error InvalidParameter(parameter: string)
+error PermissionDenied()
+error ExpectedMore()

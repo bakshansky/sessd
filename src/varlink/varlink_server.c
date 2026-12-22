@@ -547,7 +547,7 @@ listener_open(const char *path, int *out_fd)
 		(void)close(fd);
 		return rc;
 	}
-	if (chmod(path, 0666) != 0) {
+	if (fchmod(fd, 0666) != 0) {
 		rc = -errno;
 		(void)close(fd);
 		(void)unlink(path);

@@ -570,7 +570,6 @@ if python3.found()
 		python3,
 		args: [files('test_docs_contract.py'), meson.project_source_root()],
 		suite: 'unit',
-		should_fail: true,
 	)
 endif
 

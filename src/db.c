@@ -437,7 +437,7 @@ sessd_db_open(const char *path, struct sessd_db **out)
 			free(db);
 			return -ENAMETOOLONG;
 		}
-		db->lock_fd = open(lock_path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+		db->lock_fd = open(lock_path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
 		if (db->lock_fd < 0) {
 			free(db);
 			return -EIO;
