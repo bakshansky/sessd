@@ -585,14 +585,17 @@ def sessions_from_migrate_state(text):
         if fields.get("type") != "1":
             continue
         logout = fields.get("logout_us")
-        known = logout is not None and logout != "None"
+        # migrate_state.py dumps the raw DB row: it has no logout_known column
+        # and an open row's logout_us is indistinguishable from a closed row
+        # clamped by a clock regression. Do not invent the flag here; the
+        # explicit logout_known contract is checked on the Varlink/last2 JSON
+        # views.
         out.append({
             "event_id": parts[0],
             "user": fields.get("user"),
             "tty": fields.get("tty"),
             "login_us": int(fields.get("login_us", 0)),
-            "logout_us": int(logout) if known else 0,
-            "logout_known": known,
+            "logout_us": int(logout) if logout is not None and logout != "None" else 0,
         })
     return sorted(out, key=lambda s: str(s["event_id"]))
 
@@ -788,7 +791,6 @@ def run_migration(paths, oracle, workdir, raw_out):
             "tty": s["tty"],
             "login_us": s["login_us"],
             "logout_us": s["logout_us"] or s["login_us"],
-            "logout_known": s["logout_known"],
         } for s in oracle["imported_sessions"]],
         "migrate_state",
     )
