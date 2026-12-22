@@ -394,6 +394,17 @@ sessd_pid_monitor_default_ops(void)
 	return &default_ops;
 }
 
+/* Saturating addition for millisecond deadlines: a clock near INT64_MAX must
+ * not invoke signed integer overflow (UB) when scheduling future timers. */
+static int64_t
+saturating_add_ms(int64_t base, int64_t delta)
+{
+	if (base >= INT64_MAX - delta) {
+		return INT64_MAX;
+	}
+	return base + delta;
+}
+
 int
 sessd_pid_monitor_init(struct sessd_pid_monitor *monitor, struct sessd_db *db,
                        struct sessd_session_manager       *session,
@@ -434,13 +445,13 @@ sessd_pid_monitor_init(struct sessd_pid_monitor *monitor, struct sessd_db *db,
 		monitor->netlink_fd = -1;
 	}
 
-	monitor->next_poll_ms = now_ms + (int64_t)SESSD_PID_POLL_INTERVAL_MS;
-	monitor->next_maintenance_ms =
-		now_ms + (int64_t)SESSD_MAINTENANCE_FIRST_DELAY_SEC * SESSD_MS_PER_SECOND;
+	monitor->next_poll_ms = saturating_add_ms(now_ms, (int64_t)SESSD_PID_POLL_INTERVAL_MS);
+	monitor->next_maintenance_ms = saturating_add_ms(
+		now_ms, (int64_t)SESSD_MAINTENANCE_FIRST_DELAY_SEC * SESSD_MS_PER_SECOND);
 	/* PENDING expiry is deliberately independent of the daily maintenance
 	 * timer: a 60-second window must stay 60 seconds. */
-	monitor->next_abort_ms =
-		now_ms + (int64_t)SESSD_MAINTENANCE_ABORT_SEC * SESSD_MS_PER_SECOND;
+	monitor->next_abort_ms = saturating_add_ms(now_ms, (int64_t)SESSD_MAINTENANCE_ABORT_SEC *
+	                                                           SESSD_MS_PER_SECOND);
 	return 0;
 }
 

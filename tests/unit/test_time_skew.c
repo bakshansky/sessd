@@ -613,13 +613,12 @@ test_pid_monitor_now_ms_overflow(void)
 	for (index = 0U; index < SESSD_ARRAY_SIZE(boot_ids); ++index) {
 		ASSERT_EQ_INT(
 			sessd_pid_monitor_init(&monitor, db, &manager, &stub_ops, near_max_ms), 0);
-		/* near_max_ms + 30000 is exactly INT64_MAX (no wrap). The maintenance
-		 * and abort deadlines (+60000 and +60000) overflow int64_t: UBSan
-		 * guards those additions. Characterize the wrapped results and that
-		 * timeout_ms still returns a bounded value. */
+		/* near_max_ms + 30000 is exactly INT64_MAX. The maintenance and
+		 * abort deadlines saturate at INT64_MAX instead of overflowing,
+		 * so UBSan stays clean and timeout_ms returns a bounded value. */
 		ASSERT_TRUE(monitor.next_poll_ms == INT64_MAX);
-		ASSERT_TRUE(monitor.next_maintenance_ms < 0);
-		ASSERT_TRUE(monitor.next_abort_ms < 0);
+		ASSERT_TRUE(monitor.next_maintenance_ms == INT64_MAX);
+		ASSERT_TRUE(monitor.next_abort_ms == INT64_MAX);
 		{
 			int timeout = sessd_pid_monitor_timeout_ms(&monitor, near_max_ms);
 
