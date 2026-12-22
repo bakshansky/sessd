@@ -56,10 +56,12 @@ def main():
             "live_state = disabled\n"
             "log_level = error\n"
         )
+    daemon_err_path = os.path.join(tmp, "daemon.err")
+    daemon_err = open(daemon_err_path, "w", encoding="utf-8")
     daemon = subprocess.Popen(
         [SESSD, "--foreground", "--config", config],
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
+        stderr=daemon_err,
         text=True,
     )
     try:
@@ -67,7 +69,8 @@ def main():
             if os.path.exists(socket_path):
                 break
             if daemon.poll() is not None:
-                raise RuntimeError(daemon.stderr.read())
+                daemon_err.flush()
+                raise RuntimeError(open(daemon_err_path, encoding="utf-8").read())
             time.sleep(0.05)
         else:
             raise RuntimeError("daemon socket did not appear")
@@ -266,6 +269,13 @@ def main():
               f"reader={counters['reader']} errors=0")
         print("load-throughput: all checks passed")
         return 0
+    except Exception:
+        daemon_err.flush()
+        with open(daemon_err_path, encoding="utf-8", errors="replace") as handle:
+            tail = handle.read()[-2000:]
+        if tail:
+            print(f"load-throughput: daemon stderr tail:\n{tail}", file=sys.stderr)
+        raise
     finally:
         if daemon.poll() is None:
             daemon.send_signal(signal.SIGTERM)
@@ -273,6 +283,7 @@ def main():
                 daemon.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 daemon.kill()
+        daemon_err.close()
         for name in os.listdir(tmp):
             try:
                 os.unlink(os.path.join(tmp, name))
