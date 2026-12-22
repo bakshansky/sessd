@@ -10,7 +10,7 @@
  * sessd_varlink_client_call() - one NUL-framed Varlink call with a deadline.
  *
  * NUL framing is used instead of newline framing because Varlink messages are
- * JSON: a newline can legally appear inside a string, wich would split one
+ * JSON: a newline can legally appear inside a string, which would split one
  * call into two broken frames. The single deadline covers connect, write and
  * read together, so a stalled daemon cannot hold a PAM conversation open
  * forever; <=0 falls back to a short 500 ms budget.

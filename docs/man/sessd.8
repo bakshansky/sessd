@@ -89,18 +89,10 @@ Request a graceful shutdown. The daemon stops accepting clients, drains the
 Varlink server, closes the database and log, and exits with status 0.
 .TP
 .B SIGHUP
-Reread the configuration. Runtime-safe keys are
-.BR general.log_level ,
-.BR general.prune_after_days ,
-and the
-.B [shadow]
-enable flags and paths. Changes to
-.BR general.db_path ,
-.BR general.socket_path ,
-or
-.B general.live_state
-are reported as restart-only and ignored. An invalid file keeps the old
-configuration and leaves the daemon running.
+Reread the configuration. The runtime-safe and restart-only keys are defined in
+the SIGHUP section of
+.BR sessd.conf (5).
+An invalid file keeps the old configuration and leaves the daemon running.
 .TP
 .B SIGPIPE
 Ignored. A client that disconnects does not terminate the daemon.
@@ -139,13 +131,11 @@ and
 .BR last (1).
 .PP
 .B live_state
-selects the live-session source at startup:
-.B auto
-tries systemd-logind and falls back to standalone,
-.B enabled
-requires a working systemd-logind, and
-.B disabled
-uses the PAM read model and PID monitoring only. There is no runtime switching.
+selects the live-session source at startup: see the
+.B live_state
+key in
+.BR sessd.conf (5)
+for the accepted values and behavior.
 .PP
 The SQLite history is authoritative. The optional wtmp/btmp compatibility files
 are an output copy, never a second source of truth.
@@ -209,8 +199,10 @@ and
 .BR lastlog2 (1).
 .TP
 .B Shadow timestamps
-The legacy wtmp/btmp format stores signed 32-bit seconds. Records after
-2038-01-19 are skipped with a warning; the SQLite history is unaffected.
+The legacy wtmp/btmp timestamp field is unsigned 32-bit, so it covers the range
+through 2106 and the value 0x80000000 is a positive 2038 timestamp. Records
+beyond the unsigned 32-bit range are skipped with a warning; the SQLite history
+is unaffected.
 .TP
 .B Replayed container logins
 A live container login is closed by its host PID. If the daemon was down and

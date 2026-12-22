@@ -1,13 +1,11 @@
 <!-- SPDX-FileCopyrightText: 2026 Roman Bakshansky -->
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 
-# SELinux policy (example, not enforced)
+# SELinux policy
 
-This is a reference example. No package installs or enforces it, and the build
-does not compile `sessd.te`; on an SELinux system the daemon runs in the default
-domain unless you load it yourself. Review and adapt the rules to your
-distribution. The AppArmor profile in `../apparmor/` is the MAC policy package
-CI tests.
+This policy is a reference example. Build and load it yourself in a self-hosted
+VM. See [limitations.md](../../docs/limitations.md) and
+[security.md](../../docs/security.md).
 
 The module defines the daemon domain (`sessd_t`), state types for
 `/var/lib/sessd`, the spool, `/run/sessd`, and configuration, and grants

@@ -10,8 +10,8 @@ The schema and Time unit are the upstream util-linux layout:
 Lastlog2(Name, Time, TTY, RemoteHost, Service), with Time in seconds. Keep
 both exact: the importer reads columns by name and converts Time to microseconds
 itself, so a renamed column, or a millisecond typo, would pass the write but
-silently produce wrong timestamps in the merged database. Its easy to think
-seconds are just a detail; they are not.
+silently produce wrong timestamps in the merged database. Time is stored in
+seconds, not microseconds.
 """
 
 import os
@@ -77,7 +77,7 @@ def write_fixtures(directory):
     # This entry is older than the binary lastlog and must not overwrite it,
     # even if it sits later in the file: merge by Time, not by row order. The
     # importer take the newer timestamp, so ordering in the file means nothing
-    # at all (wich is why this fixture is deliberately appended last).
+    # at all (which is why this fixture is deliberately appended last).
     write_database(
         os.path.join(directory, "older_root.db"),
         [("root", BASE - 3600, "pts/8", "older.example", "sshd")],

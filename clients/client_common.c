@@ -292,7 +292,7 @@ sessd_client_until_is_date_only(const char *text)
 	/* Only a bare YYYY-MM-DD is "until the end of that day"; a 10-character
 	 * @epoch is an instant and must not get a whole day added to it. Checking
 	 * the '-' at offset 4 costs nothing and keeps the two spellings apart,
-	 * wich otherwise look identical by length. */
+	 * which otherwise look identical by length. */
 	return text != NULL && text[0] != '@' && strlen(text) == SESSD_TS_DATE_LENGTH &&
 	       text[SESSD_TS_DATE_SEPARATOR_1] == '-';
 }

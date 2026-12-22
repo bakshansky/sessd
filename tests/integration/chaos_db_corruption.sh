@@ -36,11 +36,11 @@ trap cleanup 0 1 2 15
 
 [ "$(id -u)" -eq 0 ] || {
 	echo "chaos-db-corruption: SKIP requires root"
-	exit 0
+	exit 77
 }
 if [ "${SESSD_CHAOS_TEST:-0}" != 1 ]; then
 	echo "chaos-db-corruption: SKIP requires SESSD_CHAOS_TEST=1 (rootful integration)"
-	exit 0
+	exit 77
 fi
 [ -x "$SESSD" ] || fail "daemon not found: $SESSD"
 [ -x "$INSPECT" ] || fail "inspect not found: $INSPECT"

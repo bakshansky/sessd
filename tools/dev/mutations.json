@@ -1,0 +1,167 @@
+{
+  "_spdx": "MIT OR Apache-2.0",
+  "schema": "sessd-mutation-registry/v1",
+  "description": "Mutation registry. Each entry applies one find->replace to the working tree inside an isolated sandbox, rebuilds, runs the named meson test and requires a RED result matching the signature. p0=true marks a test whose kill is mandatory for the score gate.",
+  "mutations": [
+    {
+      "id": "M001",
+      "test": "session",
+      "file": "src/session.c",
+      "find": "\tif (rc != 0) {\n\t\treturn note_db_error(manager, rc);\n\t}\n\n\tresponse->status = initial_status;",
+      "replace": "\tif (rc != 0) {\n\t\treturn -EIO;\n\t}\n\n\tresponse->status = initial_status;",
+      "expected_fail_signature": "assertion failed at tests/unit/test_session.c:350: !manager.db_ok",
+      "p0": false,
+      "note": "return -EIO instead of note_db_error() - write failure no longer latches db_degraded/db_ok."
+    },
+    {
+      "id": "M002",
+      "test": "pam-docs-no-die",
+      "file": "docs/usage/pam.md",
+      "find": "auth optional pam_sessd.so authfail",
+      "replace": "auth [default=die] pam_sessd.so authfail",
+      "expected_fail_signature": "pam-docs-no-die: found \\[default=die\\] paired with pam_sessd",
+      "p0": true,
+      "note": "Reintroduce the self-lockout [default=die] directive in the PAM docs."
+    },
+    {
+      "id": "M003",
+      "test": "spool-replay",
+      "file": "src/pam/spool.c",
+      "find": "event->timestamp_us > now_us + SESSD_SPOOL_MAX_FUTURE_SKEW_US",
+      "replace": "event->timestamp_us > now_us - SESSD_SPOOL_MAX_FUTURE_SKEW_US",
+      "expected_fail_signature": "not ok [0-9]+ - test_startup_replay",
+      "p0": true,
+      "note": "Flip the spool parser's skew window so valid events are rejected as 'future' and dropped."
+    },
+    {
+      "id": "M004",
+      "test": "db",
+      "file": "src/db.c",
+      "find": "\tif (match_start_ticks && pid_start_ticks == 0) {\n\t\t/* An unknown start time is not a match: closing by PID alone would\n\t\t * risk terminating a different process that reused the PID. */\n\t\treturn 0;\n\t}",
+      "replace": "\tif (match_start_ticks && pid_start_ticks == 0) {\n\t\t/* MUTATION: unknown start time becomes a wildcard (PID reuse). */\n\t}",
+      "expected_fail_signature": "not ok [0-9]+ - test_close_by_pid_start_ticks_fail_closed",
+      "p0": true,
+      "note": "Let start_ticks=0 act as a wildcard: a failed /proc read may close a reused PID's session."
+    },
+    {
+      "id": "M005",
+      "test": "db",
+      "file": "src/db.c",
+      "find": "if (needed > SIZE_MAX / element_size) { /* LCOV_EXCL_LINE: impossible row count */",
+      "replace": "if (0) { /* LCOV_EXCL_LINE: mutation - overflow guard removed */",
+      "expected_fail_signature": "not ok [0-9]+ - test_injected_allocation_failures",
+      "p0": false,
+      "note": "Remove the overflow guard hidden behind LCOV_EXCL_LINE."
+    },
+    {
+      "id": "M006",
+      "test": "varlink",
+      "file": "src/varlink/varlink_server.c",
+      "find": "\t\t\trc = client_drain_input(client, server);\n\t\t\tif (rc != 0 || client->fd < 0) {\n\t\t\t\treturn rc;\n\t\t\t}\n\t\t\tif (client->input_length > 0U &&",
+      "replace": "\t\t\trc = 0;\n\t\t\tif (client->input_length > 0U &&",
+      "expected_fail_signature": "not ok [0-9]+ - test_eof_drains_complete_frames",
+      "p0": false,
+      "note": "client_close() without draining buffered frames at EOF loses the final reply."
+    },
+    {
+      "id": "M007",
+      "test": "dispatch",
+      "file": "src/varlink/varlink_dispatch.c",
+      "find": "\trequest->pid = ctx->peer_pid;\n\trequest->pid_start_ticks = 0;\n\t{\n\t\tint rc = sessd_pid_monitor_read_start_ticks(ctx->peer_pid,",
+      "replace": "\trequest->pid = ctx->peer_pid;\n\trequest->pid_start_ticks = 0;\n\t{\n\t\tint rc = -EIO;",
+      "expected_fail_signature": "not ok [0-9]+ - test_peer_pid_resolution",
+      "p0": false,
+      "note": "apply_peer_pid() fails open with pid_start_ticks=0 when /proc cannot be read."
+    },
+    {
+      "id": "M008",
+      "test": "session",
+      "file": "src/session.c",
+      "find": "\t\tif (sessd_strlcpy(response->session_id, sizeof(response->session_id),\n\t\t                  lookup.session_id) != 0) {\n\t\t\treturn -EINVAL;\n\t\t}\n\t\tresponse->status = lookup.status;\n\t\tresponse->existing = true;\n\t\treturn 0;\n\t}\n\tif (rc != -ENOENT) {\n\t\treturn rc;\n\t}\n\n\tif (explicit_timestamp) {",
+      "replace": "\t\tif (sessd_strlcpy(response->session_id, sizeof(response->session_id),\n\t\t                  lookup.session_id) != 0) {\n\t\t\treturn -EINVAL;\n\t\t}\n\t\tresponse->status = initial_status;\n\t\tresponse->existing = true;\n\t\treturn 0;\n\t}\n\tif (rc != -ENOENT) {\n\t\treturn rc;\n\t}\n\n\tif (explicit_timestamp) {",
+      "expected_fail_signature": "not ok [0-9]+ - test_login_idempotent",
+      "p0": false,
+      "note": "Return initial_status instead of lookup.status on a duplicate event_id loses the stored status."
+    },
+    {
+      "id": "M009",
+      "test": "client-common",
+      "file": "clients/client_common.c",
+      "find": "append_uint(out, size, &position, (unsigned long long)minutes, 2U);",
+      "replace": "append_uint(out, size, &position, 0ULL, 2U);",
+      "expected_fail_signature": "not ok [0-9]+ - test_formatting",
+      "p0": false,
+      "note": "format_duration() drops the minutes/seconds component."
+    },
+    {
+      "id": "M010",
+      "test": "db",
+      "file": "src/db.c",
+      "find": "value != NULL && value[0] == '\\0' ? NULL : value",
+      "replace": "value != NULL && value[0] == '\\0' ? \"\" : value",
+      "expected_fail_signature": "not ok [0-9]+ - test_optional_empty_strings_are_null",
+      "p0": false,
+      "note": "bind_optional_text() collapses an empty string to SQL NULL, losing the NULL/empty distinction."
+    },
+    {
+      "id": "M011",
+      "test": "db",
+      "file": "src/db.c",
+      "find": "AND NOT (type = 1 AND status IN (0, 1))",
+      "replace": "AND NOT (type = 1 AND status = 1)",
+      "expected_fail_signature": "not ok [0-9]+ - test_prune_keeps_pending",
+      "p0": false,
+      "note": "Prune no longer protects stale PENDING sessions."
+    },
+    {
+      "id": "M012",
+      "test": "db",
+      "file": "src/db.c",
+      "find": "\tcase SQLITE_FULL:\n\t\tdb->last_error = SESSD_DB_DEGRADED_DISK_FULL;",
+      "replace": "\tcase SQLITE_FULL:\n\t\tdb->last_error = SESSD_DB_DEGRADED_IO_ERROR;",
+      "expected_fail_signature": "not ok [0-9]+ - test_full_disk_write_failure",
+      "p0": false,
+      "note": "Disk-full is flattened to a generic IO error in the degraded reason."
+    },
+    {
+      "id": "M013",
+      "test": "dispatch",
+      "file": "src/varlink/varlink_dispatch.c",
+      "find": "\tif (!json_is_integer(value)) {\n\t\treturn OPTIONAL_WRONG_TYPE;\n\t}",
+      "replace": "\tif (!json_is_integer(value)) {\n\t\treturn OPTIONAL_ABSENT;\n\t}",
+      "expected_fail_signature": "not ok [0-9]+ - test_optional_parameter_types",
+      "p0": false,
+      "note": "Wrong JSON type silently becomes an absent optional parameter."
+    },
+    {
+      "id": "M014",
+      "test": "dispatch",
+      "file": "src/varlink/varlink_dispatch.c",
+      "find": "sessd_sanitize_text(copy);",
+      "replace": "(void)copy;",
+      "expected_fail_signature": "not ok [0-9]+ - test_dispatch_sanitizes_request_text",
+      "p0": false,
+      "note": "sanitize_parameters() no longer scrubs C0/DEL bytes from inbound text."
+    },
+    {
+      "id": "M015",
+      "test": "dispatch",
+      "file": "src/varlink/varlink_dispatch.c",
+      "find": "timestamp_us <= now_us + SESSD_VARLINK_MAX_CLOCK_SKEW_US;",
+      "replace": "timestamp_us <= now_us + SESSD_VARLINK_MAX_REPLAY_AGE_US;",
+      "expected_fail_signature": "not ok [0-9]+ - test_timestamp_range_validation",
+      "p0": false,
+      "note": "Widen the 60s future-skew bound to one day."
+    },
+    {
+      "id": "M016",
+      "test": "pid-monitor",
+      "file": "src/pid_monitor.c",
+      "find": "for (field = 3; field < 22; ++field) {",
+      "replace": "for (field = 3; field < 21; ++field) {",
+      "expected_fail_signature": "not ok [0-9]+ - test_parse_stat",
+      "p0": false,
+      "note": "Field 22/starttime parsing is off by one, losing PID-reuse protection."
+    }
+  ]
+}

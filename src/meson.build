@@ -22,7 +22,7 @@ sessd_core = static_library(
 )
 
 # Legacy wtmp decoding and login/logout pairing. Clients and tools share this
-# archive, so it must stay on libc alone; it never links sessd_core, wich
+# archive, so it must stay on libc alone; it never links sessd_core, which
 # would make a simple "who" call carry the daemon's whole runtime.
 sessd_wtmp = static_library(
 	'sessd-wtmp',

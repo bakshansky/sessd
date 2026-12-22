@@ -751,7 +751,7 @@ init_database(struct main_state *state, int *exit_code)
 	/* Apply the configured retention at startup. Without this, the session
 	 * manager keeps its 365-day default until a SIGHUP changes the value, so
 	 * `prune_after_days` from the config file is silently ignored on boot,
-	 * wich is exactly the kind of bug nobody notices for months. */
+	 * which is exactly the kind of bug nobody notices for months. */
 	sessd_session_set_retention_days(&state->session, state->config.prune_after_days);
 	sessd_session_configure_db_health(&state->session, state->db, state->was_clean);
 	return true;

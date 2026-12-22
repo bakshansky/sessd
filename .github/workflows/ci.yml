@@ -1,0 +1,494 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+# Fast GitHub-hosted CI: local gates, a two-runner build/test matrix, and the
+# PAM documentation/stack gates. The self-hosted VM/package matrix lives in
+# ci-slow.yml and distro.yml.
+name: CI - fast
+
+"on":
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fast-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Fast local gates. check.sh --quick already runs the default gates and
+  # collects their failures; the individual invocations below add each gate
+  # as a separate line in gates.log.
+  gates:
+    name: Gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.x'
+
+      - name: Install gate tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-format doxygen
+
+      # Every gate writes gates/<name>.json with its name, exit code and a pass
+      # flag; tools with a native --json mode also embed their report there.
+      # `set +e` keeps every gate running, but each exit code is recorded so a
+      # failure is never swallowed.
+      - name: Run quality gates
+        shell: bash
+        run: |
+          set +e
+          mkdir -p gates
+          : > gates.log
+          rc=0
+
+          # run_gate <name> <native|text> <command...>
+          #   native: tool has its own JSON -> embedded under "report"
+          #   text:   no --json -> record {gate,rc,ok} only
+          # In both cases gates/<name>.json carries gate/rc/ok at top level.
+          run_gate() {
+            local name=$1 mode=$2
+            shift 2
+            echo "== $name: $* =="
+            local gate_rc
+            if [ "$mode" = native ]; then
+              local native_out
+              native_out=$("$@" 2>> gates.log)
+              gate_rc=$?
+              NATIVE_OUT="$native_out" python3 - "$name" "$gate_rc" <<'PY'
+          import json
+          import os
+          import sys
+
+          name, rc = sys.argv[1], int(sys.argv[2])
+          raw = os.environ.get("NATIVE_OUT", "")
+          try:
+              report = json.loads(raw)
+          except ValueError as exc:
+              report = {"_parse_error": str(exc), "raw": raw}
+          with open(f"gates/{name}.json", "w", encoding="utf-8") as fh:
+              json.dump({"gate": name, "rc": rc, "ok": rc == 0, "report": report}, fh, indent=2)
+              fh.write("\n")
+          PY
+            else
+              "$@" >> gates.log 2>&1
+              gate_rc=$?
+              printf '{"gate":"%s","rc":%d,"ok":%s}\n' \
+                "$name" "$gate_rc" \
+                "$([ "$gate_rc" -eq 0 ] && printf true || printf false)" \
+                > "gates/$name.json"
+            fi
+            printf '%s rc=%d\n' "$name" "$gate_rc" >> gates.log
+            [ "$gate_rc" -eq 0 ] || rc=1
+          }
+
+          {
+            run_gate check-sh text bash tools/dev/check.sh --quick
+            run_gate version text bash tools/dev/version.sh check
+            run_gate adr-refs text bash tools/dev/check-adr-refs.sh
+            run_gate shebangs native bash tools/dev/check-shebangs.sh --json --check
+            run_gate skip-exitcodes text bash tools/dev/check_skip_exitcodes.sh
+            run_gate golden-immutable text bash tools/dev/check_golden_immutable.sh
+            run_gate nofollow text bash tools/dev/check_nofollow.sh
+            run_gate spdx-headers text python3 tools/dev/check_spdx_headers.py
+          } >> gates.log 2>&1
+
+          cat gates.log
+          exit "$rc"
+
+      # Collapse the per-gate JSON files into gates/summary.json.
+      # if: always() so the file exists even when "Run quality gates" failed.
+      - name: Aggregate gate results
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob
+          import json
+
+          rows = []
+          for path in sorted(glob.glob("gates/*.json")):
+              if path.endswith("summary.json"):
+                  continue
+              with open(path, encoding="utf-8") as fh:
+                  data = json.load(fh)
+              rows.append({"gate": data["gate"], "rc": data["rc"], "ok": data["ok"]})
+          with open("gates/summary.json", "w", encoding="utf-8") as fh:
+              json.dump(rows, fh, indent=2)
+              fh.write("\n")
+          failed = sum(1 for row in rows if not row["ok"])
+          print(f"gates/summary.json: {len(rows)} gates, {failed} failed")
+          PY
+
+      # These gates report outstanding debt but never fail the build:
+      # rot-gate.py, check_lcov_exclusions.py and check-nolint.py. Leave them
+      # outside run_gate until their findings are resolved.
+      - name: Debt gates (do not fail build)
+        shell: bash
+        run: |
+          set +e
+          python3 tools/dev/rot-gate.py --json-out rot-gate.json
+          echo "rot-gate rc=$? (outstanding debt, does not fail build)"
+          python3 tools/dev/check_lcov_exclusions.py --json > lcov-exclusions.json
+          echo "lcov-exclusions rc=$? (outstanding debt, does not fail build)"
+          python3 tools/dev/check-nolint.py --json > nolint.json || true
+          cat rot-gate.json lcov-exclusions.json nolint.json > debt-gates.log
+
+      - name: Upload debt gate reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: debt-gates
+          path: |
+            rot-gate.json
+            lcov-exclusions.json
+            nolint.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload gates log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gates-log
+          path: |
+            gates.log
+            gates/
+          if-no-files-found: warn
+          retention-days: 3
+
+  build-test:
+    name: Build & test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-22.04]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            meson ninja-build ccache clang clang-tidy \
+            libsqlite3-dev libjansson-dev libaudit-dev \
+            libpam0g-dev libsystemd-dev python3
+
+      - name: Restore ccache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ matrix.os }}-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ matrix.os }}-
+
+      - name: Configure (ccache gcc, tests enabled)
+        run: |
+          rm -rf build
+          CC='ccache gcc' meson setup build -Dtests=true
+
+      - name: Build
+        run: ninja -C build
+
+      - name: Test
+        env:
+          # Golden/property tests compare byte-exact fixtures; a single worker
+          # keeps timer/signal-sensitive cases deterministic across runners.
+          MESON_TESTTHREADS: "1"
+        run: meson test -C build --print-errorlogs
+
+      # Defense-in-depth: Meson already fails on an unexpected pass (a bug was
+      # fixed while a test still has should_fail:true). Make the signal explicit
+      # and actionable instead of relying on the generic Meson exit code.
+      - name: Guard xfail pass-flip and annotate failures
+        if: always()
+        shell: bash
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          log = Path("build/meson-logs/testlog.json")
+          report = {"unexpected_pass": [], "failed": [], "ok": True}
+          if log.exists():
+              for line in log.read_text(encoding="utf-8").splitlines():
+                  line = line.strip()
+                  if not line:
+                      continue
+                  try:
+                      entry = json.loads(line)
+                  except json.JSONDecodeError:
+                      continue
+                  result = entry.get("result")
+                  name = entry.get("name", "")
+                  if result == "UNEXPECTEDPASS":
+                      report["unexpected_pass"].append(name)
+                      print(f"::error::xfail test now passes - remove should_fail: {name}: see the test source for the defect")
+                      report["ok"] = False
+                  elif result in ("FAIL", "TIMEOUT"):
+                      report["failed"].append(name)
+              Path("xfail-guard.json").write_text(json.dumps(report, indent=2) + "\n")
+          sys.exit(0 if report["ok"] else 1)
+          PY
+
+      - name: Triage and annotate test failures
+        if: failure()
+        shell: bash
+        run: |
+          set -eo pipefail
+          if [ -f build/meson-logs/testlog.json ]; then
+            python3 tools/dev/self_healing.py triage \
+              build/meson-logs/testlog.json build/meson-logs/testlog.txt \
+              > triage-verdict.json || true
+            cat triage-verdict.json
+            python3 tools/dev/self_healing.py annotate triage-verdict.json || true
+          fi
+
+      - name: Generate adversarial legacy fixtures (determinism check)
+        # gen_legacy.py is pure stdlib: identical seed+flags always produce
+        # byte-identical fixtures. Any crash or malformed
+        # manifest is a real regression and must fail the build.
+        run: |
+          python3 tools/dev/gen_legacy.py --seed 1 --out /tmp/sessd-legacy-fixtures > /tmp/sessd-legacy-manifest.json
+          cat /tmp/sessd-legacy-manifest.json
+
+      - name: Differential property matrix
+        # The oracle comes from generator parameters, not from a parser's own
+        # output; each seed is run twice and must be byte-equal. Any
+        # disagreement between the parsers or non-determinism fails the build.
+        run: |
+          python3 tools/dev/run_property_matrix.py --quick --report property-matrix.json
+          cat property-matrix.json
+
+      # 60 is a floor, not the current count (66): catching a drop means a
+      # newly added test was silently unregistered from meson.build.
+      - name: Verify new tests registered
+        shell: bash
+        run: |
+          set -euo pipefail
+          count=$(meson test -C build --list | wc -l)
+          echo "registered Meson tests: $count"
+          if [ "$count" -lt 60 ]; then
+            echo "::error::only $count Meson tests registered (expected >= 60); new tests were silently dropped" >&2
+            exit 1
+          fi
+
+      # These are the adversarial/property/xfail cases; losing one from the
+      # build silently weakens coverage, so assert every name is present.
+      # `meson test --list` prints "unit - sessd:<name>", hence substring match.
+      - name: Verify xfail tests registered
+        shell: bash
+        run: |
+          set -euo pipefail
+          list=$(meson test -C build --list)
+          expected=(
+            session-sm db-fault-sweep container-identity-property
+            pam-contract-property time-skew toctou-paths signal-races
+            varlink-frame-sm degraded-axioms live-state-dedup
+            cleanup-property config-property wtmp-property harness-meta
+            ux-contract docs-contract
+          )
+          missing=0
+          for name in "${expected[@]}"; do
+            if ! printf '%s\n' "$list" | grep -Fq -- "$name"; then
+              echo "::error::expected xfail test not registered: $name" >&2
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+          echo "all ${#expected[@]} expected xfail tests are registered"
+
+      # Disabled options are public build configurations: omitting the PAM,
+      # shadow, systemd, and audit sources must still compile cleanly.
+      - name: Minimal build
+        run: |
+          rm -rf build-minimal
+          meson setup build-minimal -Dtests=false \
+            -Dshadow=disabled -Dsystemd=disabled \
+            -Dpam=disabled -Daudit=disabled
+          ninja -C build-minimal
+
+      - name: Static analysis (clang-tidy)
+        # Fuzz harnesses are not in this build's compilation database; they
+        # are analyzed in the fuzz-smoke job of ci-slow.yml.
+        run: clang-tidy -p build $(git ls-files '*.c' | grep -v '^tests/fuzz/')
+
+      - name: Upload test logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: testlog-${{ matrix.os }}
+          path: |
+            build/meson-logs/testlog.txt
+            build/meson-logs/testlog.json
+            build/meson-logs/meson-log.txt
+            /tmp/sessd-legacy-manifest.json
+            property-matrix.json
+          retention-days: 3
+          if-no-files-found: warn
+
+  # libpam is mandatory here, so a SKIP (exit 77) of the real-PAM stack test
+  # is a hard failure rather than a tolerated skip.
+  pam-docs-gate:
+    name: PAM docs & stack gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # libpam-dev is the virtual package provided by libpam0g-dev on Ubuntu;
+      # installing it by name makes the mandatory-PAM intent explicit. The
+      # remaining packages are needed by the -Dpam=enabled build.
+      - name: Install PAM and build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            meson ninja-build libpam-dev libsqlite3-dev libjansson-dev
+
+      - name: PAM documentation gate (no privileges)
+        run: bash tests/integration/pam_docs_no_die.sh
+
+      - name: Build with PAM enabled
+        run: |
+          rm -rf build-pam
+          meson setup build-pam -Dpam=enabled -Dtests=true
+          ninja -C build-pam
+
+      - name: PAM stack + docs tests (must not skip)
+        shell: bash
+        env:
+          SESSD_PAM_STACK_TEST: "1"
+        run: |
+          set -eo pipefail
+          # Run both PAM tests in one Meson invocation so testlog.json records
+          # each result. The direct pam_docs_no_die.sh step above is a fast
+          # early check; this proves the registered Meson tests really ran.
+          meson test -C build-pam pam-docs-no-die pam-authfail-stack --print-errorlogs
+
+          log=build-pam/meson-logs/testlog.json
+          # Meson treats exit 77 as SKIP and still returns success. With libpam
+          # mandatory, neither test may be skipped nor silently absent.
+          for name in pam-docs-no-die pam-authfail-stack; do
+            if grep -Eq '"name": "[^"]*'"$name"'".*"result": "SKIP"' "$log"; then
+              echo "$name was SKIPPED; libpam is mandatory here" >&2
+              exit 1
+            fi
+          done
+          python3 - "$log" <<'PY'
+          import json
+          import sys
+
+          expected = ('pam-docs-no-die', 'pam-authfail-stack')
+          results = {}
+          with open(sys.argv[1], encoding='utf-8') as stream:
+              for line in stream:
+                  line = line.strip()
+                  if not line:
+                      continue
+                  entry = json.loads(line)
+                  for name in expected:
+                      if name in entry.get('name', ''):
+                          results[name] = entry.get('result')
+          for name in expected:
+              result = results.get(name)
+              print(f'{name} result={result}')
+              if result != 'OK':
+                  sys.exit(f'{name} did not pass (missing, skipped, or not OK)')
+          PY
+
+  # Configure ONLY this job ("CI - fast summary") as a required status check in
+  # branch protection; gates, build-test and pam-docs-gate are not required
+  # separately, so new lanes can be folded in here. It fails unless every
+  # upstream job succeeded.
+  summary:
+    name: CI - fast summary
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: ${{ !cancelled() }}
+    needs: [gates, build-test, pam-docs-gate]
+    steps:
+      - name: Aggregate gate statuses
+        id: summary
+        shell: bash
+        env:
+          GATES_RESULT: ${{ needs.gates.result }}
+          BUILD_TEST_RESULT: ${{ needs['build-test'].result }}
+          PAM_RESULT: ${{ needs.pam-docs-gate.result }}
+        run: |
+          set -euo pipefail
+          echo "gates=$GATES_RESULT"
+          echo "build-test=$BUILD_TEST_RESULT"
+          echo "pam-docs-gate=$PAM_RESULT"
+
+          python3 - <<'PYBLOCK'
+          import json
+          import os
+          import sys
+
+          # Keep this map in sync with `needs:` above; a missing or extra id
+          # must not silently escape the required check.
+          expected = {
+              'gates': 'gates',
+              'build_test': 'build-test',
+              'pam': 'pam-docs-gate',
+          }
+          if len(expected) != 3:
+              sys.exit('::error::summary expected exactly 3 upstream jobs')
+          # Only `success` is acceptable. There are no allowed cancelled or
+          # skipped results: a cancelled/skipped upstream job fails the summary.
+          allowed_results = {'success'}
+          rejected_results = {'cancelled', 'skipped'}
+
+          report = {}
+          failures = []
+          for key, job_id in expected.items():
+              env_name = {
+                  'gates': 'GATES_RESULT',
+                  'build_test': 'BUILD_TEST_RESULT',
+                  'pam': 'PAM_RESULT',
+              }[key]
+              result = os.environ.get(env_name)
+              report[key] = result
+              if result in rejected_results:
+                  failures.append(f'{job_id} was {result}')
+              elif result not in allowed_results:
+                  failures.append(f'{job_id} result={result} (expected success)')
+
+          report['overall'] = 'success' if not failures else 'failure'
+          payload = json.dumps(report, sort_keys=True)
+          print(payload)  # JSON: gates/build_test/pam/overall
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
+              stream.write(f'json={payload}\n')
+
+          if failures:
+              print('::error::CI fast failed: ' + '; '.join(failures), file=sys.stderr)
+              sys.exit(1)
+          print('CI fast: all 3 required checks passed')
+          PYBLOCK

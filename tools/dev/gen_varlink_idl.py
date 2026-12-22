@@ -4,7 +4,7 @@
 """Generate varlink_idl.h from the .varlink interface descriptions.
 
 The source files are the single source of truth. The generated header embeds
-the exact bytes so GetInterfaceDescription() cannot drift from the docs, wich
+the exact bytes so GetInterfaceDescription() cannot drift from the docs, which
 was a real trap when someone edited only the .varlink file and forgot to
 regenerate the header.
 """
@@ -14,7 +14,7 @@ import sys
 
 def emit_array(name, data):
     # 12 bytes per row keep the generated header readable; clang-format leaves
-    # long static arrays alone, so without this the diff become one giant line.
+    # long static arrays alone, so without this the diff becomes one giant line.
     lines = [f"static const unsigned char {name}[] = {{"]
     row = []
     for index, byte in enumerate(data + b"\x00"):

@@ -10,19 +10,11 @@ manager or init script drops to the account and grants those capabilities.
 The two capabilities serve the PID monitor and are **not** a security
 boundary: `CAP_SYS_PTRACE` can inspect other processes and `CAP_NET_ADMIN` is
 broad. Confinement comes from the systemd sandbox and the AppArmor profile,
-not from the capability set. On SELinux systems the shipped policy is an
-example; no package installs or enforces it; see `contrib/selinux/README.md`.
+not from the capability set. The SELinux policy is an example that no package
+installs or enforces; see [SELinux policy is an example](../limitations.md#selinux-policy-is-an-example).
 
-The default paths are:
-
-| Path | Mode / owner | Purpose |
-| :--- | :--- | :--- |
-| `/etc/sessd/sessd.conf` | `0644 root:root` | configuration |
-| `/var/lib/sessd` | `0700 sessd:sessd` | state directory |
-| `/var/lib/sessd/history.db` | `0600 sessd:sessd` | SQLite history |
-| `/var/lib/sessd/spool` | `2770 root:sessd` | PAM fallback spool |
-| `/run/sessd` | `0755 sessd:sessd` | runtime directory |
-| `/run/sessd/io.sessd` | `0666` | Varlink socket |
+The default paths and their modes come from the shared packaging conventions;
+see [Installed paths and modes](../packaging/conventions.md#installed-paths-and-modes).
 
 ## systemd
 

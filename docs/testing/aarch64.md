@@ -8,22 +8,34 @@ release validation.
 
 ## 1. Cross-build and qemu-user
 
-Install the Debian aarch64 cross toolchain and arm64 development packages, then
-configure with `contrib/cross/aarch64.ini`:
+Install the Debian aarch64 cross toolchain and arm64 development packages on a
+Debian 13 host, then configure with `contrib/cross/aarch64.ini`:
 
 ```sh
+dpkg --add-architecture arm64
+apt-get update
+apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+  libc6-dev-arm64-cross qemu-user-static pkg-config \
+  libc6-dev:arm64 libsqlite3-dev:arm64 libjansson-dev:arm64 \
+  libpam0g-dev:arm64 libpam-modules:arm64 libsystemd-dev:arm64 \
+  libaudit-dev:arm64
+
 meson setup build-aarch64 \
     --cross-file contrib/cross/aarch64.ini \
     -Dtests=true
 meson compile -C build-aarch64
 ```
 
+See [../packaging/cross-aarch64.md](../packaging/cross-aarch64.md) for the cross
+file contents and the distro build notes.
+
 `tests/integration/aarch64_cross_test.sh` runs the unit suite under qemu-user
 (`qemu-aarch64-static` in the cross file, with binfmt registration for the
-child processes the Python/C tests exec). The suite has 22 unit executables;
-`pid-monitor` is excluded because qemu-user cannot attach to the netlink
-process connector, so 21/22 run. PAM modules for arm64 are installed so the
-`pam-stack` test loads real `pam_permit.so`/`pam_deny.so`.
+child processes the Python/C tests exec). It enumerates the suite with
+`meson test -C build-aarch64 --list --suite unit` and excludes `pid-monitor`,
+which qemu-user cannot attach to the netlink process connector. The passing
+count must equal the enumerated count. PAM modules for arm64 are installed so
+the `pam-stack` test loads real `pam_permit.so`/`pam_deny.so`.
 
 ## 2. qemu-system integration
 
@@ -35,7 +47,8 @@ process connector, so 21/22 run. PAM modules for arm64 are installed so the
 4. boots `qemu-system-aarch64 -M virt -cpu cortex-a72` with UEFI firmware;
 5. mounts the source tree through virtiofs;
 6. installs native build dependencies and builds in `/home/ci`;
-7. runs the full 48-test Meson suite as root.
+7. runs the full Meson suite as root; enumerate it with
+   `meson test -C build --list`.
 
 The netlink test runs explicitly first and fails on `# SKIP` -- a TAP SKIP would
 otherwise be counted as a pass by Meson. The qemu-system job is the
@@ -60,14 +73,15 @@ pahole -F dwarf -C sessd_legacy_utmp build-abi-aarch64/tools/sessd-migrate
 Both structures are 384 bytes with identical field offsets on the two
 architectures (little-endian aarch64 per `contrib/cross/aarch64.ini`). The
 compatibility file format is explicit; it does not depend on the host
-`struct utmp`. The script tolerate pahole's unrelated non-zero exit after it
+`struct utmp`. The script tolerates pahole's unrelated non-zero exit after it
 prints the DWARF type, but requires non-empty, identical output.
 
 ## CI order
 
-On the VM runner, `aarch64-abi` and `aarch64-qemu-system` both depend on
-`cross-aarch64`; they do not depend on each other. The performance job waits for
-all three. The exact workflow is `.forgejo/workflows/ci.yml`; see
+In `.github/workflows/distro.yml` the three aarch64 jobs form a linear chain:
+`aarch64-cross -> aarch64-abi -> aarch64-qemu`. Each job waits for the previous
+one. The performance job is separate, runs from
+`.github/workflows/ci-slow.yml`, and has no dependency on the aarch64 jobs. See
 [../development/ci.md](../development/ci.md).
 
 ## Limitations

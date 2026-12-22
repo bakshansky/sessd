@@ -8,8 +8,7 @@
 #
 # Cases run against the real daemon in standalone mode (PAM sessions, unknown
 # idle) and against fixed Varlink responses for logind sessions with a known
-# idle time and for empty/malformed responses. Run with CLI_GOLDEN_UPDATE=1
-# to regenerate the checked-in goldens, then inspect the diff.
+# idle time and for empty/malformed responses.
 
 set -eu
 

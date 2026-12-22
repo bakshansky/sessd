@@ -4,7 +4,7 @@
 """Count sessions in a sessd SQLite database.
 
 Integration scripts use this instead of parsing last2 output: the number of
-rows in the DB is the ground truth, wich a CLI's formatting or exit status
+rows in the DB is the ground truth, which a CLI's formatting or exit status
 cannot give us. The status codes below match the daemon's event enum; keep them
 in sync when that enum change.
 """

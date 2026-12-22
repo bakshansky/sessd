@@ -1,0 +1,283 @@
+{
+  "_spdx": "MIT OR Apache-2.0",
+  "schema_version": 1,
+  "project": "sessd 0.1.0 GitHub Actions CI",
+  "roles": {
+    "sessd-heavy": {
+      "labels": ["self-hosted", "linux", "x64", "sessd-heavy"],
+      "environment": "self-hosted",
+      "network": {
+        "registries": ["ghcr.io", "docker.io"],
+        "egress": true,
+        "podman_store": "/var/lib/containers",
+        "notes": "No container images are used by this role (no podman images in the fuzz/sanitizer jobs); podman_store is unused. Egress is required for apt/gh artifact and corpus access; registries are listed for provisioning completeness."
+      },
+      "jobs": [
+        "audit-enabled",
+        "sanitizers",
+        "tsan",
+        "valgrind",
+        "coverage",
+        "fuzz-smoke",
+        "docs",
+        "fuzz"
+      ],
+      "apt_packages": ["clang", "libclang-rt-<major>-dev"],
+      "capabilities": [
+        "clang",
+        "clang ASan runtime (libclang_rt.asan.a)",
+        "clang-tidy",
+        "libfuzzer",
+        "asan",
+        "ubsan",
+        "tsan",
+        "valgrind",
+        "gcovr",
+        "doxygen",
+        "meson/ninja",
+        "gcc with ccache",
+        "python3",
+        "gh CLI with GH_TOKEN (corpus restore)",
+        "unprivileged (no root needed for ci-slow jobs)",
+        "optional passwordless sudo for systemd-run scope in fuzz-nightly"
+      ],
+      "disk_min_gb": 256,
+      "concurrency_group": "fuzz-nightly",
+      "sudoers_wrappers": []
+    },
+    "trusted-only": {
+      "labels": ["self-hosted", "linux", "x64", "trusted-only"],
+      "environment": "trusted-only",
+      "network": {
+        "registries": ["ghcr.io", "docker.io"],
+        "egress": true,
+        "podman_store": "/var/lib/containers",
+        "notes": "Rootful container with host PID/network namespace; no podman images or systemd PID 1 on this role, podman_store is unused. Egress needed for apt/toolchain access; registries listed for provisioning completeness."
+      },
+      "jobs": [
+        "rootful",
+        "pam-rootful",
+        "performance",
+        "pam-latency"
+      ],
+      "apt_packages": [],
+      "capabilities": [
+        "rootful",
+        "rootful pam/netlink",
+        "CAP_NET_ADMIN",
+        "host PID/network namespace",
+        "no systemd PID 1",
+        "sudo -n",
+        "PAM stack (libpam)",
+        "meson/ninja build toolchain"
+      ],
+      "disk_min_gb": 256,
+      "concurrency_group": "sessd-vm",
+      "sudoers_wrappers": []
+    },
+    "systemd-vm": {
+      "labels": ["self-hosted", "linux", "x64", "systemd-vm"],
+      "environment": "vm",
+      "network": {
+        "registries": ["ghcr.io", "docker.io"],
+        "egress": true,
+        "podman_store": "/var/lib/containers",
+        "notes": "Root podman store: the 12 distro images are pulled with 'sudo podman pull' into /var/lib/containers (3 retries); ghcr.io serves void-linux/void-glibc and docker.io serves vbatts/slackware:15.0. Egress to registries and apt mirrors is mandatory."
+      },
+      "jobs": [
+        "live-systemd-vm",
+        "pre-pull-images",
+        "package-deb",
+        "package-rpm",
+        "package-arch",
+        "package-alpine",
+        "package-void",
+        "package-gentoo",
+        "package-slackware-build",
+        "package-slackware-install",
+        "aarch64-cross",
+        "aarch64-abi",
+        "aarch64-qemu",
+        "sandbox-mac",
+        "containerized-sessd",
+        "musl-build-test"
+      ],
+      "apt_packages": [],
+      "provision_packages": [
+        "qemu-system-aarch64",
+        "qemu-user-static",
+        "virtiofsd",
+        "pahole",
+        "gcc-aarch64-linux-gnu",
+        "binfmt-support",
+        "podman",
+        "apparmor",
+        "apparmor-utils",
+        "policycoreutils",
+        "selinux-policy-devel",
+        "auditd"
+      ],
+      "capabilities": [
+        "systemd PID1",
+        "logind",
+        "machinectl",
+        "podman images",
+        "root podman store (sudo podman pull)",
+        "qemu-aarch64",
+        "qemu-system-aarch64 guest image",
+        "aarch64 cross toolchain",
+        "qemu-user-static",
+        "pahole",
+        "passwordless sudo wrapper",
+        "AppArmor enforcing (apparmor=1 security=apparmor) OR SELinux Enforcing",
+        "apparmor_parser / aa-status / getenforce / semodule / restorecon",
+        "/sys/kernel/security (securityfs) + /sys/kernel/security/lsm",
+        "rootful podman --pid=host --network=host (CAP_NET_ADMIN required, CAP_SYS_ADMIN NOT required)",
+        "GRUB cmdline apparmor=1 security=apparmor (reboot required, host-level only)"
+      ],
+      "disk_min_gb": 256,
+      "concurrency_group": "sessd-vm",
+      "sudoers_wrappers": ["/usr/local/bin/live-state-systemd.sh"],
+      "lsm": {
+        "mode": "apparmor|selinux",
+        "kernel_cmdline": "apparmor=1 security=apparmor",
+        "securityfs_required": true,
+        "mutual_exclusion": true,
+        "verify": ["aa-status --enabled", "getenforce"],
+        "note": "GRUB+reboot, cannot be set from role script"
+      },
+      "containerized": {
+        "pid_host": true,
+        "network_host": true,
+        "cap_net_admin": true,
+        "cap_sys_admin": false,
+        "selinux_note": "--pid=host/--network=host need spc_t/label=disable when SELinux Enforcing"
+      }
+    },
+    "github-hosted": {
+      "jobs": [
+        "gates",
+        "build-test",
+        "pam-docs-gate",
+        "summary",
+        "matrix-manifest",
+        "docs",
+        "tarball",
+        "verify-tarball",
+        "publish"
+      ],
+      "runs_on": ["ubuntu-latest", "ubuntu-24.04", "ubuntu-22.04"],
+      "environment": "github-hosted",
+      "apt_packages": [
+        "clang-format",
+        "doxygen",
+        "meson",
+        "ninja-build",
+        "ccache",
+        "clang",
+        "clang-tidy",
+        "libsqlite3-dev",
+        "libjansson-dev",
+        "libaudit-dev",
+        "libpam0g-dev",
+        "libpam-dev",
+        "libsystemd-dev",
+        "python3"
+      ],
+      "capabilities": [
+        "apt with sudo",
+        "python3",
+        "no secrets exposed to fork PRs",
+        "no self-hosted runner access"
+      ],
+      "concurrency_group": "fast-${{ github.ref }}",
+      "sudoers_wrappers": []
+    }
+  },
+  "binfmt_misc": {
+    "enabled": true,
+    "arches": ["aarch64"],
+    "registration": "qemu-user-static"
+  },
+  "cgroup_v2": {
+    "enabled": true,
+    "delegated": true,
+    "note": "systemd-run --scope MemoryMax/CPUQuota"
+  },
+  "proxy": {
+    "http_proxy": null,
+    "https_proxy": null,
+    "no_proxy": ["localhost", "127.0.0.1", "::1", "ghcr.io", "docker.io"],
+    "note": "gh/podman/apt use the proxy if set"
+  },
+  "housekeeping": {
+    "schedule": "cron daily",
+    "paths": ["/tmp/sessd-fuzz-*", "/tmp/opencode/sessd-*"],
+    "retention_days": {"corpus": 14, "crash": 90, "quarantine": 7}
+  },
+  "runner_service": {
+    "name": "actions.runner.<org>.<name>",
+    "registration": "svc.sh install/start",
+    "note": "legacy name retired; unit is actions.runner.<org>.<name>"
+  },
+  "sudoers_rules": [
+    "git ALL=(root) NOPASSWD: /usr/local/bin/live-state-systemd.sh"
+  ],
+  "registry_mirrors": {
+    "mirrors": [],
+    "note": "No registry mirrors configured; images are pulled directly from ghcr.io and docker.io. Add mirror entries here if the runner sits behind a registry proxy."
+  },
+  "shared_state": {
+    "pam_config": "/etc/pam.d/su",
+    "test_user": "sessdtest"
+  },
+  "images": [
+    "debian:13",
+    "debian:12",
+    "ubuntu:24.04",
+    "ubuntu:22.04",
+    "fedora:42",
+    "rockylinux:10",
+    "opensuse/tumbleweed",
+    "archlinux:base-devel",
+    "alpine:3.22",
+    "ghcr.io/void-linux/void-glibc",
+    "gentoo/stage3",
+    {"image": "gentoo/stage3:systemd", "pulled": false, "booted_by": "--gentoo"},
+    "docker.io/vbatts/slackware:15.0",
+    "/var/lib/sessd-aarch64/debian-13-genericcloud-arm64.qcow2"
+  ],
+  "environments": ["self-hosted", "trusted-only", "vm", "release"],
+  "fuzz_targets": [
+    {"target": "fuzz_wtmp", "max_len": 1048576, "corpus_path": "/tmp/sessd-fuzz-fuzz_wtmp", "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_wtmp"},
+    {"target": "fuzz_spool", "max_len": 1048576, "corpus_path": "/tmp/sessd-fuzz-fuzz_spool", "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_spool"},
+    {"target": "fuzz_config", "max_len": 1048576, "corpus_path": "/tmp/sessd-fuzz-fuzz_config", "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_config"},
+    {"target": "fuzz_varlink", "max_len": 65536, "corpus_path": "/tmp/sessd-fuzz-fuzz_varlink", "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_varlink"},
+    {"target": "fuzz_pid_monitor", "max_len": 4096, "corpus_path": "/tmp/sessd-fuzz-fuzz_pid_monitor", "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_pid_monitor"},
+    {"target": "fuzz_framing", "max_len": 65536, "corpus_path": "/tmp/sessd-fuzz-fuzz_framing", "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_framing"},
+    {"target": "fuzz_cli_args", "max_len": 8192, "corpus_path": "/tmp/sessd-fuzz-fuzz_cli_args", "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_cli_args"},
+    {"target": "fuzz_uuid", "max_len": 64, "corpus_path": "/tmp/sessd-fuzz-fuzz_uuid", "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_uuid"},
+    {"target": "fuzz_spool_replay", "max_len": 4096, "corpus_path": "/tmp/sessd-fuzz-fuzz_spool_replay", "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_spool_replay"},
+    {"target": "fuzz_pam", "max_len": 16384, "corpus_path": "/tmp/sessd-fuzz-fuzz_pam", "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_pam"},
+    {"target": "fuzz_container_identity", "max_len": 16384, "corpus_path": "/tmp/sessd-fuzz-fuzz_container_identity", "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_container_identity"}
+  ],
+  "required_checks": ["CI - fast summary"],
+  "notes": [
+    "Job inventory (37 total): ci.yml 4 (gates, build-test, pam-docs-gate, summary); ci-slow.yml 14 (audit-enabled, sanitizers, tsan, valgrind, coverage, fuzz-smoke, docs, rootful, pam-rootful, performance, live-systemd-vm, sandbox-mac, pam-latency, containerized-sessd); distro.yml 14 (matrix-manifest, pre-pull-images, package-deb, package-rpm, package-arch, package-alpine, package-void, package-gentoo, package-slackware-build, package-slackware-install, aarch64-cross, aarch64-abi, aarch64-qemu, musl-build-test); docs.yml 1 (docs); fuzz-nightly.yml 1 (fuzz); release.yml 3 (tarball, verify-tarball, publish). The job id 'docs' occurs in both ci-slow.yml (sessd-heavy role) and docs.yml (github-hosted role) - they are different jobs.",
+    "apt_packages lists only packages that literally appear in apt-get install steps in the six workflows. Self-hosted roles are provisioned out of band: no ci-slow.yml job runs apt-get, and fuzz-smoke does not call apt-get (the job user cannot install packages). The sessd-heavy apt_packages are the conditional install in fuzz-nightly.yml (clang, then versioned libclang-rt-<major>-dev resolved from clang -dumpversion).",
+    "Out-of-band toolchain for sessd-heavy (from docs/development/ci.md): Meson, Ninja, GCC, Clang with libFuzzer and ASan runtime, clang-tidy, gcovr, Valgrind, Doxygen, plus the SQLite/jansson/audit/PAM/systemd development headers and python3. fuzz-nightly may install clang only if root or passwordless sudo -n is available.",
+    "Out-of-band provisioning for trusted-only: rootful container (uid 0) with host PID/network namespace and CAP_NET_ADMIN, explicitly WITHOUT systemd PID 1 (needs_root=true, needs_systemd=false, sudoers_wrapper='' in the runner metadata emitted by the job). systemd-privileges always exits 77 here.",
+    "Out-of-band provisioning for systemd-vm: private single-capacity systemd VM with systemd PID 1, logind and machinectl; needs_root=true, needs_systemd=true. The ONLY passwordless-sudo command for the git user is /usr/local/bin/live-state-systemd.sh, invoked with --chaos, --coverage, --systemd-privileges, --packages, --rpm, --arch, --alpine, --void, --gentoo, --slackware-build, --slackware-install, --aarch64-cross, --aarch64-abi and --aarch64-system.",
+    "The 12 distro images are pre-pulled by pre-pull-images into root's podman store via 'sudo podman pull' (3 retries); runner provisioning must allow the runner user 'sudo podman pull'. The 13th image is a qemu-system-aarch64 guest qcow2 at /var/lib/sessd-aarch64/debian-13-genericcloud-arm64.qcow2, NOT a podman image. aarch64-cross and aarch64-abi have no container image (host cross toolchain + qemu-user-static, and host toolchain + pahole). gentoo/stage3:systemd is booted additionally by --gentoo and is not in the 12-image pull list.",
+    "Concurrency: ci-slow.yml and distro.yml share the exact group 'sessd-vm' with cancel-in-progress=false; distro.yml uses a linear needs chain to serialize VM jobs. sessd-heavy ci-slow jobs are also in the 'sessd-vm' group, while fuzz-nightly.yml uses group 'fuzz-nightly' (cancel-in-progress=false, max-parallel=4). github-hosted uses 'fast-${{ github.ref }}' (cancel-in-progress=true), release.yml uses 'release-${{ github.ref }}' (false), docs.yml uses group 'docs-${{ github.ref }}' (cancel-in-progress=true).",
+    "Disk: provision >=256 GB free for VM and heavy runners. fuzz-nightly hard-fails when /tmp has <200 GB free (11 grown corpora + artifacts). Self-hosted runners keep /tmp across jobs; a schedule-driven housekeeping job or host cron must prune /tmp/sessd-fuzz-*, stale workspaces and old artifacts.",
+    "Fuzz nightly cage: ulimit -c 0 plus best-effort 'systemd-run --scope -p MemoryMax=4G -p CPUQuota=200%' (root or passwordless sudo -n), falling back to plain timeout. Fuzz runs use -max_total_time=28800, -fork=2, -reload=0, timeout 30000 backstop and a 510-minute job timeout; UBSAN_OPTIONS and LSAN_OPTIONS make reports fatal.",
+    "The fuzz target list and all max_len values come from the fuzz-nightly.yml matrix.include. The same 11 targets run in the ci-slow.yml fuzz-smoke loop with the same per-target max_len.",
+    "No self-hosted job requires clang-format/docker/podman at the container level: fuzz_container_identity only inspects filesystem markers, and the podman images belong to the systemd-vm role.",
+    "Environments 'self-hosted', 'trusted-only' and 'vm' have no required reviewers; they only scope protected runner access. The environment 'release' is used only by release.yml publish. Fork-PR safety comes from the repeated job-level guard 'github.event_name != pull_request || head.repo.full_name == github.repository'.",
+    "Branch protection: 'CI - fast summary' (the summary job in ci.yml) is the required check; gates, build-test and pam-docs-gate are not required independently.",
+    "tarball and verify-tarball in release.yml declare no environment; publish declares environment 'release' with contents: write. fuzz-nightly.yml requests actions: read for gh run list/gh run download corpus restore; all other workflows use contents: read except publish (contents: write). No workflow requests id-token: write.",
+    "sandbox-mac parses sandbox-mac.out directly (the Mac policy probe output the job produces), NOT the meson testlog; provisioning must ensure sandbox-mac.out is produced and readable by the check steps. LSM enforcement is required (AppArmor enforcing OR SELinux Enforcing, mutually exclusive) with securityfs mounted at /sys/kernel/security.",
+    "LSM/GRUB kernel cmdline (apparmor=1 security=apparmor) is host-level only and requires a reboot: it CANNOT be set from the systemd-vm role/provisioning script. Apply it in GRUB on the host and verify with 'aa-status --enabled' or 'getenforce'. The containerized-sessd job's --pid=host/--network=host needs CAP_NET_ADMIN (NOT CAP_SYS_ADMIN) and, under SELinux Enforcing, spc_t or label=disable."
+  ]
+}

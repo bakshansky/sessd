@@ -8,31 +8,22 @@ implicit default path. Distribution packages and service units pass
 `--config /etc/sessd/sessd.conf`, so that is the conventional location.
 Without `--config`, the daemon uses built-in defaults and reads no file.
 Section and key names, and enumerated values such as `log_level`, `live_state`,
-and shadow booleans, are matched case-insensitively; path values is
+and shadow booleans, are matched case-insensitively; path values are
 case-sensitive. Comments start with `#`; blank lines are ignored.
 
 Distribution packages install the default file as `/etc/sessd/sessd.conf`.
 `meson install` installs the same content as `/etc/sessd/sessd.conf.example`
 so a source install does not overwrite a local configuration; copy it to
-`sessd.conf` and edit the copy. See
-[../man/sessd.conf.5](../man/sessd.conf.5) for the manual page.
+`sessd.conf` and edit the copy. This page is the Markdown rendering of
+[`sessd.conf(5)`](../man/sessd.conf.5), which is normative for the key set,
+defaults, and accepted values.
 
 ## Example
 
-```ini
-[general]
-db_path = /var/lib/sessd/history.db
-socket_path = /run/sessd/io.sessd
-log_level = info
-prune_after_days = 365
-live_state = auto
-
-[shadow]
-wtmp = false
-btmp = false
-wtmp_path = /var/log/wtmp
-btmp_path = /var/log/btmp
-```
+The full DEFAULTS ini block is in
+[`sessd.conf(5)`](../man/sessd.conf.5). A minimal configuration that
+overrides the database path sets `db_path` under `[general]`; all other keys
+keep their defaults.
 
 ## `[general]`
 
@@ -67,8 +58,9 @@ and leaves the writer inactive. Timestamps past the unsigned 32-bit range
 
 ## SIGHUP reload
 
-`SIGHUP` re-reads the configuration without restarting the daemon. With the
-systemd unit, use:
+`SIGHUP` re-reads the configuration without restarting the daemon; the
+[`sessd.conf(5)` `SIGHUP` section](../man/sessd.conf.5) is normative for the
+reload semantics. With the systemd unit, use:
 
 ```sh
 sudo systemctl reload sessd

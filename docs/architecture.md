@@ -19,22 +19,22 @@ are described in [security.md](security.md); operational behavior is in
 | `sessd` | `sessd` (never UID 0) | Owns the SQLite journal, Varlink socket, live-state view, PID monitor, and optional shadow writer. |
 | `pam_sessd.so` | root inside the PAM service | Writes a durable spool event, then calls `LoginConfirmed`, `LoginFailed`, or `Logout`. Never denies a login. |
 | `last2`, `who2`, `lastlog2` | calling user | Thin Varlink clients. `last2 -f` is the offline exception that reads a legacy wtmp file. |
-| `lastb2` | calling user (root for `Lastb`) | Thin Varlink client for failed logins. `Lastb` is a root-only method; no offline `-f` mode. |
+| `lastb2` | calling user (root for `Lastb`) | Thin Varlink client for failed logins. `Lastb` is a root-only method; `lastb2 -f` reads a legacy btmp file offline. |
 | `sessd-migrate` | administrator | Offline import from binary wtmp/btmp/lastlog and SQLite wtmpdb/lastlog2. |
 | `sessd-inspect` | administrator | Direct database diagnostics; `--vacuum` is an offline write and needs an exclusive database. |
 
-The daemon refuses to start as UID 0. It requires `CAP_NET_ADMIN` and
-`CAP_SYS_PTRACE` as the exact effective set and rejects extra capabilities in
-the permitted, bounding, or ambient sets before opening the database or
-socket. The service managers and packages provide those capabilities; see
-[security.md](security.md).
+The daemon runs as the unprivileged `sessd` account with the two capabilities
+needed for PID monitoring. The exact effective, permitted, bounding, and
+ambient capability mask, the spool and database permissions, and the security
+boundaries are specified in [security.md](security.md) and
+[limitations.md](limitations.md).
 
 ## Write path
 
 1. A service calls `pam_sessd.so` in its PAM stack.
-2. The module writes one JSON event to `/var/lib/sessd/spool` before contacting
-   the daemon. The directory is `2770 root:sessd`; files are `0640` and are
-   published with an atomic `link(2)` after `fsync`.
+2. The module writes one JSON event to `/var/lib/sessd/spool`, then contacts
+   the daemon. The spool directory and file modes, setgid inheritance, and
+   atomic `link(2)` publication are specified in [security.md](security.md).
 3. The module calls `io.sessd.LoginConfirmed` at the PAM confirmation point,
    `io.sessd.LoginFailed` for an authfail observation, or `io.sessd.Logout` for
    a session close. The two-phase `Login`/`Confirm` pair exists for direct
@@ -112,41 +112,46 @@ write sets a sticky degraded reason:
 | `io_error` | any other SQLite I/O failure |
 
 While degraded, writes return `DatabaseUnavailable`, PAM keeps events in the
-spool, and reads plus `Status` continue to work. Recovery is explicit:
-`sessd-inspect` diagnoses the file, then an administrator frees space or moves
-the database aside and restarts the daemon. There is no automatic repair.
+spool, and reads plus `Status` continue to work. `sessd-inspect` diagnoses the
+file, then an administrator frees space or moves the database aside and
+restarts the daemon. Security boundaries, including the absence of automatic
+repair, are specified in [limitations.md](limitations.md) and
+[security.md](security.md).
 
 The optional shadow writer appends 384-byte legacy records to wtmp/btmp for
 classic consumers. It is off by default, follows logrotate through inotify, and
-skips records beyond the 32-bit 2038 boundary with a warning. Classic `who` and
-`lastlog` are not updated; use `who2` and `lastlog2`.
+skips records beyond the 32-bit `uint32_t` seconds range (through 2106) with a
+warning. The legacy `tv_sec` field is unsigned; `0x80000000` is a positive
+2038 timestamp, not a sign boundary. Classic `who` and `lastlog` are not
+updated; use `who2` and `lastlog2`. The boundary is verified by a
+`_Static_assert` in `src/util_wtmp.c`.
 
 ## PID monitor
 
 The PID monitor subscribes to `NETLINK_CONNECTOR` process events and uses
 `/proc` polling as a fallback. It stores the host PID and process start time for
 live PAM logins, so an exit event cannot close an unrelated process that reused
-the same PID. A replayed login has no live peer and stores `pid = 0`; it waits
-for a PAM logout or retention, because the PID monitor does not close it.
+the same PID. A replayed login has no live peer and stores `pid = 0`; the exact
+behavior is described in
+[Replayed container logins lose the host PID](limitations.md#replayed-container-logins-lose-the-host-pid).
 
-`CAP_NET_ADMIN` is required for the connector subscription. `CAP_SYS_PTRACE`
-allows the daemon to read `/proc/<peer_pid>/stat` for sessions belonging to
-other users; without it, PID identity checks fail closed.
+The connector subscription and cross-user `/proc/<peer_pid>/stat` reads need
+`CAP_NET_ADMIN` and `CAP_SYS_PTRACE` respectively; the exact capability mask is
+specified in [security.md](security.md).
 
 ## Live state
 
-`live_state` is a startup-only setting:
+`live_state` is a startup-only setting. The accepted values and their behavior
+are defined in the `live_state` key of [sessd.conf(5)](man/sessd.conf.5) and in
+[configuration.md](usage/configuration.md).
 
-- `auto` tries systemd-logind and falls back to standalone with a warning;
-- `systemd` requires systemd-logind and fails startup if it is unavailable;
-- `standalone` uses the PAM read model and PID monitoring only.
-
-In systemd mode, logind is the live-session authority. A later logind outage is
-reported through `Status` (`logind_healthy=false`) but does not stop the daemon.
-In standalone mode, live sessions come from the PAM read model and the PID
-monitor. Container sessions are tracked in both modes because the daemon
-records the host PID from `SO_PEERCRED`; a containerized daemon must run with
-`--pid=host` to see host PIDs.
+`SYSTEMD` and `STANDALONE` are internal enum names, not accepted config values;
+see [sessd.conf(5)](man/sessd.conf.5). In logind mode, logind is the
+live-session authority. A later logind outage is reported through `Status`
+(`logind_healthy=false`) but does not stop the daemon. In standalone mode, live
+sessions come from the PAM read model and the PID monitor. Container sessions
+are tracked in both modes because the daemon records the host PID from
+`SO_PEERCRED`; a containerized daemon must run with `--pid=host` to see host PIDs.
 
 ## Event loop and configuration reload
 

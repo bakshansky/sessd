@@ -6,7 +6,7 @@
 Usage: container_client.py SOCKET EVENT_ID
 
 The request uses use_peer_pid=true so the daemon store the host PID from
-SO_PEERCRED, wich is the only identity it can trust across the namespace. The
+SO_PEERCRED, which is the only identity it can trust across the namespace. The
 process then sleeps; the caller kill it to trigger the PID monitor/netlink
 close path.
 """

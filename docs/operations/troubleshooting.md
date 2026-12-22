@@ -110,10 +110,10 @@ who2 --socket /run/sessd/io.sessd
 
 ## Sessions do not close
 
-A live PAM session close through the PID monitor when its process exits. A
-replayed login has no live peer and stores `pid=0`; it remains open until a PAM
-logout or retention. A containerized daemon must run with `--pid=host` to see
-host PIDs. See [../limitations.md](../limitations.md).
+A live PAM session closes through the PID monitor when its process exits. A
+replayed login has no live peer and stays open until a PAM logout or retention.
+A containerized daemon must run with `--pid=host` to see host PIDs. See
+[../limitations.md](../limitations.md).
 
 ## Historical data looks wrong
 

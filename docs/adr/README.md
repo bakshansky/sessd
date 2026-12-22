@@ -5,7 +5,7 @@
 
 Decisions for `sessd` 0.1.0. Each record states the context, the chosen design,
 and its consequences. No status labels are used: the records describe the
-current system, so a reader don't have to guess what 'superseded' means.
+current system, so a reader doesn't have to guess what 'superseded' means.
 
 | ADR | Decision |
 | :--- | :--- |

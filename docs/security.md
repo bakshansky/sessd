@@ -3,8 +3,8 @@
 
 # Security model
 
-This document describes the assets, threat model, and controls that protect
-session history. Operational recovery is covered in
+Assets, threat model and controls that protect session history are recorded
+here. Operational recovery is covered in
 [operations/troubleshooting.md](operations/troubleshooting.md) and
 [operations/integrity.md](operations/integrity.md).
 
@@ -44,7 +44,8 @@ Out of scope:
 - remote network attackers: there is no TCP listener, TLS, or remote
   transport;
 - container escape and hostile-container scenarios;
-- physical access and disk encryption: the database is not encrypted at rest.
+- physical access and disk encryption: the database is not encrypted at rest;
+  see [limitations.md](limitations.md).
 
 ## Privilege model
 
@@ -118,13 +119,9 @@ Debian:
   `sessd_tmp_t`, and `sessd_etc_t`; the file contexts label the binary, config,
   state, spool, and runtime paths. The module allows the daemon's socket,
   netlink, state, and `/proc` access, and adds narrowly scoped rules for
-  `sshd_t` writing the spool and `sessd_t` connecting to the system bus. It is
-  an example only: no package installs or loads it, and the build does not
-  compile `sessd.te`. On an SELinux system the daemon runs in the default domain
-  unless the operator builds and loads the module manually.
-
-CI verifies the AppArmor profile on Debian. SELinux runtime verification is
-limited to Fedora environments and is listed in [limitations.md](limitations.md).
+  `sshd_t` writing the spool and `sessd_t` connecting to the system bus. It is a
+  reference example; see [limitations.md](limitations.md) and
+  [contrib/selinux/README.md](../contrib/selinux/README.md).
 
 ## Auditd and logging
 
@@ -169,9 +166,10 @@ Transport bounds are part of the DoS posture:
 | Response | 512 KiB |
 | Response rows | 5000 |
 
-There is no per-user read filtering. Any local user can read the full session
-list, matching the classic `who`/`last` model. The database itself remain
-private to the `sessd` account.
+There is no per-user read filtering; any local user can read the full session
+list, matching the classic `who`/`last` model. See
+[limitations.md](limitations.md). The database itself remains private to the
+`sessd` account.
 
 ## PAM spool
 
@@ -206,18 +204,18 @@ If compromise is suspected:
 
 1. Stop `sessd`. PAM keeps spooling, so logins continue to succeed.
 2. Preserve `history.db`, `-wal`, `-shm`, the spool, and the system audit log.
-3. Run `sessd-inspect --json` on a copy; exit 2 means corruption.
-4. Move the database aside, restart, and let spool replay restore pending
-   events. There is no automatic repair.
-5. Rotate any credentials that appeared in the affected sessions; `sessd`
+3. Follow the corruption recovery procedure in
+   [Corruption recovery](operations/integrity.md#corruption-recovery) when the
+   database is damaged; exit 2 from `sessd-inspect --json` means corruption.
+   There is no automatic repair.
+4. Rotate any credentials that appeared in the affected sessions; `sessd`
    itself holds none.
-6. Report the issue privately to the maintainer before public disclosure.
+5. Report the issue privately to the maintainer before public disclosure.
 
 ## Current security boundaries
 
-- The database is not encrypted at rest.
-- Read methods expose the full session list to any local user.
-- There is no remote transport or TLS.
-- Logind-only and container-only live sessions are not persisted as history
-  rows; PAM sessions inside a container are.
-- Automatic database repair is not implemented.
+The complete list of boundaries is in [limitations.md](limitations.md). The
+controls above ([Privilege model](#privilege-model),
+[Varlink authorization](#varlink-authorization), and
+[Database and socket permissions](#database-and-socket-permissions)) operate
+within those boundaries.

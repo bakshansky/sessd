@@ -37,7 +37,7 @@ def main() -> int:
     server.listen(8)
     # The socket inode exists after bind but clients can still get
     # ECONNREFUSED until listen. Publish readiness only after listen, otherwise
-    # the harness race into a connect that refused and blame the client, wich
+    # the harness race into a connect that refused and blame the client, which
     # makes a flaky test look like a formatter bug and wastes an afternoon.
     with open(ready_path, "w", encoding="ascii") as ready:
         ready.write("ready\n")

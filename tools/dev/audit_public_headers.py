@@ -83,9 +83,7 @@ def doc_blocks(lines: list[str]) -> dict[int, tuple[int, str]]:
 
 
 def preceding_doc(blocks: dict[int, tuple[int, str]], lines: list[str], line_index: int) -> str:
-    # Only blank lines may sit between a Doxygen block and its declaration;
-    # this code assume that rule, otherwise the block for the previous struct
-    # would get reused for a following forward declaration.
+    # Only blank lines may sit between a Doxygen block and its declaration.
     candidates = [start for start, (end, _) in blocks.items() if end < line_index]
     if not candidates:
         return ""
@@ -306,12 +304,7 @@ def parse_headers() -> tuple[list[Function], list[Type]]:
 
 
 def strip_c_comments(text: str) -> str:
-    """Replace comment bytes with spaces so offsets and newlines are stable.
-
-    Definition regexes must not match parentheses or braces inside a Doxygen
-    block: a comment such as "consume queued events, bounded.**Iterations are
-    capped at X" would otherwise be captured as function arguments.
-    """
+    # Replace comment bytes with spaces so offsets and newlines are stable.
     return re.sub(
         r"/\*.*?\*/|//[^\n]*",
         lambda match: "".join("\n" if char == "\n" else " " for char in match.group(0)),

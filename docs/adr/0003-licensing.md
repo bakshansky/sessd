@@ -11,7 +11,7 @@ no public shared library and no API that third-party applications link against;
 all IPC goes through UNIX socket.
 
 An LGPL split for "internal modules" would not create a real library boundary:
-the modules is compiled into the binaries. It would add header and packaging
+the modules are compiled into the binaries. It would add header and packaging
 complexity without changing the effective license.
 
 A single permissive license was also considered. MIT alone maximizes reuse but

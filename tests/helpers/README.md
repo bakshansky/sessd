@@ -46,8 +46,8 @@ wtmp_check.py --write DIRECTORY
 The first form checks one file. `--allow-trailing` accepts the final partial
 record used by truncation tests; without it a file whose size is not a multiple
 of 384 is rejected. The tool prints the matching record count and exits non-zero
-below `MIN`. Every record must have a positive `tv_sec`, which stop a zeroed-out
-record from counting as a login. The `--write` form regenerate the committed
+below `MIN`. Every record must have a positive `tv_sec`, which stops a zeroed-out
+record from counting as a login. The `--write` form regenerates the committed
 fixtures.
 
 ## Golden harnesses
@@ -84,10 +84,12 @@ Drivers and their clients:
 | `daemon_detach_golden.sh` | `test-daemon-detach` |
 
 Local update mode (`CLI_GOLDEN_UPDATE=1` / `TOOL_GOLDEN_UPDATE=1`) rewrites the
-fixtures and prints what was written. The mode refuses to run when
-`CI`, `GITHUB_ACTIONS`, `FORGEJO_ACTIONS`, or `GITEA_ACTIONS` is `1` or `true`,
-so a regression cannot be hidden by replacing expected output with actual
-output. Review the rewritten files before committing.
+fixtures and prints what was written. It also requires
+`SESSD_GOLDEN_ALLOW_UPDATE=1` and an interactive TTY, and refuses to run when any
+CI/automation marker is set (the full marker list lives in
+[cli_golden.sh](cli_golden.sh) and [tool_golden.sh](tool_golden.sh)). These
+guards keep a regression from being hidden by replacing expected output with
+actual output. Inspect the diff before committing.
 
 ## State writers and fakes
 

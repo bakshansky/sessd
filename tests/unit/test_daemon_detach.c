@@ -41,11 +41,15 @@ int     __wrap_setsid(void);
 int     __wrap_dup2(int oldfd, int newfd);
 ssize_t __wrap_write(int fd, const void *buffer, size_t size);
 int     __wrap_open(const char *path, int flags, ...);
-int     __wrap_open64(const char *path, int flags, ...);
-int     __wrap___open_2(const char *path, int flags);
-int     __wrap___open64_2(const char *path, int flags);
 int     __wrap_poll(struct pollfd *fds, nfds_t count, int timeout);
-int     __wrap___poll_chk(struct pollfd *fds, nfds_t count, int timeout, size_t fds_size);
+
+/* glibc-only; musl has no open64/FORTIFY_chk redirects. */
+#ifdef __GLIBC__
+int __wrap_open64(const char *path, int flags, ...);
+int __wrap___open_2(const char *path, int flags);
+int __wrap___open64_2(const char *path, int flags);
+int __wrap___poll_chk(struct pollfd *fds, nfds_t count, int timeout, size_t fds_size);
+#endif
 
 pid_t   __real_fork(void);
 int     __real_setsid(void);
@@ -53,7 +57,11 @@ int     __real_dup2(int oldfd, int newfd);
 ssize_t __real_write(int fd, const void *buffer, size_t size);
 int     __real_open(const char *path, int flags, ...);
 int     __real_poll(struct pollfd *fds, nfds_t count, int timeout);
-int     __real___poll_chk(struct pollfd *fds, nfds_t count, int timeout, size_t fds_size);
+
+/* glibc-only; musl has no open64/FORTIFY_chk redirects. */
+#ifdef __GLIBC__
+int __real___poll_chk(struct pollfd *fds, nfds_t count, int timeout, size_t fds_size);
+#endif
 
 pid_t
 __wrap_fork(void)
@@ -110,6 +118,8 @@ __wrap_open(const char *path, int flags, ...)
 	return __real_open(path, flags);
 }
 
+/* glibc-only; musl has no open64/FORTIFY_chk redirects. */
+#ifdef __GLIBC__
 int
 __wrap_open64(const char *path, int flags, ...)
 {
@@ -131,6 +141,7 @@ __wrap___open64_2(const char *path, int flags)
 {
 	return __wrap_open64(path, flags);
 }
+#endif
 
 int
 __wrap_poll(struct pollfd *fds, nfds_t count, int timeout)
@@ -141,6 +152,8 @@ __wrap_poll(struct pollfd *fds, nfds_t count, int timeout)
 	return g_scenario == SCENARIO_READ_TIMEOUT ? 0 : 1;
 }
 
+/* glibc-only; musl has no open64/FORTIFY_chk redirects. */
+#ifdef __GLIBC__
 int
 __wrap___poll_chk(struct pollfd *fds, nfds_t count, int timeout, size_t fds_size)
 {
@@ -150,6 +163,7 @@ __wrap___poll_chk(struct pollfd *fds, nfds_t count, int timeout, size_t fds_size
 	(void)fds_size;
 	return g_scenario == SCENARIO_READ_TIMEOUT ? 0 : 1;
 }
+#endif
 
 static const struct {
 	const char          *name;

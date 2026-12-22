@@ -38,7 +38,7 @@ persisted history and a session id. `Status` exposes `live_state_mode`,
 `logind_healthy`, `active_sessions_pam`, `active_sessions_logind`, and
 `active_sessions_container`.
 
-The daemon uses `sd_bus_get_fd()`/`sd_bus_get_events()` in existing
+The daemon uses `sd_bus_get_fd()`/`sd_bus_get_events()` in the existing
 `poll(2)` loop. A later logind outage sets `logind_healthy=false` but does not
 stop the daemon.
 

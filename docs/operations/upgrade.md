@@ -78,12 +78,11 @@ sudo upgradepkg /var/tmp/sessd-0.1.0-x86_64-1_sessd.txz
 
 ## After upgrading
 
-```sh
-sudo systemctl restart sessd          # systemd
-sudo rc-service sessd restart         # OpenRC
-sudo sv restart sessd                 # runit
-sudo /etc/rc.d/rc.sessd restart       # Slackware
+Restart the daemon with the command for the init system in use; see
+[Service management](service.md) for the systemd, OpenRC, runit, and Slackware
+restart commands. Then verify:
 
+```sh
 sessd --version
 sessd-inspect --stats
 who2

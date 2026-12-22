@@ -9,12 +9,11 @@
 # captures stdout, stderr, and the exit status separately and compares them
 # byte-for-byte with checked-in golden files.
 #
-# Text output is normalized for values that legitimately depend on the host
-# (temporary paths) or on human-readable formatting (durations, the
-# "still logged in" marker). That keeps golden files stable across machines
-# without hiding real formatting changes. JSON output is a strict contract:
-# when the invocation contains --json, no normalization is applied at all,
-# because a single changed byte in JSON is a client bug.
+# Text output is normalized for host-dependent values (temporary paths) and
+# human-readable formatting (durations, the "still logged in" marker). JSON
+# output is a strict contract: when the invocation contains --json, no
+# normalization is applied at all, because a single changed byte in JSON is a
+# client bug.
 #
 # The caller sets:
 # CLI_GOLDEN_SESSD absolute path to the sessd daemon (typo "sesd" in older docs)
@@ -27,28 +26,33 @@
 # cli_golden_case NAME [ARGS...]
 # cli_golden_finish
 #
-# Set CLI_GOLDEN_UPDATE=1 to write the golden files instead of comparing.
-# The update mode still prints what it wrote, so a human can inspect it.
+# Set CLI_GOLDEN_UPDATE=1 to rewrite the golden files instead of comparing.
 
 CLI_GOLDEN_TMP=""
 CLI_GOLDEN_DAEMON_PID=""
 CLI_GOLDEN_FAILURES=0
 CLI_GOLDEN_CASES=0
 
-# The update mode rewrites checked-in fixtures. It is a local maintenance tool:
-# in CI it would hide regressions by replacing the expected output with the
-# actual output, so a broken client become the golden and CI stays green.
-# Fail loudly before any file is touched.
+# Updates require CLI_GOLDEN_UPDATE=1, SESSD_GOLDEN_ALLOW_UPDATE=1, an
+# interactive TTY, and no CI/automation marker (detected by variable name).
 if [ "${CLI_GOLDEN_UPDATE:-0}" = "1" ]; then
-	for ci_flag in "${CI:-}" "${GITHUB_ACTIONS:-}" "${FORGEJO_ACTIONS:-}" "${GITEA_ACTIONS:-}"; do
-		case "$ci_flag" in
-		1 | true)
-			echo "cli-golden: CLI_GOLDEN_UPDATE=1 is forbidden in CI" >&2
-			exit 1
-			;;
-		esac
-	done
-	echo "cli-golden: WARNING rewriting golden fixtures (CLI_GOLDEN_UPDATE=1)" >&2
+	cli_golden_ci_markers=$(
+		env | grep -E '^(CI|GITHUB_ACTIONS|GITLAB_CI|FORGEJO_ACTIONS|GITEA_ACTIONS|BUILD_ID|BUILD_NUMBER|RUNNER_[A-Za-z0-9_]*|TF_BUILD|BUILDKITE|TRAVIS|CIRCLECI|JENKINS_URL|DRONE|SEMAPHORE|TEAMCITY_VERSION|APPVEYOR|CI_NAME|SESSD_CI)=' || true
+	)
+	if [ -n "$cli_golden_ci_markers" ]; then
+		echo "cli-golden: refusing golden update: CI/automation environment detected" >&2
+		printf '%s\n' "$cli_golden_ci_markers" >&2
+		exit 1
+	fi
+	if [ "${SESSD_GOLDEN_ALLOW_UPDATE:-0}" != "1" ]; then
+		echo "cli-golden: CLI_GOLDEN_UPDATE=1 requires explicit SESSD_GOLDEN_ALLOW_UPDATE=1" >&2
+		exit 1
+	fi
+	if [ ! -t 0 ]; then
+		echo "cli-golden: golden update requires an interactive TTY ([ -t 0 ])" >&2
+		exit 1
+	fi
+	echo "cli-golden: WARNING rewriting golden fixtures (CLI_GOLDEN_UPDATE=1, SESSD_GOLDEN_ALLOW_UPDATE=1)" >&2
 fi
 
 cli_golden_dirname() {

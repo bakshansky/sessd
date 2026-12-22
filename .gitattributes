@@ -12,7 +12,7 @@
 *.yml     text eol=lf
 LICENSE*  text
 
-# Binary wtmp/lastlog fixtures wich carry raw CRLF and NUL bytes get rewritten
+# Binary wtmp/lastlog fixtures which carry raw CRLF and NUL bytes get rewritten
 # by git LF-normalization, breaking the checksum the tests compare.
 *.db      -text
 *.wtmp    -text

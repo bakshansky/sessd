@@ -43,12 +43,12 @@ trap cleanup 0 1 2 15
 
 if [ ! -x "$SESSD" ] || [ ! -f "$PAM_MODULE" ] || [ ! -x "$HARNESS" ]; then
 	echo "pam-pid-namespace: SKIP daemon, PAM module, or harness is not built"
-	exit 0
+	exit 77
 fi
 if [ "${SESSD_PID_NAMESPACE_INNER:-0}" != "1" ]; then
 	if ! command -v unshare >/dev/null 2>&1; then
 		echo "pam-pid-namespace: SKIP unshare is unavailable"
-		exit 0
+		exit 77
 	fi
 	# Prefer a real host PID namespace when the runner grants CAP_SYS_ADMIN:
 	# only that case actually proves the daemon handles PIDs from outside its
@@ -62,7 +62,7 @@ if [ "${SESSD_PID_NAMESPACE_INNER:-0}" != "1" ]; then
 	# PID view, so this branch exercises less than the one above.
 	if ! unshare -r -m -p -f --mount-proc true >/dev/null 2>&1; then
 		echo "pam-pid-namespace: SKIP creating a user/PID namespace is not permitted"
-		exit 0
+		exit 77
 	fi
 	export SESSD_PID_NAMESPACE_INNER=1
 	exec unshare -r -m -p -f --mount-proc "$0" "$BUILD"

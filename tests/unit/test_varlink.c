@@ -1391,22 +1391,42 @@ test_prune(void)
 		return 0;
 	}
 	ASSERT_EQ_INT(fixture_init(&fixture, 1000), 0);
+	/*
+	 * Prune only deletes "history" rows: the query deliberately keeps
+	 * LOGIN rows that are still PENDING or CONFIRMED (see
+	 * sessd_db_prune_before()).  A CONFIRMED session is live and must
+	 * survive a prune even when its timestamp is old.
+	 *
+	 * Use CLOSED sessions instead: a logout turns each login into history,
+	 * so pruning the old rows must then remove all three.  All timestamps
+	 * are supplied explicitly by the fixtures, so no wall-clock value
+	 * (and therefore no libc-specific clock behaviour) is involved.
+	 */
 	ASSERT_EQ_INT(
 		insert_login(&fixture, "prune-1", "prune-a", "p1", 100, SESSD_EVENT_CONFIRMED), 0);
+	ASSERT_EQ_INT(sessd_db_event_close(fixture.db, "prune-a", 150), 0);
 	ASSERT_EQ_INT(
 		insert_login(&fixture, "prune-2", "prune-b", "p2", 200, SESSD_EVENT_CONFIRMED), 0);
+	ASSERT_EQ_INT(sessd_db_event_close(fixture.db, "prune-b", 250), 0);
 	ASSERT_EQ_INT(
 		insert_login(&fixture, "prune-3", "prune-c", "p3", 300, SESSD_EVENT_CONFIRMED), 0);
+	ASSERT_EQ_INT(sessd_db_event_close(fixture.db, "prune-c", 350), 0);
 
 	response = exchange(&fixture, "{\"method\":\"io.sessd.Prune\",\"parameters\":"
 	                              "{\"before_timestamp_us\":0}}");
 	parameters = json_object_get(response, "parameters");
+	ASSERT_TRUE(parameters != NULL);
+	ASSERT_TRUE(json_is_integer(json_object_get(parameters, "deleted_count")));
 	ASSERT_EQ_INT((int)json_integer_value(json_object_get(parameters, "deleted_count")), 0);
 	json_decref(response);
 
+	/* A cutoff of 1000 is above all three closed sessions (100/200/300),
+	 * so prune must delete all three and report the count. */
 	response = exchange(&fixture, "{\"method\":\"io.sessd.Prune\",\"parameters\":"
 	                              "{\"before_timestamp_us\":1000}}");
 	parameters = json_object_get(response, "parameters");
+	ASSERT_TRUE(parameters != NULL);
+	ASSERT_TRUE(json_is_integer(json_object_get(parameters, "deleted_count")));
 	ASSERT_EQ_INT((int)json_integer_value(json_object_get(parameters, "deleted_count")), 3);
 	json_decref(response);
 

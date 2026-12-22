@@ -1,5 +1,5 @@
 # Copyright 2026 Roman Bakshansky
-# Distributed under the terms of the GNU General Public License v2
+# SPDX-License-Identifier: MIT OR Apache-2.0
 
 EAPI=8
 

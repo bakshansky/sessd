@@ -11,23 +11,18 @@ English.
 ## Development setup
 
 Install Meson, Ninja, a C11 compiler, `clang-format`, `clang-tidy`, Python 3,
-and `pre-commit`. Use an isolated Python environment for the tools:
-
-```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python3 -m pip install -r tools/dev/requirements.txt
-pre-commit install --hook-type pre-commit --hook-type commit-msg
-```
+and `pre-commit`. Set up the Python tools and the pre-commit hooks as described
+in [tools/dev/README.md](../../tools/dev/README.md#installation).
 
 `gitlint` is commit-message gate. `convco` handles `CHANGELOG.md` and SemVer.
 
 ## Local checks
 
+Configure, build, and test with the commands in
+[build.md](../development/build.md#configure-and-build) and
+[Test](../development/build.md#test), then run the hooks:
+
 ```sh
-meson setup build
-ninja -C build
-meson test -C build --print-errorlogs
 pre-commit run --all-files
 ```
 
@@ -82,9 +77,10 @@ version numbers in the body.
 
 ## Fuzzing
 
+Configure and build the fuzz harnesses as in
+[build.md](../development/build.md#fuzzing), then run a local example:
+
 ```sh
-CC=clang meson setup build-fuzz -Dtests=false -Dfuzz=true
-ninja -C build-fuzz
 for target in fuzz_wtmp fuzz_spool fuzz_config fuzz_varlink; do
   corpus="/tmp/sessd-fuzz-$target"
   rm -rf "$corpus"

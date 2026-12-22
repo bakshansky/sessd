@@ -6,7 +6,7 @@
 Rootful containers can run systemd as PID 1 and logind, but they cannot provide
 a full boot. The project keeps a private systemd VM for checks that need one:
 `machinectl`, idle hints, package installs, and MAC enforcement. The VM runs on
-a self-hosted Forgejo runner. It is private to the CI infrastructure, NAT-only,
+a self-hosted runner. It is private to the CI infrastructure, NAT-only,
 and not exposed to the public network. VM jobs carry a per-job guard: fork
 pull requests skip them, so repository-controlled shell never runs under the
 runner's passwordless-sudo wrappers.
@@ -35,7 +35,7 @@ paths. The checks are rootful and gated:
 | `SESSD_SANDBOX_TEST=1` | `systemd_sandbox_vm.sh` | prints SKIP, exits 0 |
 | `SESSD_MAC_TEST=1` | `mac_test_vm.sh` | prints SKIP, exits 0 |
 
-The exact workflow is `.forgejo/workflows/ci.yml`; runner roles are in
+The exact workflow is `.github/workflows/ci-slow.yml`; runner roles are in
 [../development/ci.md](../development/ci.md).
 
 ## AppArmor
@@ -68,11 +68,8 @@ The policy module is in `contrib/selinux/`:
   `sessd_t` connecting to the system bus, and ptrace of unconfined and user
   domains.
 
-The policy is an example: no package installs or enforces it, and the build
-does not compile `sessd.te`; it must be built and loaded manually. SELinux
-runtime verification is limited to Fedora environments where SELinux is
-enabled in Enforcing mode. The Debian CI path verifies AppArmor, not SELinux.
-See [../limitations.md](../limitations.md).
+The SELinux policy is an example that no package installs or enforces; see
+[limitations.md#selinux-policy-is-an-example](../limitations.md#selinux-policy-is-an-example).
 
 ## Sandbox properties exercised
 

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
 policy_module(sessd, 1.0.0)
 
 require {
@@ -86,7 +89,7 @@ optional_policy(`
 # The PAM hook runs inside root services. Grant them access to the dedicated
 # spool type only (never to the daemon's private state) and to the /proc domain
 # entries they read while establishing a session; if you widen this, remember
-# these domains run as root and one mistake become a privilege escalation.
+# these domains run as root and one mistake becomes a privilege escalation.
 optional_policy(`
 	gen_require(`
 		type sshd_t;

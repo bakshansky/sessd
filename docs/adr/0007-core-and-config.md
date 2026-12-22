@@ -56,7 +56,7 @@ Validation:
 - `live_state` is `auto`, `enabled`, or `disabled`.
 - shadow flags are booleans: `true`, `yes`, `1`, `false`, `no`, `0`.
 - paths must fit `SESSD_MAX_PATH_LEN`.
-- unknown keys are counted and ignored with a warning, so a typo do not break
+- unknown keys are counted and ignored with a warning, so a typo does not break
   a daemon already running with a known-good config.
 
 At startup, an invalid value is a usage error. On `SIGHUP`, the daemon re-reads

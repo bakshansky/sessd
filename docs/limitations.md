@@ -92,11 +92,12 @@ A containerized daemon must run with `--pid=host` to see host PIDs. Without it,
 the daemon logs a private-PID-namespace warning and cannot track live
 container sessions.
 
-## Legacy wtmp/btmp after 2038
+## Legacy wtmp/btmp after 2106
 
-The optional compatibility writer uses the fixed 384-byte format with a signed
-32-bit seconds field. Records past the 2038 boundary is skipped with a warning.
-SQLite history and all sessd clients continue to use 64-bit microseconds.
+The optional compatibility writer uses the fixed 384-byte format with an
+unsigned 32-bit seconds field. Records past the 2106 boundary are skipped with
+a warning. SQLite history and all sessd clients continue to use 64-bit
+microseconds.
 
 ## Read visibility
 

@@ -25,12 +25,12 @@ Use one thread: a single `poll(2)` event loop with synchronous SQLite writes.
   descriptor.
 - Maintenance runs from the same loop on a timer.
 - Signals only set `sig_atomic_t` flags or write to the self-pipe; `SIGPIPE` is
-  ignored and `SIGHUP` sets `g_reload_pending`, an OR flag which the loop service
+  ignored and `SIGHUP` sets `g_reload_pending`, an OR flag which the loop services
   without doing configuration work in the handler, because malloc and INI
   parsing are not async-signal-safe.
 - One netlink drain is capped at 256 exit events so a fork storm cannot
   monopolize the loop; the remainder is handled on the next pass, thus clients
-  still get served in single process.
+  still get served in a single process.
 - A 60-second PENDING expiry timer feeds the poll timeout; the pid monitor owns
   it when active and a standalone deadline does so otherwise, so PENDING
   sessions expire without waiting for the daily maintenance pass.

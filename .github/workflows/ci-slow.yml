@@ -1,0 +1,1768 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+name: CI - slow (self-hosted)
+
+"on":
+  push:
+    branches: [main]
+  schedule:
+    - cron: '43 4 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The VM runner is single-capacity; a weekly slow run must not be cancelled by
+# a later push, and the rootful/trusted jobs must not overlap with it.
+concurrency:
+  group: sessd-vm
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  audit-enabled:
+    name: Audit backend (-Daudit=enabled)
+    # Defense-in-depth: this workflow has no pull_request trigger, so a fork
+    # must never reach a self-hosted runner even if the trigger set changes.
+    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    environment: self-hosted
+    runs-on: [self-hosted, linux, x64, sessd-heavy]
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # Runner facts, uploaded as an artifact so the runner
+      # setup can be checked against the job requirements.
+      - name: Record runner info
+        shell: bash
+        env:
+          JOB_ID: ${{ github.job }}
+          RUNNER_OS: ${{ runner.os }}
+          RUNNER_ARCH: ${{ runner.arch }}
+          RUNNER_ENV: ${{ runner.environment }}
+          RUNNER_LABELS: self-hosted,linux,x64,sessd-heavy
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+
+          info = {
+              "job": os.environ["JOB_ID"],
+              "runner_os": os.environ["RUNNER_OS"],
+              "runner_arch": os.environ["RUNNER_ARCH"],
+              "labels": [label for label in os.environ["RUNNER_LABELS"].split(",") if label],
+              "is_self_hosted": os.environ["RUNNER_ENV"] == "self-hosted",
+          }
+          with open("runner-info.json", "w", encoding="utf-8") as stream:
+              json.dump(info, stream, indent=2)
+              stream.write("\n")
+          print(json.dumps(info))
+          PY
+
+      - name: Upload runner info
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: runner-info-${{ github.job }}
+          path: runner-info.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Configure
+        run: |
+          set -eo pipefail
+          rm -rf build-audit
+          meson setup build-audit -Daudit=enabled -Dtests=true
+
+      - name: Build
+        run: ninja -C build-audit
+
+      # HAVE_AUDIT is a target c_arg, not a config.h define. Assert both that
+      # the log test was compiled against libaudit and that the --wrap symbols
+      # are really in the executable, otherwise the test would print "ok"
+      # while exercising a no-op backend.
+      - name: Guard against a no-op audit test
+        shell: bash
+        run: |
+          set -eo pipefail
+          grep -q -- '-DHAVE_AUDIT=1' build-audit/compile_commands.json
+          nm build-audit/tests/unit/test-log | grep -q '__wrap_audit_log_user_message'
+          nm build-audit/tests/unit/test-log | grep -q '__wrap_audit_open'
+          nm build-audit/tests/unit/test-log | grep -q '__wrap_audit'
+
+      # Meson reports exit 77 as SKIP and still exits 0, so the `log` test
+      # could vanish from the run entirely while the wrapper symbols above
+      # still exist. Parse testlog.json and require an executed, passing case.
+      - name: Guard against a SKIPped audit log test
+        shell: bash
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          import json
+          import sys
+
+          log = "build-audit/meson-logs/testlog.json"
+          results = []
+          with open(log, encoding="utf-8") as stream:
+              for line in stream:
+                  line = line.strip()
+                  if not line:
+                      continue
+                  entry = json.loads(line)
+                  name = entry.get("name", "")
+                  if name == "log" or name.endswith(":log"):
+                      results.append(entry.get("result"))
+
+          if not results:
+              print("ERROR: audit 'log' test missing from %s" % log, file=sys.stderr)
+              sys.exit(1)
+          if any(result != "OK" for result in results):
+              print("ERROR: audit 'log' test result=%s (SKIP is not PASS)"
+                    % results, file=sys.stderr)
+              sys.exit(1)
+          print("audit 'log' test executed: %d result(s), all OK" % len(results))
+          PY
+
+      - name: Test
+        run: meson test -C build-audit --print-errorlogs
+
+  sanitizers:
+    name: ASan and UBSan
+    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    environment: self-hosted
+    runs-on: [self-hosted, linux, x64, sessd-heavy]
+    timeout-minutes: 60
+    env:
+      # Make every sanitizer report fatal: no silent recovery that lets the
+      # Meson wrapper print "ok" over a poisoned process.
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1:abort_on_error=1
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Record runner info
+        shell: bash
+        env:
+          JOB_ID: ${{ github.job }}
+          RUNNER_OS: ${{ runner.os }}
+          RUNNER_ARCH: ${{ runner.arch }}
+          RUNNER_ENV: ${{ runner.environment }}
+          RUNNER_LABELS: self-hosted,linux,x64,sessd-heavy
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+
+          info = {
+              "job": os.environ["JOB_ID"],
+              "runner_os": os.environ["RUNNER_OS"],
+              "runner_arch": os.environ["RUNNER_ARCH"],
+              "labels": [label for label in os.environ["RUNNER_LABELS"].split(",") if label],
+              "is_self_hosted": os.environ["RUNNER_ENV"] == "self-hosted",
+          }
+          with open("runner-info.json", "w", encoding="utf-8") as stream:
+              json.dump(info, stream, indent=2)
+              stream.write("\n")
+          print(json.dumps(info))
+          PY
+
+      - name: Upload runner info
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: runner-info-${{ github.job }}
+          path: runner-info.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Configure
+        run: |
+          set -eo pipefail
+          rm -rf build-san
+          meson setup build-san -Dtests=true -Db_sanitize=address,undefined -Db_lundef=false
+
+      - name: Build
+        run: ninja -C build-san
+
+      - name: Test
+        run: meson test -C build-san --print-errorlogs
+
+      # Self-hosted logs can contain inherited env / PAM_RUSER / encoded
+      # blobs. Redact every uploaded text log into a staging directory on
+      # every outcome, then upload only the redacted copies below.
+      - name: Redact sanitizer logs before upload
+        if: always()
+        shell: bash
+        run: |
+          set -eo pipefail
+          mkdir -p redacted-sanitizer-logs
+          shopt -s nullglob
+          srcs=(build-san/meson-logs/testlog.txt \
+                build-san/meson-logs/testlog.json \
+                build-san/meson-logs/*.log)
+          for src in "${srcs[@]}"; do
+            [ -f "$src" ] || continue
+            name=$(basename "$src")
+            python3 tools/dev/self_healing.py redact "$src" \
+              -o "redacted-sanitizer-logs/$name"
+          done
+
+      # Sanitizer aborts can be terse on stdout; the Meson testlog and the
+      # per-test logs carry the full report. Upload them on failure.
+      - name: Upload sanitizer logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sanitizer-logs-slow
+          path: redacted-sanitizer-logs/
+          if-no-files-found: warn
+          retention-days: 7
+
+  tsan:
+    name: TSan
+    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    environment: self-hosted
+    runs-on: [self-hosted, linux, x64, sessd-heavy]
+    timeout-minutes: 60
+    env:
+      # A data race is a failure; do not let a report be demoted to a
+      # warning that the Meson wrapper would still treat as a pass.
+      TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1:history_size=7
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Record runner info
+        shell: bash
+        env:
+          JOB_ID: ${{ github.job }}
+          RUNNER_OS: ${{ runner.os }}
+          RUNNER_ARCH: ${{ runner.arch }}
+          RUNNER_ENV: ${{ runner.environment }}
+          RUNNER_LABELS: self-hosted,linux,x64,sessd-heavy
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+
+          info = {
+              "job": os.environ["JOB_ID"],
+              "runner_os": os.environ["RUNNER_OS"],
+              "runner_arch": os.environ["RUNNER_ARCH"],
+              "labels": [label for label in os.environ["RUNNER_LABELS"].split(",") if label],
+              "is_self_hosted": os.environ["RUNNER_ENV"] == "self-hosted",
+          }
+          with open("runner-info.json", "w", encoding="utf-8") as stream:
+              json.dump(info, stream, indent=2)
+              stream.write("\n")
+          print(json.dumps(info))
+          PY
+
+      - name: Upload runner info
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: runner-info-${{ github.job }}
+          path: runner-info.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      # Production code is single-threaded; TSan is kept for the atomic UUIDv7
+      # test and to catch a future thread introduction. The sanitizer slows
+      # process teardown, hence the larger timeout multiplier.
+      - name: Configure
+        run: |
+          set -eo pipefail
+          rm -rf build-tsan
+          meson setup build-tsan -Dtests=true -Db_sanitize=thread -Db_lundef=false
+
+      - name: Build
+        run: ninja -C build-tsan
+
+      - name: Test
+        run: meson test -C build-tsan --print-errorlogs --timeout-multiplier 10
+
+      # Redact TSan logs on every outcome before any upload step runs.
+      - name: Redact TSan logs before upload
+        if: always()
+        shell: bash
+        run: |
+          set -eo pipefail
+          mkdir -p redacted-tsan-logs
+          shopt -s nullglob
+          srcs=(build-tsan/meson-logs/testlog.txt \
+                build-tsan/meson-logs/testlog.json \
+                build-tsan/meson-logs/*.log)
+          for src in "${srcs[@]}"; do
+            [ -f "$src" ] || continue
+            name=$(basename "$src")
+            python3 tools/dev/self_healing.py redact "$src" \
+              -o "redacted-tsan-logs/$name"
+          done
+
+      - name: Upload TSan logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: tsan-logs-slow
+          path: redacted-tsan-logs/
+          if-no-files-found: warn
+          retention-days: 7
+
+  valgrind:
+    name: Valgrind
+    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    environment: self-hosted
+    runs-on: [self-hosted, linux, x64, sessd-heavy]
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Record runner info
+        shell: bash
+        env:
+          JOB_ID: ${{ github.job }}
+          RUNNER_OS: ${{ runner.os }}
+          RUNNER_ARCH: ${{ runner.arch }}
+          RUNNER_ENV: ${{ runner.environment }}
+          RUNNER_LABELS: self-hosted,linux,x64,sessd-heavy
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+
+          info = {
+              "job": os.environ["JOB_ID"],
+              "runner_os": os.environ["RUNNER_OS"],
+              "runner_arch": os.environ["RUNNER_ARCH"],
+              "labels": [label for label in os.environ["RUNNER_LABELS"].split(",") if label],
+              "is_self_hosted": os.environ["RUNNER_ENV"] == "self-hosted",
+          }
+          with open("runner-info.json", "w", encoding="utf-8") as stream:
+              json.dump(info, stream, indent=2)
+              stream.write("\n")
+          print(json.dumps(info))
+          PY
+
+      - name: Upload runner info
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: runner-info-${{ github.job }}
+          path: runner-info.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Configure
+        run: |
+          set -eo pipefail
+          rm -rf build
+          meson setup build -Dtests=true
+
+      - name: Build
+        run: ninja -C build
+
+      # The wrapper checks forked children too: a harness parent may exit 0
+      # while a child leaked. It is applied to the unit suite only.
+      - name: Unit tests under Valgrind
+        shell: bash
+        run: |
+          set -eo pipefail
+          chmod +x tests/integration/valgrind-wrapper.sh
+          meson test -C build --suite unit --print-errorlogs --timeout-multiplier 10 \
+            --wrap="$PWD/tests/integration/valgrind-wrapper.sh"
+
+      # The wrapper cleans up its per-process logs on exit, so nothing on disk
+      # proves Valgrind actually executed. Run one test directly with a kept
+      # log and require a clean "ERROR SUMMARY: 0 errors"; a missing/broken
+      # Valgrind, or any reported error, fails the job instead of silently
+      # passing as a no-op wrapper.
+      - name: Verify Valgrind actually ran (clean summary)
+        shell: bash
+        run: |
+          set -eo pipefail
+          command -v valgrind >/dev/null 2>&1 || {
+            echo "ERROR: valgrind is not installed on this runner image" >&2
+            exit 1
+          }
+          rm -f valgrind-check.log
+          valgrind --leak-check=full --show-leak-kinds=all --error-exitcode=99 \
+            --log-file=valgrind-check.log \
+            ./build/tests/unit/test-log
+          grep -q 'ERROR SUMMARY: 0 errors' valgrind-check.log || {
+            echo "ERROR: no clean 'ERROR SUMMARY: 0 errors' in valgrind-check.log" >&2
+            grep -E 'ERROR SUMMARY|definitely lost|indirectly lost' valgrind-check.log >&2 || true
+            exit 1
+          }
+          echo "Valgrind verified: ERROR SUMMARY: 0 errors"
+
+      # Redact Valgrind logs on every outcome before any upload step runs.
+      - name: Redact Valgrind logs before upload
+        if: always()
+        shell: bash
+        run: |
+          set -eo pipefail
+          mkdir -p redacted-valgrind-logs
+          shopt -s nullglob
+          srcs=(valgrind-check.log \
+                build/meson-logs/testlog.txt \
+                build/meson-logs/testlog.json \
+                build/meson-logs/*.log)
+          for src in "${srcs[@]}"; do
+            [ -f "$src" ] || continue
+            name=$(basename "$src")
+            python3 tools/dev/self_healing.py redact "$src" \
+              -o "redacted-valgrind-logs/$name"
+          done
+
+      - name: Upload Valgrind logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: valgrind-logs-slow
+          path: redacted-valgrind-logs/
+          if-no-files-found: warn
+          retention-days: 7
+
+  coverage:
+    name: Coverage
+    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    environment: self-hosted
+    runs-on: [self-hosted, linux, x64, sessd-heavy]
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Configure
+        run: |
+          set -eo pipefail
+          rm -rf build-cov
+          meson setup build-cov -Dtests=true -Db_coverage=true -Dpam=enabled -Dsystemd=enabled
+
+      - name: Build
+        run: ninja -C build-cov
+
+      # Tests share .gcda files; parallel execution can make gcov report
+      # negative hits. Serialize so the coverage gate is deterministic.
+      - name: Test
+        run: meson test -C build-cov --print-errorlogs --num-processes 1
+
+      # gcovr sees only .gcda files, not whether a test actually ran. A gated
+      # integration test that exits 77 (SKIP) can still clear the aggregate
+      # thresholds, so parse the raw Meson log and fail on unexpected SKIPs.
+      - name: Reject skipped coverage tests
+        shell: bash
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          log = Path("build-cov/meson-logs/testlog.json")
+          skipped = []
+          if log.exists():
+              for line in log.read_text(encoding="utf-8").splitlines():
+                  line = line.strip()
+                  if not line:
+                      continue
+                  try:
+                      entry = json.loads(line)
+                  except json.JSONDecodeError:
+                      continue
+                  if entry.get("result") in ("SKIP", "ERROR"):
+                      skipped.append(entry.get("name", ""))
+          Path("coverage-skip-guard.json").write_text(
+              json.dumps({"unexpected_skips": skipped, "ok": not skipped}, indent=2) + "\n")
+          for name in skipped:
+              print(f"::error::coverage test did not run: {name} (SKIP/ERROR)", file=sys.stderr)
+          print(f"coverage SKIP guard: {len(skipped)} skipped test(s)")
+          sys.exit(1 if skipped else 0)
+          PY
+
+      # live_state_systemd.c needs systemd PID 1 and is covered by the VM job.
+      # The parse-error ignores work around gcov/gcovr tool errors, not real
+      # coverage gaps; the thresholds themselves stay unchanged.
+      - name: Generate coverage report and gate
+        shell: bash
+        run: |
+          set -eo pipefail
+          gcovr --gcov-ignore-parse-errors=negative_hits.warn_once_per_file \
+            --gcov-ignore-errors=no_working_dir_found \
+            --xml --fail-under-line 85 --fail-under-branch 50 \
+            --exclude '.*live_state_systemd\.c$' -o coverage.xml
+          gcovr --gcov-ignore-parse-errors=negative_hits.warn_once_per_file \
+            --gcov-ignore-errors=no_working_dir_found \
+            --txt --exclude '.*live_state_systemd\.c$' \
+            --fail-under-line 85 --fail-under-branch 50
+
+      # The single-project average hides per-file regressions. Ratchet every
+      # file and gate changed .c files at a higher floor.
+      - name: Per-file coverage ratchet
+        run: |
+          set -eo pipefail
+          python3 tools/dev/check_coverage_ratchet.py \
+            --check --json-out coverage-ratchet.json
+
+      - name: Diff coverage gate (changed files)
+        if: github.event_name == 'pull_request'
+        run: |
+          set -eo pipefail
+          python3 tools/dev/check_coverage_ratchet.py \
+            --diff-gate "${{ github.event.pull_request.base.sha }}"
+
+      # Mutation testing is an hour-scale job: nightly only, never on push/PR.
+      # Capture the gate's raw JSON and exit code into an artifact even when
+      # the gate fails. The final `exit "$rc"` preserves the gate's own
+      # pass/fail as the step result.
+      - name: Mutation score (nightly only)
+        if: github.event_name == 'schedule'
+        shell: bash
+        run: |
+          set -o pipefail
+          rc=0
+          python3 tools/dev/mutation_gate.py --score \
+            > mutation-score.raw.json 2> mutation-score.log || rc=$?
+          MUTATION_RC="$rc" python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          rc = int(os.environ["MUTATION_RC"])
+          try:
+              results = json.loads(
+                  Path("mutation-score.raw.json").read_text(encoding="utf-8")
+              )
+              killed = sum(1 for value in results.values() if value is True)
+              total = len(results)
+              score = round(killed / total, 4) if total else 0.0
+          except (OSError, ValueError, AttributeError):
+              results = None
+              killed = 0
+              total = 0
+              score = None
+          document = {
+              "event": "schedule",
+              "rc": rc,
+              "score": score,
+              "killed": killed,
+              "total": total,
+              "raw": results,
+          }
+          rendered = json.dumps(document, indent=2, sort_keys=True)
+          Path("mutation-score.json").write_text(rendered + "\n", encoding="utf-8")
+          print(rendered)
+          PY
+          exit "$rc"
+
+      # Summary of the gates above, parsed from the gcovr Cobertura report.
+      # Emitted with if: always() so a skipped mutation gate (null score) can be
+      # told apart from a failed one, and a summary still exists when an earlier
+      # gate aborted the job.
+      - name: Emit coverage-meta.json
+        if: always()
+        shell: bash
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          import json
+          import re
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          CONDITION = re.compile(r"\((\d+)\s*/\s*(\d+)\)")
+          CHILD_COUNTS = re.compile(r"(\d+)\s*/\s*(\d+)")
+
+          def local(tag):
+              return tag.rsplit("}", 1)[-1] if "}" in tag else tag
+
+          line_pct = None
+          branch_pct = None
+          coverage = Path("coverage.xml")
+          if coverage.is_file():
+              root = ET.parse(coverage).getroot()
+              lines_covered = 0
+              lines_valid = 0
+              branches_covered = 0
+              branches_valid = 0
+              for element in root.iter():
+                  if local(element.tag) != "line":
+                      continue
+                  lines_valid += 1
+                  try:
+                      if int(element.get("hits", "0")) > 0:
+                          lines_covered += 1
+                  except ValueError:
+                      pass
+                  if element.get("branch", "false").lower() != "true":
+                      continue
+                  match = CONDITION.search(element.get("condition-coverage", ""))
+                  if match:
+                      branches_covered += int(match.group(1))
+                      branches_valid += int(match.group(2))
+                      continue
+                  for condition in element:
+                      if local(condition.tag) != "condition":
+                          continue
+                      sub = CHILD_COUNTS.search(condition.get("coverage", ""))
+                      if sub:
+                          branches_covered += int(sub.group(1))
+                          branches_valid += int(sub.group(2))
+              line_pct = round(100.0 * lines_covered / lines_valid, 2) if lines_valid else 0.0
+              branch_pct = (
+                  round(100.0 * branches_covered / branches_valid, 2)
+                  if branches_valid else 0.0
+              )
+
+          ratchet_ok = False
+          ratchet = Path("coverage-ratchet.json")
+          if ratchet.is_file():
+              try:
+                  ratchet_ok = bool(
+                      json.loads(ratchet.read_text(encoding="utf-8")).get("ok")
+                  )
+              except (OSError, ValueError, AttributeError):
+                  ratchet_ok = False
+
+          mutation_score = None
+          mutation = Path("mutation-score.json")
+          if mutation.is_file():
+              try:
+                  mutation_score = json.loads(
+                      mutation.read_text(encoding="utf-8")
+                  ).get("score")
+              except (OSError, ValueError, AttributeError):
+                  mutation_score = None
+
+          document = {
+              "line_pct": line_pct,
+              "branch_pct": branch_pct,
+              "ratchet_ok": ratchet_ok,
+              "mutation_score_or_null": mutation_score,
+              "redacted": True,
+          }
+          rendered = json.dumps(document, indent=2, sort_keys=True)
+          Path("coverage-meta.json").write_text(rendered + "\n", encoding="utf-8")
+          print(rendered)
+          PY
+
+      # Self-hosted artifacts are readable by anyone with actions: read.
+      # Strip inherited env / PAM_RUSER / encoded blobs before upload.
+      - name: Redact logs before upload
+        if: always()
+        run: |
+          set -eo pipefail
+          python3 tools/dev/self_healing.py redact \
+            build-cov/meson-logs/testlog.txt -o testlog.redacted.txt
+          python3 tools/dev/self_healing.py redact \
+            coverage.xml -o coverage.redacted.xml
+
+      - name: Upload coverage artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: coverage-slow
+          path: |
+            coverage.redacted.xml
+            testlog.redacted.txt
+            coverage-ratchet.json
+            coverage-meta.json
+            mutation-score.json
+            mutation-score.raw.json
+            mutation-score.log
+          if-no-files-found: warn
+          retention-days: 7
+
+  fuzz-smoke:
+    name: Fuzz (smoke)
+    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    environment: self-hosted
+    runs-on: [self-hosted, linux, x64, sessd-heavy]
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Verify Clang and sanitizer runtimes
+        shell: bash
+        run: |
+          # The runner image must provide Clang + libFuzzer + ASan runtime.
+          # Never call apt-get here: on a locked-down self-hosted runner the
+          # job user cannot install packages, and a bare apt-get would fail
+          # (or silently mask a missing toolchain).
+          set -eo pipefail
+          command -v clang >/dev/null 2>&1 || {
+            echo "ERROR: clang is not installed on this runner image" >&2
+            exit 1
+          }
+          # Probe through the linker: clang resolves the versioned runtime
+          # name itself (libclang_rt.asan-x86_64.a on clang 19+), so checking
+          # for the literal libclang_rt.asan.a gives false negatives.
+          probe_src="$(mktemp /tmp/asan-probe.XXXXXX.c)"
+          printf '#include <stddef.h>\n#include <stdint.h>\nint LLVMFuzzerTestOneInput(const uint8_t *d, size_t n){(void)d;(void)n;return 0;}\n' >"$probe_src"
+          if ! clang -fsanitize=fuzzer,address "$probe_src" -o "${probe_src%.c}" >/dev/null 2>&1; then
+            echo "ERROR: ASan/libFuzzer runtime missing; install libclang-rt-<major>-dev" >&2
+            rm -f "$probe_src" "${probe_src%.c}"
+            exit 1
+          fi
+          rm -f "$probe_src" "${probe_src%.c}"
+
+      # -Dfuzz=true requires Clang, and the PAM shared object cannot carry the
+      # sanitizer runtime, so disable PAM explicitly in this analysis build.
+      - name: Configure
+        env:
+          CC: clang
+        run: |
+          set -eo pipefail
+          rm -rf build-fuzz
+          meson setup build-fuzz -Dtests=false -Dfuzz=true -Dpam=disabled
+
+      - name: Build
+        run: ninja -C build-fuzz
+
+      # The default build's compile database has no entry for the harnesses;
+      # tidy them against the fuzz build's database instead.
+      - name: Static analysis of fuzz harnesses
+        shell: bash
+        run: |
+          set -eo pipefail
+          clang-tidy -p build-fuzz $(git ls-files 'tests/fuzz/*.c')
+
+      - name: Fuzz each harness for 60 seconds
+        shell: bash
+        run: |
+          set -eo pipefail
+          mkdir -p fuzz-smoke
+          failed=0
+          for target in fuzz_wtmp fuzz_spool fuzz_config fuzz_varlink \
+                        fuzz_pid_monitor fuzz_framing fuzz_cli_args fuzz_uuid \
+                        fuzz_spool_replay fuzz_pam fuzz_container_identity; do
+            # Isolate by run id: fuzz-nightly uses the same sessd-heavy runner
+            # and MUST NOT share /tmp paths with smoke (different concurrency
+            # groups would otherwise let them clobber each other's corpus).
+            corpus="/tmp/sessd-fuzz-smoke-$GITHUB_RUN_ID-$target"
+            artifacts="/tmp/sessd-fuzz-smoke-artifacts-$GITHUB_RUN_ID/$target"
+            rm -rf "$corpus" "$artifacts"
+            mkdir -p "$corpus" "$artifacts"
+            if [ -d "tests/fuzz/corpus/$target" ]; then
+              cp tests/fuzz/corpus/"$target"/* "$corpus"/
+            fi
+            max_len=1048576
+            case "$target" in
+              fuzz_varlink|fuzz_framing)     max_len=65536 ;;
+              fuzz_cli_args)                 max_len=8192 ;;
+              fuzz_uuid)                     max_len=64 ;;
+              fuzz_pid_monitor|fuzz_spool_replay) max_len=4096 ;;
+              fuzz_pam|fuzz_container_identity)   max_len=16384 ;;
+            esac
+            echo "fuzzing $target"
+            # Do not abort on a crash: every one of the 11 targets must emit its
+            # JSON so the exact target list and per-target limits are visible.
+            # A non-zero rc or any crash artifact still fails the job below.
+            rc=0
+            timeout 75 ./build-fuzz/tests/fuzz/"$target" \
+              -seed=1 -runs=10000 -max_total_time=60 -timeout=10 -rss_limit_mb=2048 \
+              -max_len="$max_len" -error_exitcode=1 \
+              -artifact_prefix="$artifacts/" "$corpus" || rc=$?
+            TARGET="$target" RC="$rc" MAX_LEN="$max_len" ARTIFACTS="$artifacts" \
+              python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          target = os.environ["TARGET"]
+          rc = int(os.environ["RC"])
+          max_len = int(os.environ["MAX_LEN"])
+          artifacts = Path(os.environ["ARTIFACTS"])
+          crashes = len(list(artifacts.glob("crash-*"))) if artifacts.is_dir() else 0
+          document = {
+              "target": target,
+              "rc": rc,
+              "crashes_found": crashes,
+              "max_len": max_len,
+          }
+          Path("fuzz-smoke", target + ".json").write_text(
+              json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+          )
+          print(json.dumps(document, sort_keys=True))
+          PY
+            if [ "$rc" -ne 0 ]; then
+              failed=1
+            fi
+          done
+          if [ "$failed" -ne 0 ]; then
+            echo "one or more fuzz targets failed; see fuzz-smoke/*.json" >&2
+            exit 1
+          fi
+
+      # Publish the per-target smoke results as an artifact.
+      - name: Publish fuzz smoke results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fuzz-smoke-results-slow
+          path: fuzz-smoke
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload fuzz crashes
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fuzz-crashes-slow
+          path: /tmp/sessd-fuzz-smoke-artifacts-${{ github.run_id }}
+          if-no-files-found: warn
+          retention-days: 7
+
+  docs:
+    name: Documentation (Doxygen)
+    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    environment: self-hosted
+    runs-on: [self-hosted, linux, x64, sessd-heavy]
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # This page is the contract between the slow jobs and the runner roles;
+      # a broken relative link silently misleads whoever provisions the host.
+      # Use only the stdlib so no extra packages are needed on the image.
+      - name: Validate CI documentation links
+        shell: bash
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          doc = Path("docs/development/ci.md")
+          if not doc.is_file():
+              print("ERROR: required documentation file %s is missing" % doc,
+                    file=sys.stderr)
+              sys.exit(1)
+
+          def slug(text):
+              text = re.sub(r"[^\w\s-]", "", text.strip().lower())
+              return re.sub(r"\s+", "-", text).strip("-")
+
+          def anchors(path):
+              found = set()
+              try:
+                  lines = path.read_text(encoding="utf-8").splitlines()
+              except OSError:
+                  return found
+              for line in lines:
+                  match = re.match(r"^#{1,6}\s+(.*?)\s*#*\s*$", line)
+                  if match:
+                      found.add(slug(match.group(1)))
+              return found
+
+          text = doc.read_text(encoding="utf-8")
+          # Fenced code is illustrative: links inside it are not real links.
+          text = re.sub(r"```.*?```", "", text, flags=re.S)
+
+          errors = []
+          checked = 0
+          for match in re.finditer(r"\[[^\]]*\]\(([^)]+)\)", text):
+              parts = match.group(1).strip().split()
+              if not parts:
+                  continue
+              target = parts[0]
+              # Skip absolute URLs and mailto/other schemes.
+              if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", target):
+                  continue
+              checked += 1
+              path_part, sep, fragment = target.partition("#")
+              if path_part:
+                  resolved = (doc.parent / path_part).resolve()
+                  if not resolved.is_file():
+                      errors.append("broken link %r: no such file %s"
+                                    % (target, path_part))
+                      continue
+                  if sep and fragment and fragment not in anchors(resolved):
+                      errors.append("broken link %r: anchor #%s not in %s"
+                                    % (target, fragment, path_part))
+              elif sep and fragment and fragment not in anchors(doc):
+                  errors.append("broken link %r: anchor #%s not in %s"
+                                % (target, fragment, doc))
+
+          if errors:
+              for error in errors:
+                  print("ERROR: " + error, file=sys.stderr)
+              sys.exit(1)
+          print("validated %d relative links in %s" % (checked, doc))
+          PY
+
+      # Doxyfile sets WARN_AS_ERROR=YES; pipefail keeps a failing doxygen from
+      # being hidden by tee, and the explicit count catches a weakened config.
+      - name: Generate HTML
+        shell: bash
+        run: |
+          set -eo pipefail
+          doxygen Doxyfile 2>&1 | tee /tmp/doxygen.log
+          warnings=$(grep -c 'warning:' /tmp/doxygen.log || true)
+          echo "doxygen warnings: $warnings"
+          [ "$warnings" -eq 0 ]
+
+      - name: Audit public headers
+        run: python3 tools/dev/audit_public_headers.py --verbose
+
+      - name: Upload HTML artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: doxygen-html-slow
+          path: docs/doxygen/html
+          if-no-files-found: warn
+          retention-days: 7
+
+  rootful:
+    name: Integration (rootful, trusted-only)
+    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    environment: trusted-only
+    runs-on: [self-hosted, linux, x64, trusted-only]
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # Runner contract for the trusted-only role. These values are read by
+      # host provisioning when configuring sudoers and runner roles.
+      - name: Emit runner metadata
+        shell: bash
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          meta = {
+              "job": "rootful",
+              "labels": ["self-hosted", "linux", "x64", "trusted-only"],
+              "runner_environment": "trusted-only",
+              "needs_root": True,
+              "needs_systemd": False,
+              "sudoers_wrapper": "",
+          }
+          Path("runner-meta.json").write_text(
+              json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+          )
+          print(json.dumps(meta, indent=2, sort_keys=True))
+          PY
+
+      # The gated tests read their opt-in from Meson's per-test env, which is
+      # derived from these build options. Without them they would exit 77 and
+      # the anti-SKIP gate below would (correctly) fail the job.
+      - name: Configure
+        run: |
+          set -eo pipefail
+          rm -rf build-root
+          meson setup build-root -Dtests=true -Dpam=enabled -Dsystemd=enabled
+
+      - name: Build
+        run: ninja -C build-root
+
+      # CAP_NET_ADMIN is the capability the rootless runners cannot provide.
+      # A skip here means the trusted runner is misconfigured, so fail.
+      - name: Netlink integration (must not skip)
+        shell: bash
+        run: |
+          set -eo pipefail
+          ./build-root/tests/integration/test-pid-monitor-netlink | tee /tmp/netlink.out
+          if grep -q '# SKIP' /tmp/netlink.out; then
+            echo "pid-monitor netlink test was skipped; CAP_NET_ADMIN is missing" >&2
+            exit 1
+          fi
+
+      - name: Integration suite
+        env:
+          SESSD_CHAOS_TEST: "1"
+          SESSD_2PC_TEST: "1"
+          SESSD_RELOAD_TEST: "1"
+        run: meson test -C build-root --suite integration --print-errorlogs
+
+      # SKIP != PASS: Meson reports exit 77 as SKIP and still exits 0. Parse
+      # the JSON log so a mandatory test that never actually ran is a failure.
+      - name: Anti-SKIP gate (required tests must run)
+        shell: bash
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          import json
+          import sys
+
+          # systemd-privileges needs root and systemd PID 1, so it runs in the
+          # systemd-vm job instead. This rootful container has no PID 1, hence
+          # the test always exits 77 here and is not in the required list.
+          required = {
+              "pid-monitor-netlink",
+              "privilege-gate",
+              "pam-authfail-stack",
+          }
+          log = "build-root/meson-logs/testlog.json"
+          results = {}
+          with open(log, encoding="utf-8") as stream:
+              for line in stream:
+                  line = line.strip()
+                  if not line:
+                      continue
+                  entry = json.loads(line)
+                  name = entry.get("name", "")
+                  for test in required:
+                      if name == test or name.endswith(":" + test):
+                          results[test] = entry.get("result")
+
+          failed = False
+          for test in sorted(required):
+              result = results.get(test)
+              print("%s: %s" % (test, result))
+              if result is None:
+                  print("ERROR: required test %s is missing from %s" % (test, log),
+                        file=sys.stderr)
+                  failed = True
+              elif result != "OK":
+                  print("ERROR: required test %s result=%s (SKIP is not PASS)"
+                        % (test, result), file=sys.stderr)
+                  failed = True
+          if failed:
+              sys.exit(1)
+          print("all required rootful tests executed")
+          PY
+
+  pam-rootful:
+    name: PAM integration (rootful, trusted-only)
+    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    environment: trusted-only
+    runs-on: [self-hosted, linux, x64, trusted-only]
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # Runner contract for the trusted-only role. These values are read by
+      # host provisioning when configuring sudoers and runner roles.
+      - name: Emit runner metadata
+        shell: bash
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          meta = {
+              "job": "pam-rootful",
+              "labels": ["self-hosted", "linux", "x64", "trusted-only"],
+              "runner_environment": "trusted-only",
+              "needs_root": True,
+              "needs_systemd": False,
+              "sudoers_wrapper": "",
+          }
+          Path("runner-meta.json").write_text(
+              json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+          )
+          print(json.dumps(meta, indent=2, sort_keys=True))
+          PY
+
+      - name: Configure
+        run: |
+          set -eo pipefail
+          rm -rf build-pam
+          meson setup build-pam -Dtests=true
+
+      - name: Build
+        run: ninja -C build-pam
+
+      - name: Real PAM services
+        run: ./tests/integration/pam_rootful.sh "$PWD/build-pam"
+
+  performance:
+    name: Performance (load throughput, trusted-only)
+    # Defense-in-depth fork guard: no pull_request trigger here, but a reusable
+    # workflow call could still carry one; workflow_dispatch is limited to main
+    # so a fork cannot push a dispatch to this trusted runner.
+    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    environment: trusted-only
+    runs-on: [self-hosted, linux, x64, trusted-only]
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Configure
+        run: |
+          set -eo pipefail
+          rm -rf build
+          meson setup build -Dtests=true
+
+      - name: Build
+        run: ninja -C build
+
+      # load-throughput.py returns 0 on a gated SKIP (missing SESSD_LOAD_TEST
+      # or non-root). Set the opt-in and require root on this trusted runner.
+      # Latency budgets (avg < 50ms, p99 < 200ms) are enforced inside the test;
+      # the anti-SKIP gate below also parses the observed avg/p99 from stdout.
+      - name: Load throughput (must not skip)
+        shell: bash
+        run: |
+          set -eo pipefail
+          [ "$(id -u)" -eq 0 ] || {
+            echo "ERROR: load-throughput requires root; trusted-only runner is misconfigured" >&2
+            exit 1
+          }
+          SESSD_LOAD_TEST=1 meson test -C build load-throughput \
+            --print-errorlogs 2>&1 | tee load-throughput.out
+
+      # Meson reports exit 77 as SKIP and still exits 0. Parse testlog.json: a
+      # missing or non-OK result is a failure, then emit a JSON
+      # performance-result.json with the avg/p99 the harness printed.
+      - name: Emit performance-result.json and enforce anti-SKIP + latency budget
+        shell: bash
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          log = "build/meson-logs/testlog.json"
+          results = []
+          stdout_text = ""
+          try:
+              with open(log, encoding="utf-8") as stream:
+                  for line in stream:
+                      line = line.strip()
+                      if not line:
+                          continue
+                      entry = json.loads(line)
+                      name = entry.get("name", "")
+                      if name == "load-throughput" or name.endswith(":load-throughput"):
+                          results.append(entry)
+                          stdout_text += str(entry.get("stdout", ""))
+          except OSError as error:
+              print("ERROR: cannot read %s: %s" % (log, error), file=sys.stderr)
+              sys.exit(1)
+
+          if not results:
+              print("ERROR: load-throughput missing from %s" % log, file=sys.stderr)
+              sys.exit(1)
+          result = results[0].get("result")
+          if any(entry.get("result") != "OK" for entry in results):
+              print("ERROR: load-throughput result=%s (SKIP is not PASS)"
+                    % [entry.get("result") for entry in results], file=sys.stderr)
+              sys.exit(1)
+
+          # Meson captures test stdout into testlog.json; the tee'd copy may be
+          # empty for a passing test. Prefer the JSON stdout, then fall back to
+          # the tee'd file and the combined testlog.txt.
+          for candidate in ("load-throughput.out", "build/meson-logs/testlog.txt"):
+              path = Path(candidate)
+              if path.is_file():
+                  stdout_text += "\n" + path.read_text(encoding="utf-8", errors="replace")
+          avg_match = re.search(r"avg=([0-9.]+)ms", stdout_text)
+          p99_match = re.search(r"p99=([0-9.]+)ms", stdout_text)
+          avg_ms = float(avg_match.group(1)) if avg_match else None
+          p99_ms = float(p99_match.group(1)) if p99_match else None
+          ok = result == "OK" and avg_ms is not None and p99_ms is not None \
+            and avg_ms < 50.0 and p99_ms < 200.0
+
+          document = {
+              "test": "load-throughput",
+              "result": result,
+              "avg_ms": avg_ms,
+              "p99_ms": p99_ms,
+              "ok": ok,
+          }
+          Path("performance-result.json").write_text(
+              json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+          )
+          print(json.dumps(document, sort_keys=True))
+          if not ok:
+              print("ERROR: load-throughput did not satisfy the latency budget "
+                    "(avg < 50ms, p99 < 200ms)", file=sys.stderr)
+              sys.exit(1)
+          PY
+
+      - name: Upload performance result
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: performance-result-slow
+          path: |
+            performance-result.json
+            load-throughput.out
+          if-no-files-found: warn
+          retention-days: 7
+
+  live-systemd-vm:
+    name: Live-state systemd (VM)
+    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    environment: vm
+    runs-on: [self-hosted, linux, x64, systemd-vm]
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # Runner contract for the systemd-vm role. These values are read by
+      # host provisioning when configuring sudoers and runner roles.
+      - name: Emit runner metadata
+        shell: bash
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          meta = {
+              "job": "live-systemd-vm",
+              "labels": ["self-hosted", "linux", "x64", "systemd-vm"],
+              "runner_environment": "vm",
+              "needs_root": True,
+              "needs_systemd": True,
+              "sudoers_wrapper": "/usr/local/bin/live-state-systemd.sh",
+          }
+          Path("runner-meta.json").write_text(
+              json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+          )
+          print(json.dumps(meta, indent=2, sort_keys=True))
+          PY
+
+      # Fail fast with a clear message when the VM is not actually a systemd
+      # host or the single passwordless-sudo wrapper is missing/misconfigured.
+      - name: Verify systemd VM prerequisites
+        shell: bash
+        run: |
+          set -eo pipefail
+          state=$(systemctl is-system-running 2>/dev/null || true)
+          case "$state" in
+            running|degraded) ;;
+            *)
+              echo "ERROR: systemctl is-system-running is '$state' (expected running or degraded); this job needs a real systemd VM with PID 1" >&2
+              exit 1
+              ;;
+          esac
+          echo "systemd state: $state"
+          wrapper=/usr/local/bin/live-state-systemd.sh
+          if [ ! -e "$wrapper" ]; then
+            echo "ERROR: required sudo wrapper $wrapper does not exist on this runner" >&2
+            exit 1
+          fi
+          if [ ! -x "$wrapper" ]; then
+            echo "ERROR: required sudo wrapper $wrapper is not executable (chmod +x it)" >&2
+            exit 1
+          fi
+          echo "sudo wrapper present and executable: $wrapper"
+
+      # systemd-privileges is registered in meson.build with its opt-in derived
+      # from -Dsystemd, so force that option on (a step-level env would be
+      # overridden by Meson's per-test env). The test also needs root + PID 1.
+      - name: Configure
+        run: |
+          set -eo pipefail
+          rm -rf build-vm
+          meson setup build-vm -Dtests=true -Dsystemd=enabled
+
+      - name: Build
+        run: ninja -C build-vm
+
+      # The wrapper is the only passwordless-sudo command for the git user.
+      # It exposes fixed, validated modes only (--chaos/--coverage/... and
+      # --systemd-privileges); no arbitrary Meson test can be requested.
+      - name: Real systemd, logind, and machinectl
+        run: sudo /usr/local/bin/live-state-systemd.sh --chaos "$PWD/build-vm" "$PWD"
+
+      # systemd-privileges needs root, systemd PID 1 and sessd.service, so it
+      # runs only on this role (the rootful trusted-only jobs exit 77). It
+      # goes through the dedicated, validated --systemd-privileges wrapper
+      # mode; SESSD_SYSTEMD_TEST=1 comes from -Dsystemd=enabled. Meson reports
+      # exit 77 as SKIP and still exits 0, so the anti-SKIP gate below requires
+      # result == OK.
+      - name: systemd-privileges (must not skip)
+        shell: bash
+        run: |
+          set -eo pipefail
+          sudo /usr/local/bin/live-state-systemd.sh --systemd-privileges "$PWD/build-vm" "$PWD"
+          python3 - <<'PY'
+          import json
+          import sys
+
+          log = "build-vm/meson-logs/testlog.json"
+          results = []
+          try:
+              with open(log, encoding="utf-8") as stream:
+                  for line in stream:
+                      line = line.strip()
+                      if not line:
+                          continue
+                      entry = json.loads(line)
+                      name = entry.get("name", "")
+                      if name == "systemd-privileges" or name.endswith(":systemd-privileges"):
+                          results.append(entry.get("result"))
+          except OSError as error:
+              print("ERROR: cannot read %s: %s" % (log, error), file=sys.stderr)
+              sys.exit(1)
+
+          if not results:
+              print("ERROR: systemd-privileges missing from %s" % log, file=sys.stderr)
+              sys.exit(1)
+          if any(result != "OK" for result in results):
+              print("ERROR: systemd-privileges result=%s (SKIP is not PASS)"
+                    % results, file=sys.stderr)
+              sys.exit(1)
+          print("systemd-privileges executed: %d result(s), all OK" % len(results))
+          PY
+
+      - name: Runner status
+        if: always()
+        shell: bash
+        run: |
+          systemctl status 'actions.runner.*' --no-pager -l 2>&1 | tail -50 || true
+
+      - name: Cleanup
+        if: always()
+        shell: bash
+        run: |
+          sudo systemctl stop sessd.service >/dev/null 2>&1 || true
+          sudo userdel -r sessdtest >/dev/null 2>&1 || true
+          sudo chown -R "$(id -u):$(id -g)" "$PWD/build-vm" >/dev/null 2>&1 || true
+          rm -f /tmp/sessd-pam-su.* /tmp/netlink.out
+
+  sandbox-mac:
+    name: Sandbox and MAC (systemd VM)
+    # Defense-in-depth: this workflow has no pull_request trigger, but a
+    # reusable-workflow call or a dispatch could still carry a fork ref onto
+    # this trusted, single-capacity VM runner. Block pull_request_target
+    # outright, require head.repo == self for any PR-shaped event, and pin
+    # dispatch/workflow_call to main. Workflow-level concurrency (sessd-vm)
+    # already serializes this job against the other VM jobs.
+    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    environment: vm
+    runs-on: [self-hosted, linux, x64, systemd-vm]
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # Fail fast with a clear message unless the VM really boots an enforcing
+      # LSM: either AppArmor (apparmor_parser + kernel apparmor=1
+      # security=apparmor) or SELinux in Enforcing mode via getenforce.
+      - name: Verify sandbox/MAC prerequisites
+        shell: bash
+        run: |
+          set -eo pipefail
+          have_apparmor=0
+          have_selinux=0
+          command -v apparmor_parser >/dev/null 2>&1 && have_apparmor=1
+          command -v getenforce >/dev/null 2>&1 && have_selinux=1
+
+          if [ "$have_apparmor" -eq 0 ] && [ "$have_selinux" -eq 0 ]; then
+            echo "ERROR: neither apparmor_parser nor getenforce found; the VM must provide AppArmor or SELinux" >&2
+            exit 1
+          fi
+
+          kernel=$(tr '\0' ' ' </proc/cmdline 2>/dev/null || true)
+          echo "kernel cmdline: $kernel"
+          echo "apparmor_parser=$have_apparmor getenforce=$have_selinux"
+
+          enforced=0
+          if [ "$have_apparmor" -eq 1 ] && command -v aa-status >/dev/null 2>&1 && \
+             aa-status --enabled >/dev/null 2>&1; then
+            enforced=1
+          fi
+          if [ "$have_selinux" -eq 1 ] && [ "$(getenforce 2>/dev/null || true)" = "Enforcing" ]; then
+            enforced=1
+          fi
+          echo "enforcing LSM: $enforced"
+          [ "$enforced" -eq 1 ] || {
+            echo "ERROR: no enforcing LSM: boot with 'apparmor=1 security=apparmor' or provide SELinux Enforcing" >&2
+            exit 1
+          }
+
+      # The VM runner's git user may only call this sudoers wrapper. The
+      # .sessd-sandbox-vm marker routes --packages to sandbox_mac_vm.sh, which
+      # runs systemd_sandbox_vm.sh and mac_test_vm.sh as root; no new sudo flag
+      # is invented here. Tee the combined output so the anti-SKIP gate below
+      # can parse the real "mac-test: ok (apparmor=1 selinux=0)" marker the
+      # standalone script prints - sandbox_mac_vm.sh builds under a temporary
+      # $WORK/source and cleans it up, so no meson testlog.json is produced.
+      - name: Sandbox and MAC tests (sudoers wrapper)
+        shell: bash
+        run: |
+          set -eo pipefail
+          touch "$PWD/.sessd-sandbox-vm"
+          sudo /usr/local/bin/live-state-systemd.sh --packages "$PWD" "$PWD" 2>&1 | tee sandbox-mac.out
+
+      # The sandbox/MAC suite runs as standalone scripts under the sudoers
+      # wrapper, not through `meson test`, and the build tree lives inside a
+      # temporary $WORK/source that cleanup removes. There is no testlog.json:
+      # check the "mac-test: ok (...)" line that mac_test_vm.sh prints on
+      # success (with apparmor=/selinux= 1 or 0) in the tee'd output instead;
+      # a SKIP (script never reaching that line) or an unenforced LSM is not
+      # a pass.
+      - name: Anti-SKIP gate and emit mac-result.json
+        shell: bash
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          import json
+          import re
+          import shutil
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          def run_quiet(args):
+              try:
+                  return subprocess.run(
+                      args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                      timeout=10,
+                  ).returncode == 0
+              except (OSError, subprocess.SubprocessError):
+                  return False
+
+          def enforced_lsm():
+              if shutil.which("getenforce"):
+                  try:
+                      out = subprocess.run(
+                          ["getenforce"], capture_output=True, text=True,
+                          timeout=10,
+                      ).stdout.strip()
+                      if out == "Enforcing":
+                          return "selinux"
+                  except (OSError, subprocess.SubprocessError):
+                      pass
+              if shutil.which("aa-status") and run_quiet(["aa-status", "--enabled"]):
+                  return "apparmor"
+              return "none"
+
+          mac = enforced_lsm()
+          enforced = mac != "none"
+
+          out = Path("sandbox-mac.out")
+          text = out.read_text(encoding="utf-8", errors="replace") if out.is_file() else ""
+
+          # mac_test_vm.sh's sole success marker is exactly:
+          #   echo "mac-test: ok (apparmor=$APPARMOR_TESTED selinux=$SELINUX_TESTED)"
+          # with 1 meaning that LSM was actually exercised/enforcing. Parse the
+          # values from that line only - the SKIP advice line also mentions
+          # "apparmor=1 security=apparmor" and must not be mistaken for a pass.
+          ok_lines = [
+              line for line in text.splitlines()
+              if re.search(r"\bmac-test:\s*ok\b", line)
+          ]
+          apparmor_ok = any(re.search(r"\bapparmor=1\b", line) for line in ok_lines)
+          selinux_ok = any(re.search(r"\bselinux=1\b", line) for line in ok_lines)
+          tests_ok = bool(ok_lines) and (apparmor_ok or selinux_ok)
+
+          document = {
+              "mac": mac,
+              "enforced": enforced,
+              "tests_ok": tests_ok,
+              "ok": bool(enforced and tests_ok),
+          }
+          Path("mac-result.json").write_text(
+              json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+          )
+          print(json.dumps(document, sort_keys=True))
+
+          if not ok_lines:
+              print("ERROR: no 'mac-test: ok' marker in %s (MAC/sandbox tests did not run)"
+                    % (out if out.is_file() else "sandbox-mac.out (missing)"),
+                    file=sys.stderr)
+              sys.exit(1)
+          if not tests_ok:
+              print("ERROR: MAC test did not exercise an enforcing LSM "
+                    "(expected apparmor=1 or selinux=1 on the 'mac-test: ok' line)",
+                    file=sys.stderr)
+              sys.exit(1)
+          if not enforced:
+              print("ERROR: no enforcing AppArmor/SELinux LSM on this VM", file=sys.stderr)
+              sys.exit(1)
+          PY
+
+      - name: Upload MAC result
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mac-result-slow
+          path: |
+            mac-result.json
+            sandbox-mac.out
+          if-no-files-found: warn
+          retention-days: 7
+
+  pam-latency:
+    name: PAM latency (rootful, trusted-only)
+    # Defense-in-depth fork + dispatch guard: this workflow has no pull_request
+    # trigger, but a reusable-workflow call could still carry a fork ref onto
+    # this trusted self-hosted runner. Pin dispatch/workflow_call to main.
+    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    environment: trusted-only
+    runs-on: [self-hosted, linux, x64, trusted-only]
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Configure
+        run: |
+          set -eo pipefail
+          rm -rf build-pam
+          meson setup build-pam -Dtests=true
+
+      - name: Build
+        run: ninja -C build-pam
+
+      # The script is the PAM-stack check (1000 open/close iterations,
+      # p50 < 50ms / p99 < 500ms, musl 400-byte utmpx, wtmp rotation).
+      #
+      # pam_rootful_alpine.sh assumes an Alpine/musl host (it rewrites
+      # /etc/pam.d, checks the BusyBox `last` utmpx layout and needs root).
+      # The trusted-only runner is rootful but not provisioned as Alpine, so
+      # the check cannot run here. Detect that explicitly: on an unprepared
+      # runner the step is SKIPPED with a visible warning and the result below
+      # records ok=false (no latency evidence) rather than a silent pass.
+      - name: Detect Alpine/musl PAM capacity
+        id: pam-capacity
+        shell: bash
+        run: |
+          set -eo pipefail
+          if [ -f /etc/alpine-release ] && [ -x tests/integration/pam_rootful_alpine.sh ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::pam_rootful_alpine.sh needs an Alpine/musl rootful host; this runner is not Alpine - PAM latency did not run (ok=false) on this runner"
+          fi
+
+      - name: PAM latency (pam_rootful_alpine.sh)
+        if: steps.pam-capacity.outputs.available == 'true'
+        shell: bash
+        env:
+          SESSD_PAM_LATENCY: "1"
+        run: |
+          set -eo pipefail
+          ./tests/integration/pam_rootful_alpine.sh "$PWD/build-pam" 2>&1 | tee pam-latency.out
+
+      # Meson reports exit 77 as SKIP and still exits 0, so parse
+      # build-pam/meson-logs/testlog.json when present and reject a SKIPped
+      # pam-latency case. The latency evidence is the standalone script's own
+      # output (pam-latency.out); a missing run is recorded as ok=false and
+      # never treated as a pass.
+      - name: Anti-SKIP gate and emit pam-latency.json
+        shell: bash
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          import json
+          import re
+          import sys
+          from pathlib import Path
+
+          text = ""
+          out = Path("pam-latency.out")
+          if out.is_file():
+              text = out.read_text(encoding="utf-8", errors="replace")
+
+          skip_results = []
+          log = Path("build-pam/meson-logs/testlog.json")
+          if log.is_file():
+              for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+                  line = line.strip()
+                  if not line:
+                      continue
+                  try:
+                      entry = json.loads(line)
+                  except ValueError:
+                      continue
+                  if "pam-latency" in entry.get("name", ""):
+                      skip_results.append(entry.get("result"))
+          not_ok = [result for result in skip_results if result != "OK"]
+
+          values = {}
+          for match in re.finditer(
+              r"^(open_p50_us|open_p99_us|failures)=(\d+)$", text, re.MULTILINE
+          ):
+              values[match.group(1)] = int(match.group(2))
+
+          ran = "all checks passed" in text
+          p50_us = values.get("open_p50_us")
+          p99_us = values.get("open_p99_us")
+          failures = values.get("failures")
+
+          ok = bool(
+              ran
+              and not not_ok
+              and failures == 0
+              and p50_us is not None and p50_us < 50_000
+              and p99_us is not None and p99_us < 500_000
+          )
+          document = {
+              "p50_ms": round(p50_us / 1000.0, 3) if p50_us is not None else None,
+              "p99_ms": round(p99_us / 1000.0, 3) if p99_us is not None else None,
+              "ok": ok,
+          }
+          Path("pam-latency.json").write_text(
+              json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+          )
+          print(json.dumps(document, sort_keys=True))
+
+          if not_ok:
+              print("ERROR: pam-latency SKIP is not PASS: %s" % not_ok, file=sys.stderr)
+              sys.exit(1)
+          if ran and not ok:
+              print("ERROR: pam-latency target not met (p50 < 50ms, p99 < 500ms, failures=0)",
+                    file=sys.stderr)
+              sys.exit(1)
+          if not ran:
+              # No Alpine/musl runner here: there is no latency evidence, so
+              # the gate must not be green. Provision an Alpine rootful runner.
+              print("ERROR: pam-latency did not run; no Alpine rootful runner "
+                    "provided latency evidence", file=sys.stderr)
+              sys.exit(1)
+          PY
+
+      - name: Upload PAM latency result
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pam-latency-result-slow
+          path: |
+            pam-latency.json
+            pam-latency.out
+          if-no-files-found: warn
+          retention-days: 7
+
+  containerized-sessd:
+    name: Containerized sessd (systemd VM)
+    # Defense-in-depth fork + dispatch guard (see live-systemd-vm): this VM is
+    # trusted, single-capacity and shares the sessd-vm concurrency group.
+    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    environment: vm
+    runs-on: [self-hosted, linux, x64, systemd-vm]
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Configure
+        run: |
+          set -eo pipefail
+          rm -rf build-vm
+          meson setup build-vm -Dtests=true
+
+      - name: Build
+        run: ninja -C build-vm
+
+      # --containerized is a mode of the sudoers wrapper implemented in
+      # tests/integration/live-state-systemd.sh ("--containerized" ->
+      # run_containerized -> sessd_containerized.sh). It runs sessd in rootful
+      # Podman with --pid=host --network=host and checks the private-PID
+      # warning in a second container.
+      - name: Containerized sessd and host-PID close
+        shell: bash
+        run: |
+          set -eo pipefail
+          sudo /usr/local/bin/live-state-systemd.sh --containerized "$PWD/build-vm" "$PWD" 2>&1 | tee containerized.out
+
+      # Record the three observable contract properties and the pass flag. A
+      # SKIP (script never reaching "all checks passed") is not a pass.
+      - name: Anti-SKIP gate and emit containerized-result.json
+        shell: bash
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          text = ""
+          out = Path("containerized.out")
+          if out.is_file():
+              text = out.read_text(encoding="utf-8", errors="replace")
+
+          source = ""
+          script = Path("tests/integration/sessd_containerized.sh")
+          if script.is_file():
+              source = script.read_text(encoding="utf-8", errors="replace")
+
+          ran = "all checks passed" in text
+          pid_host = "--pid=host session closed" in text
+          private_pid_warning = "private PID namespace warning present" in text
+          # The host container is the one started with both flags; assert it
+          # from the harness source so network_host is not inferred from a SKIP.
+          network_host = '"--pid=host" "--network=host"' in source
+          ok = bool(ran and pid_host and network_host and private_pid_warning)
+
+          document = {
+              "pid_host": pid_host,
+              "network_host": network_host,
+              "private_pid_warning": private_pid_warning,
+              "ok": ok,
+          }
+          Path("containerized-result.json").write_text(
+              json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+          )
+          print(json.dumps(document, sort_keys=True))
+
+          if not ran:
+              print("ERROR: containerized sessd script did not complete (SKIP is not PASS)",
+                    file=sys.stderr)
+              sys.exit(1)
+          if not ok:
+              print("ERROR: containerized sessd contract incomplete: %s" % document,
+                    file=sys.stderr)
+              sys.exit(1)
+          PY
+
+      - name: Upload containerized result
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: containerized-result-slow
+          path: |
+            containerized-result.json
+            containerized.out
+          if-no-files-found: warn
+          retention-days: 7

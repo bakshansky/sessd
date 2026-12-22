@@ -1,0 +1,599 @@
+{
+  "_spdx": "MIT OR Apache-2.0",
+  "files": {
+    "clients/client_args.c": {
+      "branch_percent": 85.96,
+      "branches_covered": 98,
+      "branches_valid": 114,
+      "line_percent": 98.86,
+      "lines_covered": 174,
+      "lines_valid": 176
+    },
+    "clients/client_common.c": {
+      "branch_percent": 77.11,
+      "branches_covered": 310,
+      "branches_valid": 402,
+      "line_percent": 97.73,
+      "lines_covered": 430,
+      "lines_valid": 440
+    },
+    "clients/last2.c": {
+      "branch_percent": 72.22,
+      "branches_covered": 234,
+      "branches_valid": 324,
+      "line_percent": 86.5,
+      "lines_covered": 410,
+      "lines_valid": 474
+    },
+    "clients/lastb2.c": {
+      "branch_percent": 55.22,
+      "branches_covered": 148,
+      "branches_valid": 268,
+      "line_percent": 76.39,
+      "lines_covered": 330,
+      "lines_valid": 432
+    },
+    "clients/lastlog2.c": {
+      "branch_percent": 79.41,
+      "branches_covered": 54,
+      "branches_valid": 68,
+      "line_percent": 95.31,
+      "lines_covered": 122,
+      "lines_valid": 128
+    },
+    "clients/who2.c": {
+      "branch_percent": 76.19,
+      "branches_covered": 64,
+      "branches_valid": 84,
+      "line_percent": 92.13,
+      "lines_covered": 164,
+      "lines_valid": 178
+    },
+    "src/cli.c": {
+      "branch_percent": 100.0,
+      "branches_covered": 60,
+      "branches_valid": 60,
+      "line_percent": 100.0,
+      "lines_covered": 96,
+      "lines_valid": 96
+    },
+    "src/config.c": {
+      "branch_percent": 99.28,
+      "branches_covered": 276,
+      "branches_valid": 278,
+      "line_percent": 100.0,
+      "lines_covered": 356,
+      "lines_valid": 356
+    },
+    "src/daemon.c": {
+      "branch_percent": 45.49,
+      "branches_covered": 222,
+      "branches_valid": 488,
+      "line_percent": 68.17,
+      "lines_covered": 544,
+      "lines_valid": 798
+    },
+    "src/db.c": {
+      "branch_percent": 93.66,
+      "branches_covered": 1182,
+      "branches_valid": 1262,
+      "line_percent": 98.45,
+      "lines_covered": 2034,
+      "lines_valid": 2066
+    },
+    "src/db_migrate.c": {
+      "branch_percent": 96.3,
+      "branches_covered": 104,
+      "branches_valid": 108,
+      "line_percent": 100.0,
+      "lines_covered": 214,
+      "lines_valid": 214
+    },
+    "src/live_state.c": {
+      "branch_percent": 72.55,
+      "branches_covered": 296,
+      "branches_valid": 408,
+      "line_percent": 94.38,
+      "lines_covered": 470,
+      "lines_valid": 498
+    },
+    "src/log.c": {
+      "branch_percent": 59.52,
+      "branches_covered": 100,
+      "branches_valid": 168,
+      "line_percent": 75.7,
+      "lines_covered": 352,
+      "lines_valid": 465
+    },
+    "src/main.c": {
+      "branch_percent": 51.01,
+      "branches_covered": 252,
+      "branches_valid": 494,
+      "line_percent": 69.23,
+      "lines_covered": 603,
+      "lines_valid": 871
+    },
+    "src/maintenance.c": {
+      "branch_percent": 76.92,
+      "branches_covered": 40,
+      "branches_valid": 52,
+      "line_percent": 100.0,
+      "lines_covered": 72,
+      "lines_valid": 72
+    },
+    "src/pam/pam_sessd.c": {
+      "branch_percent": 71.8,
+      "branches_covered": 494,
+      "branches_valid": 688,
+      "line_percent": 92.39,
+      "lines_covered": 826,
+      "lines_valid": 894
+    },
+    "src/pam/proc_identity.c": {
+      "branch_percent": 81.49,
+      "branches_covered": 339,
+      "branches_valid": 416,
+      "line_percent": 94.81,
+      "lines_covered": 438,
+      "lines_valid": 462
+    },
+    "src/pam/spool.c": {
+      "branch_percent": 70.95,
+      "branches_covered": 674,
+      "branches_valid": 950,
+      "line_percent": 86.41,
+      "lines_covered": 1068,
+      "lines_valid": 1236
+    },
+    "src/pam/varlink_client.c": {
+      "branch_percent": 50.0,
+      "branches_covered": 2,
+      "branches_valid": 4,
+      "line_percent": 80.0,
+      "lines_covered": 8,
+      "lines_valid": 10
+    },
+    "src/pid_monitor.c": {
+      "branch_percent": 69.92,
+      "branches_covered": 330,
+      "branches_valid": 472,
+      "line_percent": 88.2,
+      "lines_covered": 628,
+      "lines_valid": 712
+    },
+    "src/session.c": {
+      "branch_percent": 70.9,
+      "branches_covered": 268,
+      "branches_valid": 378,
+      "line_percent": 94.7,
+      "lines_covered": 500,
+      "lines_valid": 528
+    },
+    "src/shadow.c": {
+      "branch_percent": 69.11,
+      "branches_covered": 170,
+      "branches_valid": 246,
+      "line_percent": 87.65,
+      "lines_covered": 298,
+      "lines_valid": 340
+    },
+    "src/spool_replay.c": {
+      "branch_percent": 62.5,
+      "branches_covered": 50,
+      "branches_valid": 80,
+      "line_percent": 94.05,
+      "lines_covered": 158,
+      "lines_valid": 168
+    },
+    "src/util_string.c": {
+      "branch_percent": 91.67,
+      "branches_covered": 88,
+      "branches_valid": 96,
+      "line_percent": 96.69,
+      "lines_covered": 117,
+      "lines_valid": 121
+    },
+    "src/util_time.c": {
+      "branch_percent": 100.0,
+      "branches_covered": 16,
+      "branches_valid": 16,
+      "line_percent": 100.0,
+      "lines_covered": 28,
+      "lines_valid": 28
+    },
+    "src/util_uuid.c": {
+      "branch_percent": 78.48,
+      "branches_covered": 124,
+      "branches_valid": 158,
+      "line_percent": 96.91,
+      "lines_covered": 376,
+      "lines_valid": 388
+    },
+    "src/util_wtmp.c": {
+      "branch_percent": 96.71,
+      "branches_covered": 294,
+      "branches_valid": 304,
+      "line_percent": 99.22,
+      "lines_covered": 510,
+      "lines_valid": 514
+    },
+    "src/varlink/varlink_dispatch.c": {
+      "branch_percent": 65.04,
+      "branches_covered": 735,
+      "branches_valid": 1130,
+      "line_percent": 78.44,
+      "lines_covered": 1324,
+      "lines_valid": 1688
+    },
+    "src/varlink/varlink_server.c": {
+      "branch_percent": 74.84,
+      "branches_covered": 464,
+      "branches_valid": 620,
+      "line_percent": 87.3,
+      "lines_covered": 866,
+      "lines_valid": 992
+    },
+    "src/varlink_call.c": {
+      "branch_percent": 66.44,
+      "branches_covered": 194,
+      "branches_valid": 292,
+      "line_percent": 81.86,
+      "lines_covered": 352,
+      "lines_valid": 430
+    },
+    "tests/integration/pam_harness.c": {
+      "branch_percent": 0.0,
+      "branches_covered": 0,
+      "branches_valid": 84,
+      "line_percent": 0.0,
+      "lines_covered": 0,
+      "lines_valid": 136
+    },
+    "tests/integration/pam_latency.c": {
+      "branch_percent": 0.0,
+      "branches_covered": 0,
+      "branches_valid": 64,
+      "line_percent": 0.0,
+      "lines_covered": 0,
+      "lines_valid": 149
+    },
+    "tests/integration/test_pid_monitor_netlink.c": {
+      "branch_percent": 10.71,
+      "branches_covered": 6,
+      "branches_valid": 56,
+      "line_percent": 36.36,
+      "lines_covered": 48,
+      "lines_valid": 132
+    },
+    "tests/unit/harness.h": {
+      "branch_percent": 70.0,
+      "branches_covered": 14,
+      "branches_valid": 20,
+      "line_percent": 94.64,
+      "lines_covered": 53,
+      "lines_valid": 56
+    },
+    "tests/unit/harness_probe.c": {
+      "branch_percent": 70.0,
+      "branches_covered": 28,
+      "branches_valid": 40,
+      "line_percent": 81.03,
+      "lines_covered": 94,
+      "lines_valid": 116
+    },
+    "tests/unit/test_cleanup_property.c": {
+      "branch_percent": 0.0,
+      "branches_covered": 0,
+      "branches_valid": 304,
+      "line_percent": 0.0,
+      "lines_covered": 0,
+      "lines_valid": 625
+    },
+    "tests/unit/test_cli.c": {
+      "branch_percent": 50.66,
+      "branches_covered": 230,
+      "branches_valid": 454,
+      "line_percent": 100.0,
+      "lines_covered": 423,
+      "lines_valid": 423
+    },
+    "tests/unit/test_client_common.c": {
+      "branch_percent": 47.37,
+      "branches_covered": 180,
+      "branches_valid": 380,
+      "line_percent": 91.36,
+      "lines_covered": 444,
+      "lines_valid": 486
+    },
+    "tests/unit/test_client_timestamp.c": {
+      "branch_percent": 50.0,
+      "branches_covered": 102,
+      "branches_valid": 204,
+      "line_percent": 100.0,
+      "lines_covered": 110,
+      "lines_valid": 110
+    },
+    "tests/unit/test_config.c": {
+      "branch_percent": 51.02,
+      "branches_covered": 500,
+      "branches_valid": 980,
+      "line_percent": 91.68,
+      "lines_covered": 860,
+      "lines_valid": 938
+    },
+    "tests/unit/test_config_property.c": {
+      "branch_percent": 60.0,
+      "branches_covered": 360,
+      "branches_valid": 600,
+      "line_percent": 93.1,
+      "lines_covered": 688,
+      "lines_valid": 739
+    },
+    "tests/unit/test_container_identity_property.c": {
+      "branch_percent": 64.91,
+      "branches_covered": 296,
+      "branches_valid": 456,
+      "line_percent": 98.3,
+      "lines_covered": 692,
+      "lines_valid": 704
+    },
+    "tests/unit/test_daemon_detach.c": {
+      "branch_percent": 41.3,
+      "branches_covered": 38,
+      "branches_valid": 92,
+      "line_percent": 52.56,
+      "lines_covered": 82,
+      "lines_valid": 156
+    },
+    "tests/unit/test_daemon_run.c": {
+      "branch_percent": 49.83,
+      "branches_covered": 570,
+      "branches_valid": 1144,
+      "line_percent": 91.68,
+      "lines_covered": 1278,
+      "lines_valid": 1394
+    },
+    "tests/unit/test_db.c": {
+      "branch_percent": 51.73,
+      "branches_covered": 2668,
+      "branches_valid": 5158,
+      "line_percent": 99.92,
+      "lines_covered": 4808,
+      "lines_valid": 4812
+    },
+    "tests/unit/test_db_fault_sweep.c": {
+      "branch_percent": 64.29,
+      "branches_covered": 108,
+      "branches_valid": 168,
+      "line_percent": 82.4,
+      "lines_covered": 281,
+      "lines_valid": 341
+    },
+    "tests/unit/test_degraded_axioms.c": {
+      "branch_percent": 43.19,
+      "branches_covered": 184,
+      "branches_valid": 426,
+      "line_percent": 75.15,
+      "lines_covered": 490,
+      "lines_valid": 652
+    },
+    "tests/unit/test_dispatch.c": {
+      "branch_percent": 51.26,
+      "branches_covered": 568,
+      "branches_valid": 1108,
+      "line_percent": 99.76,
+      "lines_covered": 1640,
+      "lines_valid": 1644
+    },
+    "tests/unit/test_live_state.c": {
+      "branch_percent": 56.29,
+      "branches_covered": 340,
+      "branches_valid": 604,
+      "line_percent": 99.14,
+      "lines_covered": 809,
+      "lines_valid": 816
+    },
+    "tests/unit/test_live_state_dedup.c": {
+      "branch_percent": 44.44,
+      "branches_covered": 256,
+      "branches_valid": 576,
+      "line_percent": 86.28,
+      "lines_covered": 717,
+      "lines_valid": 831
+    },
+    "tests/unit/test_log.c": {
+      "branch_percent": 53.17,
+      "branches_covered": 134,
+      "branches_valid": 252,
+      "line_percent": 92.21,
+      "lines_covered": 284,
+      "lines_valid": 308
+    },
+    "tests/unit/test_main.c": {
+      "branch_percent": 39.41,
+      "branches_covered": 186,
+      "branches_valid": 472,
+      "line_percent": 79.14,
+      "lines_covered": 387,
+      "lines_valid": 489
+    },
+    "tests/unit/test_main_helpers.c": {
+      "branch_percent": 43.1,
+      "branches_covered": 50,
+      "branches_valid": 116,
+      "line_percent": 94.64,
+      "lines_covered": 106,
+      "lines_valid": 112
+    },
+    "tests/unit/test_main_lifecycle.c": {
+      "branch_percent": 63.64,
+      "branches_covered": 28,
+      "branches_valid": 44,
+      "line_percent": 90.0,
+      "lines_covered": 72,
+      "lines_valid": 80
+    },
+    "tests/unit/test_maintenance.c": {
+      "branch_percent": 51.22,
+      "branches_covered": 168,
+      "branches_valid": 328,
+      "line_percent": 100.0,
+      "lines_covered": 320,
+      "lines_valid": 320
+    },
+    "tests/unit/test_pam.c": {
+      "branch_percent": 48.59,
+      "branches_covered": 1102,
+      "branches_valid": 2268,
+      "line_percent": 87.15,
+      "lines_covered": 2781,
+      "lines_valid": 3191
+    },
+    "tests/unit/test_pam_contract_property.c": {
+      "branch_percent": 57.21,
+      "branches_covered": 627,
+      "branches_valid": 1096,
+      "line_percent": 95.65,
+      "lines_covered": 1538,
+      "lines_valid": 1608
+    },
+    "tests/unit/test_pam_stack.c": {
+      "branch_percent": 59.26,
+      "branches_covered": 64,
+      "branches_valid": 108,
+      "line_percent": 91.03,
+      "lines_covered": 142,
+      "lines_valid": 156
+    },
+    "tests/unit/test_pid_monitor.c": {
+      "branch_percent": 51.87,
+      "branches_covered": 278,
+      "branches_valid": 536,
+      "line_percent": 100.0,
+      "lines_covered": 633,
+      "lines_valid": 633
+    },
+    "tests/unit/test_session.c": {
+      "branch_percent": 50.58,
+      "branches_covered": 348,
+      "branches_valid": 688,
+      "line_percent": 100.0,
+      "lines_covered": 627,
+      "lines_valid": 627
+    },
+    "tests/unit/test_session_sm.c": {
+      "branch_percent": 62.32,
+      "branches_covered": 344,
+      "branches_valid": 552,
+      "line_percent": 99.29,
+      "lines_covered": 558,
+      "lines_valid": 562
+    },
+    "tests/unit/test_shadow.c": {
+      "branch_percent": 51.23,
+      "branches_covered": 250,
+      "branches_valid": 488,
+      "line_percent": 98.08,
+      "lines_covered": 512,
+      "lines_valid": 522
+    },
+    "tests/unit/test_signal_races.c": {
+      "branch_percent": 41.3,
+      "branches_covered": 266,
+      "branches_valid": 644,
+      "line_percent": 63.2,
+      "lines_covered": 651,
+      "lines_valid": 1030
+    },
+    "tests/unit/test_spool_replay.c": {
+      "branch_percent": 53.82,
+      "branches_covered": 620,
+      "branches_valid": 1152,
+      "line_percent": 96.49,
+      "lines_covered": 1210,
+      "lines_valid": 1254
+    },
+    "tests/unit/test_time_skew.c": {
+      "branch_percent": 51.97,
+      "branches_covered": 211,
+      "branches_valid": 406,
+      "line_percent": 92.49,
+      "lines_covered": 591,
+      "lines_valid": 639
+    },
+    "tests/unit/test_toctou_paths.c": {
+      "branch_percent": 49.6,
+      "branches_covered": 374,
+      "branches_valid": 754,
+      "line_percent": 78.28,
+      "lines_covered": 710,
+      "lines_valid": 907
+    },
+    "tests/unit/test_util.c": {
+      "branch_percent": 56.17,
+      "branches_covered": 182,
+      "branches_valid": 324,
+      "line_percent": 98.64,
+      "lines_covered": 290,
+      "lines_valid": 294
+    },
+    "tests/unit/test_util_wtmp.c": {
+      "branch_percent": 52.0,
+      "branches_covered": 546,
+      "branches_valid": 1050,
+      "line_percent": 97.87,
+      "lines_covered": 1284,
+      "lines_valid": 1312
+    },
+    "tests/unit/test_varlink.c": {
+      "branch_percent": 44.32,
+      "branches_covered": 734,
+      "branches_valid": 1656,
+      "line_percent": 79.71,
+      "lines_covered": 1846,
+      "lines_valid": 2316
+    },
+    "tests/unit/test_varlink_frame_sm.c": {
+      "branch_percent": 60.19,
+      "branches_covered": 390,
+      "branches_valid": 648,
+      "line_percent": 92.17,
+      "lines_covered": 824,
+      "lines_valid": 894
+    },
+    "tests/unit/test_wtmp_property.c": {
+      "branch_percent": 60.29,
+      "branches_covered": 246,
+      "branches_valid": 408,
+      "line_percent": 98.02,
+      "lines_covered": 692,
+      "lines_valid": 706
+    },
+    "tools/sessd-inspect.c": {
+      "branch_percent": 73.53,
+      "branches_covered": 150,
+      "branches_valid": 204,
+      "line_percent": 90.95,
+      "lines_covered": 442,
+      "lines_valid": 486
+    },
+    "tools/sessd-migrate.c": {
+      "branch_percent": 75.47,
+      "branches_covered": 566,
+      "branches_valid": 750,
+      "line_percent": 89.02,
+      "lines_covered": 1200,
+      "lines_valid": 1348
+    },
+    "tools/tool_common.c": {
+      "branch_percent": 0.0,
+      "branches_covered": 0,
+      "branches_valid": 0,
+      "line_percent": 100.0,
+      "lines_covered": 42,
+      "lines_valid": 42
+    }
+  },
+  "generator": "check_coverage_ratchet.py",
+  "schema_version": 1
+}

@@ -19,6 +19,10 @@ case "${1:-}" in
 		MODE=coverage
 		shift
 		;;
+	--systemd-privileges)
+		MODE=systemd-privileges
+		shift
+		;;
 	--containerized)
 		MODE=containerized
 		shift
@@ -73,7 +77,7 @@ case "${1:-}" in
 		;;
 esac
 
-BUILD=${1:?usage: live-state-systemd.sh [--chaos|--coverage|--containerized|--packages|--rpm|--arch|--alpine|--void|--gentoo|--slackware|--slackware-build|--slackware-install|--aarch64-system|--aarch64-cross|--aarch64-abi] BUILD_DIR [REPO_DIR]}
+BUILD=${1:?usage: live-state-systemd.sh [--chaos|--coverage|--systemd-privileges|--containerized|--packages|--rpm|--arch|--alpine|--void|--gentoo|--slackware|--slackware-build|--slackware-install|--aarch64-system|--aarch64-cross|--aarch64-abi] BUILD_DIR [REPO_DIR]}
 ROOT=${2:-$(pwd)}
 TEST_USER=sessdtest
 BACKUP=$(mktemp /tmp/sessd-pam-su.XXXXXX)
@@ -116,6 +120,10 @@ run_coverage() {
 		--xml -o "$BUILD/coverage-vm-live-state.xml" \
 		--fail-under-line 85 "$BUILD"
 	gcovr --root "$ROOT" --filter '.*live_state_systemd\.c$' "$BUILD"
+}
+
+run_systemd_privileges() {
+	meson test -C "$BUILD" systemd-privileges --print-errorlogs
 }
 
 run_containerized() {
@@ -177,6 +185,9 @@ case "$MODE" in
 		;;
 	coverage|both)
 		run_coverage
+		;;
+	systemd-privileges)
+		run_systemd_privileges
 		;;
 	containerized)
 		run_containerized

@@ -70,9 +70,9 @@ test_main_lifecycle = executable(
 	],
 )
 
-#TSan cannot follow daemon_detach's double-fork/setsid reliably. The
-#event - loop tests below must always run under TSan: they are the only guard
-#for the threads that step 2 adds to daemon_run.
+# TSan cannot follow daemon_detach's double-fork/setsid reliably. The
+# event-loop tests below must always run under TSan: they are the only guard
+# for the threads added to daemon_run.
 if not get_option('b_sanitize').contains('thread')
 	test_daemon_detach = executable(
 		'test-daemon-detach',
@@ -199,6 +199,172 @@ test_session = executable(
 
 test('session', test_session, suite: 'unit')
 
+# Property / state-machine / fault-injection tests. Each target is isolated:
+# linker --wrap flags are target-level, so two harnesses that wrap the same
+# symbol never share an executable.
+test_session_sm = executable(
+	'test-session-sm',
+	'test_session_sm.c',
+	include_directories: [sessd_source_inc, sessd_build_inc, include_directories('../../src')],
+	link_with: [sessd_daemon, sessd_core],
+	dependencies: sessd_daemon_deps,
+)
+test('session-sm', test_session_sm, suite: 'unit')
+
+test_db_fault_sweep = executable(
+	'test-db-fault-sweep',
+	'test_db_fault_sweep.c',
+	include_directories: [sessd_source_inc, sessd_build_inc, include_directories('../../src')],
+	link_with: [sessd_daemon, sessd_core],
+	dependencies: sessd_daemon_deps,
+	link_args: [
+		'-Wl,--wrap=sqlite3_prepare_v2',
+		'-Wl,--wrap=sqlite3_bind_text',
+		'-Wl,--wrap=sqlite3_bind_int',
+		'-Wl,--wrap=sqlite3_bind_int64',
+		'-Wl,--wrap=sqlite3_bind_null',
+		'-Wl,--wrap=sqlite3_step',
+		'-Wl,--wrap=sqlite3_exec',
+	],
+)
+test('db-fault-sweep', test_db_fault_sweep, suite: 'unit')
+
+test_degraded_axioms = executable(
+	'test-degraded-axioms',
+	'test_degraded_axioms.c',
+	include_directories: [sessd_source_inc, sessd_build_inc, include_directories('../../src/varlink')],
+	link_with: [sessd_daemon, sessd_core],
+	dependencies: sessd_daemon_deps,
+	link_args: ['-Wl,--wrap=sqlite3_step'],
+)
+test('degraded-axioms', test_degraded_axioms, suite: 'unit', should_fail: true)
+
+test_config_property = executable(
+	'test-config-property',
+	'test_config_property.c',
+	include_directories: [sessd_source_inc, sessd_build_inc],
+	link_with: sessd_core,
+	dependencies: audit_link_deps,
+)
+test('config-property', test_config_property, suite: 'unit')
+
+test_time_skew = executable(
+	'test-time-skew',
+	'test_time_skew.c',
+	include_directories: [sessd_source_inc, sessd_build_inc, include_directories('../../src')],
+	link_with: [sessd_daemon, sessd_core, sessd_wtmp, sessd_varlink_client],
+	dependencies: sessd_daemon_deps + audit_link_deps,
+	link_args: ['-Wl,--wrap=clock_gettime'],
+)
+test('time-skew', test_time_skew, suite: 'unit')
+
+test_toctou_paths = executable(
+	'test-toctou-paths',
+	'test_toctou_paths.c',
+	include_directories: [sessd_source_inc, sessd_build_inc, include_directories('../../src')],
+	link_with: [sessd_daemon, sessd_core],
+	dependencies: sessd_daemon_deps,
+	link_args: [
+		'-Wl,--wrap=open',
+		'-Wl,--wrap=open64',
+		'-Wl,--wrap=__open_2',
+		'-Wl,--wrap=__open64_2',
+		'-Wl,--wrap=lstat',
+		'-Wl,--wrap=lstat64',
+		'-Wl,--wrap=chmod',
+		'-Wl,--wrap=bind',
+		'-Wl,--wrap=link',
+	],
+)
+test('toctou-paths', test_toctou_paths, suite: 'unit', should_fail: true)
+
+test_signal_races = executable(
+	'test-signal-races',
+	'test_signal_races.c',
+	include_directories: [sessd_source_inc, sessd_build_inc, include_directories('../../src')],
+	link_with: [sessd_daemon, sessd_core, sessd_varlink_client],
+	dependencies: sessd_daemon_deps + audit_link_deps,
+	link_args: [
+		'-Wl,--wrap=pipe',
+		'-Wl,--wrap=poll',
+		'-Wl,--wrap=__poll_chk',
+		'-Wl,--wrap=read',
+		'-Wl,--wrap=__read_chk',
+		'-Wl,--wrap=malloc',
+		'-Wl,--wrap=strsignal',
+		'-Wl,--wrap=sessd_log_info',
+		'-Wl,--wrap=sessd_shadow_inotify_fd',
+		'-Wl,--wrap=sessd_shadow_process_events',
+	],
+)
+test('signal-races', test_signal_races, suite: 'unit', should_fail: true)
+
+test_varlink_frame_sm = executable(
+	'test-varlink-frame-sm',
+	'test_varlink_frame_sm.c',
+	include_directories: [sessd_source_inc, sessd_build_inc],
+	link_with: [sessd_daemon, sessd_core, sessd_varlink_client],
+	dependencies: sessd_daemon_deps,
+)
+test('varlink-frame-sm', test_varlink_frame_sm, suite: 'unit')
+
+test_live_state_dedup = executable(
+	'test-live-state-dedup',
+	'test_live_state_dedup.c',
+	include_directories: [sessd_source_inc, sessd_build_inc],
+	link_with: [sessd_daemon, sessd_core],
+	dependencies: sessd_daemon_deps,
+)
+test('live-state-dedup', test_live_state_dedup, suite: 'unit', should_fail: true)
+
+test_wtmp_property = executable(
+	'test-wtmp-property',
+	'test_wtmp_property.c',
+	include_directories: [sessd_source_inc, sessd_build_inc],
+	link_with: sessd_wtmp,
+)
+test('wtmp-property', test_wtmp_property, suite: 'unit')
+
+test_container_identity_property = executable(
+	'test-container-identity-property',
+	['test_container_identity_property.c', '../../src/pam/proc_identity.c'],
+	include_directories: [sessd_source_inc, sessd_build_inc, include_directories('../../src/pam')],
+	link_with: sessd_core,
+	dependencies: audit_link_deps,
+)
+test('container-identity-property', test_container_identity_property, suite: 'unit', should_fail: true)
+
+test_cleanup_property = executable(
+	'test-cleanup-property',
+	'test_cleanup_property.c',
+	include_directories: [sessd_source_inc, sessd_build_inc, include_directories('../../src')],
+	link_with: [sessd_daemon, sessd_core, sessd_varlink_client],
+	dependencies: sessd_daemon_deps,
+	link_args: [
+		'-Wl,--wrap=malloc',
+		'-Wl,--wrap=calloc',
+		'-Wl,--wrap=realloc',
+		'-Wl,--wrap=free',
+		'-Wl,--wrap=open',
+		'-Wl,--wrap=open64',
+		'-Wl,--wrap=close',
+		'-Wl,--wrap=fopen',
+		'-Wl,--wrap=fopen64',
+		'-Wl,--wrap=fclose',
+		'-Wl,--wrap=socket',
+		'-Wl,--wrap=sqlite3_prepare_v2',
+		'-Wl,--wrap=sqlite3_finalize',
+		'-Wl,--wrap=json_array',
+		'-Wl,--wrap=json_object',
+		'-Wl,--wrap=json_integer',
+		'-Wl,--wrap=json_string',
+		'-Wl,--wrap=json_pack',
+		'-Wl,--wrap=json_loads',
+		'-Wl,--wrap=json_delete',
+	],
+)
+test('cleanup-property', test_cleanup_property, suite: 'unit')
+
 test_util_million = executable(
 	'test-util-million',
 	'test_util.c',
@@ -277,6 +443,32 @@ if pam_usable
 	)
 
 	test('pam', test_pam, suite: 'unit')
+
+	# PAM contract/property suite (authfail, logout ID truth
+	# table, spool tri-state, PID provenance, replay budget, RUSER log
+	# injection). Own wrap set -> isolated executable.
+	test_pam_contract_property = executable(
+		'test-pam-contract-property',
+		'test_pam_contract_property.c',
+		include_directories: [sessd_source_inc, sessd_build_inc, include_directories('../../src/pam')],
+		link_with: [sessd_pam, sessd_varlink_client],
+		dependencies: [jansson_dep, pam_dep],
+		link_args: [
+			'-Wl,--wrap=fsync',
+			'-Wl,--wrap=open',
+			'-Wl,--wrap=open64',
+			'-Wl,--wrap=__open_2',
+			'-Wl,--wrap=__open64_2',
+			'-Wl,--wrap=link',
+			'-Wl,--wrap=pam_syslog',
+			'-Wl,--wrap=sessd_spool_remove',
+			'-Wl,--wrap=json_object',
+			'-Wl,--wrap=json_string',
+		],
+	)
+	test('pam-contract-property', test_pam_contract_property, suite: 'unit',
+		should_fail: true,
+	)
 endif
 
 if shadow_enabled
@@ -327,6 +519,12 @@ test_client_timestamp = executable(
 test('client-timestamp', test_client_timestamp, suite: 'unit')
 
 python3 = find_program('python3', required: false)
+
+harness_probe = executable(
+	'harness-probe',
+	'harness_probe.c',
+	include_directories: [sessd_source_inc, sessd_build_inc],
+)
 if python3.found()
 	test(
 		'clients',
@@ -339,6 +537,40 @@ if python3.found()
 			lastb2_exe.full_path(),
 		],
 		suite: 'unit',
+	)
+
+	test(
+		'harness-meta',
+		python3,
+		args: [files('test_harness_meta.py'), harness_probe.full_path()],
+		suite: 'unit',
+		should_fail: true,
+	)
+
+	test(
+		'ux-contract',
+		python3,
+		args: [
+			files('test_ux_contract.py'),
+			sessd_test_exe.full_path(),
+			last2_exe.full_path(),
+			who2_exe.full_path(),
+			lastlog2_exe.full_path(),
+			lastb2_exe.full_path(),
+			sessd_inspect_exe.full_path(),
+			sessd_migrate_exe.full_path(),
+		],
+		suite: 'unit',
+		timeout: 60,
+		should_fail: true,
+	)
+
+	test(
+		'docs-contract',
+		python3,
+		args: [files('test_docs_contract.py'), meson.project_source_root()],
+		suite: 'unit',
+		should_fail: true,
 	)
 endif
 

@@ -30,11 +30,11 @@ Use SQLite 3.37 or newer with WAL journaling. The database is
 - busy timeout 5000 ms
 
 A singleton lock on `<db_path>.lock` (`flock`, `LOCK_EX | LOCK_NB`) keeps a
-second daemon from opening same file. A held lock returns `-EBUSY` at open.
+second daemon from opening the same file. A held lock returns `-EBUSY` at open.
 
 `auto_vacuum` stays off. Enabling it adds ptrmap pages to new databases and
 changes the bytes of existing ones, including the golden fixtures. Space is
-reclaimed by the offline `sessd-inspect --vacuum` operation, wich runs
+reclaimed by the offline `sessd-inspect --vacuum` operation, which runs
 `PRAGMA wal_checkpoint(TRUNCATE)` then `VACUUM`.
 
 The schema is version 1 and is recorded in `PRAGMA user_version`. It contains:
@@ -45,7 +45,7 @@ The schema is version 1 and is recorded in `PRAGMA user_version`. It contains:
 
 The daemon runs `PRAGMA quick_check(1)` with a 50 ms budget at startup. After
 an unclean shutdown it runs a full `PRAGMA quick_check` with a 5 s budget.
-Maintenance repeats the bounded check. The bounded check keep startup fast.
+Maintenance repeats the bounded check. The bounded check keeps startup fast.
 Corruption, disk-full, read-only, busy, and I/O write failures set a sticky
 degraded reason: writes return `DatabaseUnavailable`, PAM spools events, reads
 continue.

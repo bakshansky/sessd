@@ -12,7 +12,7 @@ legacy compatibility files.
 **Status:** 0.1.0 is the first public release.
 
 The daemon runs as unprivileged `sessd` account. It refuses to start as root
-and requires only `CAP_NET_ADMIN` and `CAP_SYS_PTRACE`, wich the service
+and requires only `CAP_NET_ADMIN` and `CAP_SYS_PTRACE`, which the service
 scripts and packages grant explicitly.
 
 ## Features
@@ -36,67 +36,25 @@ scripts and packages grant explicitly.
 
 ## Quick start
 
-Debian or Ubuntu:
+Debian or Ubuntu: install the packages from
+[INSTALL.md#debian-and-ubuntu](INSTALL.md#debian-and-ubuntu), then run:
 
 ```sh
-sudo apt install ./sessd_*.deb ./libpam-sessd_*.deb \
-    ./sessd-clients_*.deb ./sessd-tools_*.deb
 sudo systemctl enable --now sessd
 who2
 last2 -n 10
 ```
 
-Fedora, Rocky Linux, or openSUSE:
+For Fedora, Rocky Linux, openSUSE, Arch, Alpine, Void, Gentoo, and Slackware,
+see [INSTALL.md](INSTALL.md). The local Slackware build example in
+[INSTALL.md#slackware](INSTALL.md#slackware) ends with
+`installpkg /var/tmp/sessd-0.1.0-x86_64-1_sessd.txz`.
 
-```sh
-sudo dnf install ./sessd-*.rpm ./libpam-sessd-*.rpm \
-    ./sessd-clients-*.rpm ./sessd-tools-*.rpm
-sudo systemctl enable --now sessd
-```
+The `0.1.0` in that path comes from `meson.build` (`version:`); derive it with
+`tools/dev/version.sh get product` and verify version parity with
+`tools/dev/version.sh check`.
 
-Arch:
-
-```sh
-sudo pacman -U ./sessd-*.pkg.tar.zst ./libpam-sessd-*.pkg.tar.zst \
-    ./sessd-clients-*.pkg.tar.zst ./sessd-tools-*.pkg.tar.zst
-sudo systemctl enable --now sessd
-```
-
-Alpine:
-
-```sh
-sudo apk add --allow-untrusted ./sessd-*.apk
-sudo rc-update add sessd default
-sudo rc-service sessd start
-```
-
-Void:
-
-```sh
-sudo xbps-install -R /path/to/binpkgs sessd sessd-pam sessd-clients sessd-tools
-sudo ln -s /etc/sv/sessd /var/service/sessd
-sudo sv start sessd
-```
-
-Gentoo:
-
-```sh
-sudo USE='pam -systemd' emerge --ask sys-apps/sessd
-sudo rc-update add sessd default
-sudo rc-service sessd start
-```
-
-Slackware:
-
-```sh
-cd packaging/slackware
-./sessd.SlackBuild
-sudo installpkg /var/tmp/sessd-0.1.0-x86_64-1_sessd.txz
-sudo /etc/rc.d/rc.sessd start
-```
-
-PAM is opt-in except on Debian/Ubuntu, where the package registers a
-`pam-auth-update` profile. See [INSTALL.md](INSTALL.md) and
+PAM setup is in [INSTALL.md](INSTALL.md) and
 [docs/usage/pam.md](docs/usage/pam.md).
 
 ## Documentation

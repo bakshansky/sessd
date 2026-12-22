@@ -8,7 +8,7 @@ The PAM package installs `pam_sessd.so`. On Debian/Ubuntu it also registers a
 Arch, Alpine, Void, Gentoo, and Slackware, session recording is opt-in: a wrong
 edit to a shared stack can lock every account out.
 
-The module never deny a login. It writes the event to the durable spool, calls
+The module never denies a login. It writes the event to the durable spool, calls
 the daemon, and returns `PAM_SUCCESS` even when the daemon is unavailable.
 
 ## Enable session recording
@@ -56,12 +56,20 @@ control field, then add the authfail instance immediately after it:
 
 ```pam
 auth [success=done default=ignore] pam_unix.so try_first_pass
-auth [default=die] pam_sessd.so authfail
+auth optional pam_sessd.so authfail
 ```
 
-The authfail instance runs only when `pam_unix` fails. It records the failure
-and returns `PAM_IGNORE`, so the authentication result does not change. OpenSSH
-does not invoke PAM authentication for publickey; failed keys are not recorded.
+The authfail instance runs only when `pam_unix` fails. `pam_sessd` is a pure
+auditor: it records the failure and always returns `PAM_IGNORE`. The `optional`
+control (equivalent to `[success=ok default=ignore]`) tells PAM to ignore that
+result, so the authentication outcome is decided only by `pam_unix`: a wrong
+password stays a failure and a correct password stays a success.
+
+**Do NOT use `[default=die]` for this module.** Under `[default=die]` the
+`default` action covers `PAM_IGNORE`, turning the auditor's result into a hard
+denial (`PAM_PERM_DENIED`) before any password prompt. See
+[`pam_sessd(8)`](../man/pam_sessd.8) for the full explanation. OpenSSH does not
+invoke PAM authentication for publickey; failed keys are not recorded.
 
 ## Module options
 
@@ -72,15 +80,12 @@ session optional pam_sessd.so socket_path=/run/sessd/io.sessd \
     spool_dir=/var/lib/sessd/spool timeout_ms=500
 ```
 
-| Option | Default | Notes |
-| :--- | :--- | :--- |
-| `socket_path` | `/run/sessd/io.sessd` | path used as given. |
-| `spool_dir` | `/var/lib/sessd/spool` | path used as given. |
-| `timeout_ms` | `500` | `1` to `5000`; bounds the whole Varlink call. |
-
-An invalid value is ignored and the default remains in effect. The module
+`socket_path`, `spool_dir`, and `timeout_ms` are the available options; their
+defaults and accepted ranges are listed in
+[`pam_sessd(8)`](../man/pam_sessd.8). An invalid value is ignored and
+the default remains in effect. The module
 checks `GetInfo.api_version` and requires exactly `1` (`api_version=1`, the
-protocol major version); a mismatch keep the event in the spool instead of
+protocol major version); a mismatch keeps the event in the spool instead of
 sending an incompatible request.
 
 `io.sessd.Logout` accepts exactly one identifier: the `session_id` when known,

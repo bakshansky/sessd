@@ -156,11 +156,6 @@ not the legacy utmp values. There is no DEAD_PROCESS row: logout is the
 .B Logout
 column on the session row.
 .PP
-lastlog2
-.B Time
-is in seconds, not microseconds. The adapter converts it to sessd's
-microsecond timestamps.
-.PP
 Binary imports use one transaction for all sources. A schema mismatch or write
 failure rolls the whole import back. Warnings for skipped rows do not fail the
 import.

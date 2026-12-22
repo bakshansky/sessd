@@ -5,19 +5,17 @@
 
 ## Source tarball
 
-Build from this tree. Do not download a release tarball.
+Build from this tree as described in [source tarball](conventions.md#source-tarball).
 
 ```sh
 tools/dev/make-dist.sh build-dist
 cp build-dist/sessd-0.1.0.tar.gz /var/cache/distfiles/
 ```
 
-The script reads the version from `meson.build` and uses `git archive`, so the
-tarball is local and changes with the tree. `SRC_URI` is a local filename, so
-Portage cannot fetch it; place it in distfiles by hand. The shipped `Manifest`
-holds zero placeholder checksums. Regenerate it from a real tarball with
-`ebuild sessd-0.1.0.ebuild manifest`, or Portage reject distfile as
-corrupted.
+`SRC_URI` is a local filename, so Portage cannot fetch it; place it in
+distfiles by hand. The shipped `Manifest` holds zero placeholder checksums.
+Regenerate it from a real tarball with `ebuild sessd-0.1.0.ebuild manifest`, or
+Portage reject distfile as corrupted.
 
 ## Build
 
@@ -60,34 +58,29 @@ list.
 sudo USE='pam -systemd' emerge --ask sys-apps/sessd
 ```
 
-Install into a staging dir with `DESTDIR`. The ebuild installs from a single
-`sys-apps/sessd` package; the binary set depends on the USE flags:
+The ebuild installs from a single `sys-apps/sessd` package; the binary set
+depends on the USE flags:
 
 | Package | Content |
 | --- | --- |
 | `sys-apps/sessd` | daemon, config, man5/man8, clients, tools; OpenRC script or systemd unit |
 
-Only this package owns `/etc/sessd/sessd.conf.example` and the AppArmor
-profile, so no two stages fight over them. With `-systemd` the ebuild depend
-on `acct-group/sessd` and `acct-user/sessd` and installs the OpenRC script; with
+Ownership of the example config and AppArmor profile follows
+[ownership of example config and profile](conventions.md#ownership-of-example-config-and-profile),
+so no two stages fight over them. With `-systemd` the ebuild depend on
+`acct-group/sessd` and `acct-user/sessd` and installs the OpenRC script; with
 `systemd` it installs the systemd unit and applies sysusers/tmpfiles.
 
-The ebuild owns these paths directly:
+The ebuild owns the paths in
+[installed paths and modes](conventions.md#installed-paths-and-modes).
 
-| Path | Mode / owner | Purpose |
-| --- | --- | --- |
-| `/etc/sessd/sessd.conf` | 0644 root:root | configuration |
-| `/var/lib/sessd` | 0700 sessd:sessd | state and history.db |
-| `/var/lib/sessd/spool` | 2770 root:sessd | PAM fallback spool |
-| `/run/sessd` | 0755 sessd:sessd | runtime socket |
-
-Join `sessd` to group `utmp` when that group exists, for the optional wtmp/btmp
-writer. The daemon runs as `sessd:sessd` and refuses to run as root.
+See [service account](conventions.md#service-account) for the `utmp` group and the
+rule that the daemon refuses to run as root.
 
 ## Config
 
 `/etc/sessd/sessd.conf`. Keep local edits; the ebuild does not overwrite an
-existing config. Ship `sessd.conf.example` in the `sessd` package only.
+existing config.
 
 ## Service
 
@@ -103,11 +96,11 @@ The daemon needs `CAP_NET_ADMIN` and `CAP_SYS_PTRACE`.
 
 ## PAM (opt-in)
 
-No package edits a PAM stack. Installing with `USE=pam` changes nothing until
-the session hook is added by hand. See `/usr/share/doc/sessd-0.1.0/README.pam`
-and the inactive `/etc/pam.d/sessd-example`; it takes effect only when a
-service of that name uses it. The authfail hook is optional and documented in
-`README.pam`.
+See [PAM stacks](conventions.md#pam-stacks). Installing with `USE=pam` changes
+nothing until the session hook is added by hand. See
+`/usr/share/doc/sessd-0.1.0/README.pam` and the inactive
+`/etc/pam.d/sessd-example`; see [pam.md](../usage/pam.md). The authfail hook is
+optional and documented in `README.pam`.
 
 ## Removal
 
@@ -115,15 +108,15 @@ service of that name uses it. The authfail hook is optional and documented in
 sudo emerge --unmerge sys-apps/sessd
 ```
 
-Stop the service first if the package manager does not do it. `pkg_prerm`
+See [Removal and upgrades](conventions.md#removal-and-upgrades). `pkg_prerm`
 stops the service, so the process is gone before its files are pulled from
 under it. `pkg_postrm` clears `/var/lib/sessd` and `/run/sessd` on final unmerge
-only; a version upgrade keeps state, because the history database is user data.
+only.
 
 ## Notes
 
 - The ebuild declares `LICENSE="MIT"` because Gentoo's `LICENSE` field cannot
   express `MIT OR Apache-2.0`. Do not list both; that becomes an AND requirement.
 - The shipped `Manifest` holds zero checksums until regenerated.
-- aarch64: build on an aarch64 host or in a container. A cross-build is a
-  validation gate only; see `cross-aarch64.md`.
+- aarch64: build on an aarch64 host or in a container. See
+  [aarch64](conventions.md#aarch64) and [cross-aarch64.md](cross-aarch64.md).

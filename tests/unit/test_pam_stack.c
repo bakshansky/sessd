@@ -149,9 +149,14 @@ test_authfail_stack(void)
 		return 1;
 	}
 	rc = run_auth(directory, "pam_permit.so", true, 0);
+	/* pam_permit must let the first stack entry succeed with no spooled event. */
+	ASSERT_EQ_INT(rc, 0);
 	if (rc == 0) {
 		rc = run_auth(directory, "pam_deny.so", false, 1);
 	}
+	/* pam_deny must be overridden by the authfail module: auth fails and
+	 * exactly one event lands in the spool. */
+	ASSERT_EQ_INT(rc, 0);
 	remove_directory(spool);
 	remove_directory(directory);
 	return rc;

@@ -57,8 +57,12 @@ int __real_pipe(int fds[2]);
 int __wrap_pipe(int fds[2]);
 int __real_poll(struct pollfd *fds, nfds_t count, int timeout);
 int __wrap_poll(struct pollfd *fds, nfds_t count, int timeout);
+
+/* glibc-only; musl has no open64/FORTIFY_chk redirects. */
+#ifdef __GLIBC__
 int __real___poll_chk(struct pollfd *fds, nfds_t count, int timeout, size_t fds_size);
 int __wrap___poll_chk(struct pollfd *fds, nfds_t count, int timeout, size_t fds_size);
+#endif
 
 int
 __wrap_pipe(int fds[2])
@@ -80,6 +84,8 @@ __wrap_poll(struct pollfd *fds, nfds_t count, int timeout)
 	return __real_poll(fds, count, timeout);
 }
 
+/* glibc-only; musl has no open64/FORTIFY_chk redirects. */
+#ifdef __GLIBC__
 int
 __wrap___poll_chk(struct pollfd *fds, nfds_t count, int timeout, size_t fds_size)
 {
@@ -89,6 +95,7 @@ __wrap___poll_chk(struct pollfd *fds, nfds_t count, int timeout, size_t fds_size
 	}
 	return __real___poll_chk(fds, count, timeout, fds_size);
 }
+#endif
 // NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 
 struct daemon_fixture {

@@ -150,14 +150,8 @@ script.
 
 ## Verify
 
-```sh
-systemctl is-active sessd
-ss -xl | grep /run/sessd/io.sessd
-who2
-last2 -n 10
-sessd-inspect --stats
-```
-
+Run the verification commands in
+[docs/operations/service.md#verification](docs/operations/service.md#verification).
 A login performed through a PAM-enabled service should appear in `who2` and
 `last2`. If it does not, see
 [docs/operations/troubleshooting.md](docs/operations/troubleshooting.md).
@@ -184,5 +178,5 @@ spool; back up `/var/lib/sessd` first if the history is needed.
 
 Read [docs/limitations.md](docs/limitations.md) before deploying: Alpine PAM,
 Alpine `last`, publickey failures, SELinux runtime coverage, aarch64 QEMU
-validation, Slackware `setpriv`, replayed container PIDs, and the 2038 legacy
+validation, Slackware `setpriv`, replayed container PIDs, and the 2106 legacy
 writer boundary.

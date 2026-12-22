@@ -5,7 +5,7 @@
 
 Each directory holds a `Containerfile` for one runner role. CI builds them from
 `tests/envs/*/Containerfile`; roles such as `debian` and `alpine` select the
-images. One image per role keep the toolchain identical between the build job
+images. One image per role keeps the toolchain identical between the build job
 and the test job, so a test cannot pass against a compiler different from the
 one the build used.
 
@@ -25,7 +25,7 @@ podman build -t localhost/sessd-alpine:3.22 tests/envs/alpine-3.22
 The images carry the C toolchain, Meson, Ninja, clang-format, clang-tidy, Git,
 Node.js, Python 3, pkg-config, and the development headers used by the build and
 test jobs. There is no separate `audit-enabled` or VM image: the
-`-Daudit=enabled` job reuse `debian`, and VM jobs run on the private systemd VM
+`-Daudit=enabled` job reuses `debian`, and VM jobs run on the private systemd VM
 described in [CI](../../docs/development/ci.md). A second image for one Meson
 flag would drift from the first on the next toolchain update.
 

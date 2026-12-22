@@ -29,7 +29,7 @@ Prints:
 - `current_boot_id` and `oldest_boot_id_in_db`;
 - `integrity_check`, which is `skipped` in `--stats` mode.
 
-`--json` return the same fields as a JSON object. Use it for monitoring and
+`--json` returns the same fields as a JSON object. Use it for monitoring and
 for a quick check before and after a migration.
 
 `--stats` is read-only and can run while the daemon is running. A busy database
@@ -72,7 +72,7 @@ sudo systemctl start sessd
 On OpenRC, runit, and Slackware use the corresponding stop/start commands from
 [service.md](service.md).
 
-Vacuum is not a repair operation. It reclaims free pages and truncate the WAL;
+Vacuum is not a repair operation. It reclaims free pages and truncates the WAL;
 it does not fix corruption.
 
 ## Corruption recovery
@@ -92,15 +92,8 @@ daemon is restarted with a healthy file.
 
 Use SQLite's online backup API or stop the daemon and copy the database with its
 WAL and SHM files. Copying only `history.db` while the WAL contains committed
-transactions loses data.
-
-```sh
-sudo systemctl stop sessd
-sudo cp -a /var/lib/sessd/history.db \
-           /var/lib/sessd/history.db-wal \
-           /var/lib/sessd/history.db-shm /path/to/backup/
-sudo systemctl start sessd
-```
+transactions loses data. For the backup commands, see
+[Before upgrading](upgrade.md#before-upgrading).
 
 The PAM spool is separate state. Back it up if a daemon outage is in progress,
 because it contains events that have not reached SQLite yet.

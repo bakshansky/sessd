@@ -15,7 +15,7 @@
  * --config=PATH and short options, UNEXPECTED_POSITIONAL is a bare argument,
  * and PATH_TOO_LONG is a path that will not fit our buffer. cli_parse() also
  * records the offending token in cli_options.error_arg, because the code alone
- * does not tell the user wich token to fix. CLI_OK means parsing succeeded,
+ * does not tell the user which token to fix. CLI_OK means parsing succeeded,
  * so it is the only zero value and never reaches an error path.
  */
 enum cli_error_code {

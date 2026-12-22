@@ -97,7 +97,7 @@ get_optional_string(const json_t *parameters, const char *key, const char **out_
  * future: a wider window would let a replayed event poison the history, while
  * the small future slack absorbs modest clock skew between PAM and the daemon.
  * Zero is special - it means "use the current clock" and stays accepted for the
- * two-phase paths, wich have no trustworthy timestamp of their own.
+ * two-phase paths, which have no trustworthy timestamp of their own.
  */
 static bool
 timestamp_in_range(int64_t timestamp_us, int64_t now_us)

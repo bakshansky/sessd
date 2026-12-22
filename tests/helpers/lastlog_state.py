@@ -4,7 +4,7 @@
 """Print the sessd lastlog rows in a deterministic order.
 
 ORDER BY user is not cosmetic: without it SQLite returns rows in insertion
-order, wich change from one writer to the next, and the golden fixtures compare
+order, which change from one writer to the next, and the golden fixtures compare
 output byte-for-byte. The empty string for NULL keep the pipe format stable too,
 so a missing host shows as an empty field rather than the text 'None'.
 """

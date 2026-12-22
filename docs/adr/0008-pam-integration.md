@@ -7,7 +7,7 @@
 
 PAM is the only component whose failure can lock users out. The module must not
 deny a session, must not hang the login path, and must survive a daemon outage
-without lose events.
+without losing events.
 
 `open_session` is the confirmation point. A two-phase `Login`/`Confirm` path
 leaves a logged-in user behind the 60-second PENDING timeout when the reply is
@@ -46,7 +46,7 @@ Implement `pam_sm_open_session`, `pam_sm_close_session`, and an `authfail`-only
   daemon down. The age comes from the UUIDv7 timestamp in `event_id`.
   Unattempted events are kept. Corrupt files are logged and removed.
 - PAM checks `GetInfo.api_version` and requires exactly the version it was built
-  against (currently 1). A near-match can change field meanings silent, so a
+  against (currently 1). A near-match can change field meanings silently, so a
   mismatch is treated as a protocol error. A mismatch spools the event and
   returns success, since a version skew must not deny a login.
 - `Logout` requires exactly one of `session_id` or `event_id`. The module sends

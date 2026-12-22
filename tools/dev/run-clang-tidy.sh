@@ -7,8 +7,8 @@
 # include paths and flags produces misleading results.
 #
 # Formatting is handled by the separate clang-format hook; clang-tidy is run
-# without --fix and with FormatStyle: none, so it never invokes clang-format
-# internally and fight with the hook over the same lines. Each file is analyzed
+# without --fix and with FormatStyle: none, so it does not invoke clang-format
+# and fight with the hook over the same lines. Each file is analyzed
 # in its own process so one clang crash (third-party plugins do crash) only
 # takes down a single translation unit and not the whole tidy run.
 

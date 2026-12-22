@@ -277,10 +277,10 @@ def run_d4():
 def main() -> int:
     if os.environ.get("SESSD_2PC_TEST") != "1":
         print("two-phase-kill: SKIP requires SESSD_2PC_TEST=1 (rootful job)")
-        return 0
+        return 77
     if os.geteuid() != 0:
         print("two-phase-kill: SKIP requires root for Login/Confirm")
-        return 0
+        return 77
     failures = 0
     for name, function in (("D1", run_d1), ("D2", run_d2), ("D3", run_d3), ("D4", run_d4)):
         try:

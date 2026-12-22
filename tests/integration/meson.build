@@ -3,7 +3,7 @@
 
 sh = find_program('sh')
 
-# Functional tests use the test binary and skip the systemd gates, so they run
+# Functional tests use the test binary and skip the systemd tests, so they run
 # in a plain CI container without CAP_NET_ADMIN. The privilege-gate test below
 # is the exception: it needs the real, installed binary to check the capability
 # check that a test build cannot exercise.
@@ -32,11 +32,37 @@ test(
 	timeout: 30,
 )
 
+# Static documentation check: the authfail hook is a pure PAM_IGNORE auditor,
+# so docs must never recommend the self-lockout `[default=die]` control.
+# Runs unconditionally (no privileges, no PAM runtime needed).
+test(
+	'pam-docs-no-die',
+	sh,
+	args: [
+		join_paths(meson.current_source_dir(), 'pam_docs_no_die.sh'),
+	],
+	suite: 'integration',
+)
+
+# Real PAM stack regression: exit 77 -> Meson SKIP unless explicitly
+# enabled. Uses a temp PAM_CONFDIR and pam_start_confdir(); never /etc/pam.d.
+test(
+	'pam-authfail-stack',
+	sh,
+	args: [
+		join_paths(meson.current_source_dir(), 'pam_authfail_stack.sh'),
+		meson.project_build_root(),
+	],
+	env: {'SESSD_PAM_STACK_TEST': get_option('pam') == 'enabled' ? '1' : '0'},
+	suite: 'integration',
+	timeout: 60,
+)
+
 # The script controls the host's sessd.service, so it can only do real work
-# under the systemd VM's sudoers wrapper. Every environment-gated branch now
+# under the systemd VM's sudoers wrapper. Every environment-gated branch
 # exits 77, which Meson reports as SKIP instead of a false PASS.
 # The VM job supplies SESSD_SYSTEMD_TEST=1 through the wrapper's built-in
-# copy, which is the authoritative run of this gate.
+# copy.
 test(
 	'systemd-privileges',
 	sh,
@@ -210,9 +236,8 @@ test(
 	],
 	suite: 'integration',
 	timeout: 120,
-	# Meson 0.61 has no test(verbose:), so a silent SKIP here would be a false
-	# PASS. The script times out loudly and fails when the namespace setup is
-	# unavailable, which forces the runner to show why.
+	# Meson 0.61 has no test(verbose:), so the script times out loudly and
+	# fails when namespace setup is unavailable, forcing the runner to show why.
 )
 
 test(

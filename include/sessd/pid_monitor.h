@@ -195,7 +195,7 @@ int sessd_pid_monitor_read_start_ticks(pid_t pid, int64_t *out_start_ticks);
  *
  * The comm field can contain spaces and ')', so a whitespace split from the
  * beginning lands in the middle of the process name and shifts every field
- * after it. Parsing therefore starts after the last ')', wich is the only
+ * after it. Parsing therefore starts after the last ')', which is the only
  * reliable boundary between the comm field and the numeric fields that follow.
  *
  * @return 0 on success, -EINVAL on malformed input.

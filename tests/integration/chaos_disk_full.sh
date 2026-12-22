@@ -39,24 +39,24 @@ trap cleanup 0 1 2 15
 
 [ "$(id -u)" -eq 0 ] || {
 	echo "chaos-disk-full: SKIP requires root"
-	exit 0
+	exit 77
 }
 if [ "${SESSD_CHAOS_TEST:-0}" != 1 ]; then
 	echo "chaos-disk-full: SKIP requires SESSD_CHAOS_TEST=1 (rootful integration)"
-	exit 0
+	exit 77
 fi
 install -d -m 750 /var/lib/sessd
 if [ "${SESSD_DISK_FULL_INNER:-0}" != 1 ]; then
 	if ! command -v unshare >/dev/null 2>&1 || ! unshare -m true 2>/dev/null; then
 		echo "chaos-disk-full: SKIP mount namespace unavailable"
-		exit 0
+		exit 77
 	fi
 	SESSD_DISK_FULL_INNER=1 unshare -m "$0" "$SESSD" "$PAM_MODULE" "$PAM_HARNESS" "$CALL"
 	exit $?
 fi
 if ! mount -t tmpfs -o size=2M tmpfs /var/lib/sessd 2>/dev/null; then
 	echo "chaos-disk-full: SKIP tmpfs mount is not permitted"
-	exit 0
+	exit 77
 fi
 MOUNTED=1
 install -d -m 700 "$SPOOL"

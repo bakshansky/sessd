@@ -27,7 +27,7 @@ trap cleanup 0 1 2 15
 
 if ! command -v varlinkctl >/dev/null 2>&1; then
 	echo "varlink-introspect: SKIP varlinkctl is unavailable"
-	exit 0
+	exit 77
 fi
 
 cat >"$TMP/sessd.conf" <<CONF
@@ -65,7 +65,7 @@ varlinkctl introspect "$TMP/io.sessd" org.varlink.service >/dev/null ||
 varlinkctl introspect "$TMP/io.sessd" >/dev/null || fail "introspect all interfaces failed"
 varlinkctl info "$TMP/io.sessd" >/dev/null || fail "info failed"
 
-# Byte-for-byte comparison with the documented source of truth.
+# Byte-for-byte comparison with docs/protocol.varlink.
 python3 - "$TMP/io.sessd" "$SOURCE_ROOT/docs/protocol.varlink" <<'PY' || fail "served IDL differs from docs/protocol.varlink"
 import json
 import socket

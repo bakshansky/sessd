@@ -12,7 +12,7 @@ to run `who2`, `last2`, and `lastlog2`, matching classic `who`/`last`.
 
 Socket file permissions control who can `connect()`, not which methods a
 connected client may call. A `0666` socket alone would let any user invoke
-`Login`. The daemon also need kernel capabilities for the PID monitor and
+`Login`. The daemon also needs kernel capabilities for the PID monitor and
 `/proc` identity checks. The database stays unreadable by ordinary users:
 session rows carry user names and tty history.
 
@@ -36,7 +36,7 @@ Use world-connectable UNIX socket with per-method authorization.
   capability mechanisms.
 - `SO_PEERCRED` is captured once at `accept(2)` and never re-read per message.
   Credentials belong to the socket, not to a request. A failed or truncated
-  `getsockopt` leaves the peer UID at `(uid_t)-1`, so the root-only gate fail
+  `getsockopt` leaves the peer UID at `(uid_t)-1`, so the root-only gate fails
   closed.
 - Root-only methods: `Login`, `LoginConfirmed`, `LoginFailed`, `Confirm`,
   `Logout`, `Prune`, `Lastb`.

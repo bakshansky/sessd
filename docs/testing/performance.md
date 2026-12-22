@@ -19,9 +19,7 @@ It checks:
 - daemon and client RSS, including daemon RSS with 64 active clients.
 
 `tests/integration/load_throughput.py` sends 1000 `LoginConfirmed` requests
-through 64 reused connections. PAM itself opens a fresh connection for each
-call, so the harness measures sustained scheduler and socket cost, not a
-connection storm.
+through 64 reused connections.
 
 ## Latest 1M-session run
 

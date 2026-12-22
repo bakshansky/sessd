@@ -7,8 +7,7 @@
 # Usage: last2_offline_golden.sh LAST2
 #
 # The harness copies the fixtures under its temporary directory so stderr paths
-# normalize to <TMPDIR>. Run with TOOL_GOLDEN_UPDATE=1 to regenerate the
-# checked-in goldens, then inspect the diff before committing.
+# normalize to <TMPDIR>.
 
 set -eu
 

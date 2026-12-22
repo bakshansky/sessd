@@ -7,8 +7,7 @@
 # Usage: migrate_golden.sh SESSD-MIGRATE
 #
 # Every case uses explicit --wtmp/--btmp/--lastlog paths under the temporary
-# directory so the test never reads system logs. Run with
-# TOOL_GOLDEN_UPDATE=1 to regenerate the goldens, then inspect the diff.
+# directory so the test never reads system logs.
 
 set -eu
 

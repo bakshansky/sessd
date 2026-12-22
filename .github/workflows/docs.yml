@@ -1,0 +1,249 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+name: Docs
+
+"on":
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+# GitHub-hosted ubuntu-latest: no secrets are exposed to fork PRs and no
+# repository-controlled code is executed with elevated privileges. Doxygen only
+# parses the sources; the header audit and the Python-based checks below run as
+# the unprivileged runner user. Each step writes a JSON report that is uploaded
+# as an artifact.
+jobs:
+  docs:
+    name: Documentation (Doxygen)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # WARN_AS_ERROR=YES and an empty warning backlog are a release gate.
+      # shell:bash gives -eo pipefail so a failing doxygen cannot be hidden by
+      # tee. `|| true` is required because grep -c exits 1 on zero matches,
+      # which would otherwise abort the step before the assertion.
+      - name: Generate HTML
+        id: doxygen
+        shell: bash
+        run: |
+          set -eo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends doxygen
+          doxygen Doxyfile 2>&1 | tee /tmp/doxygen.log
+          warnings=$(grep -c 'warning:' /tmp/doxygen.log || true)
+          echo "doxygen warnings: $warnings"
+          python3 - "$warnings" <<'PY'
+          import json
+          import sys
+
+          warnings = int(sys.argv[1])
+          with open('doxygen-audit.json', 'w', encoding='utf-8') as out:
+              json.dump({
+                  'warnings': warnings,
+                  'threshold': 0,
+                  'passed': warnings == 0,
+              }, out, indent=2)
+              out.write('\n')
+          if warnings != 0:
+              sys.exit(f'::error::doxygen reported {warnings} warning(s)')
+          PY
+          echo "report=doxygen-audit.json" >> "$GITHUB_OUTPUT"
+
+      # The public-header documentation audit must gate CI, not just live in
+      # tools/dev/ unused. It fails on missing Doxygen blocks, missing
+      # definitions, and magic numbers in the public headers. The exit status
+      # and the verbose log are captured into public-headers-audit.json; a
+      # non-zero status fails the step with an ::error annotation.
+      - name: Audit public headers
+        id: headers
+        shell: bash
+        run: |
+          set +e
+          python3 tools/dev/audit_public_headers.py --verbose > /tmp/public-headers.log 2>&1
+          rc=$?
+          cat /tmp/public-headers.log
+          python3 - "$rc" <<'PY'
+          import json
+          import sys
+
+          rc = int(sys.argv[1])
+          with open('public-headers-audit.json', 'w', encoding='utf-8') as out:
+              json.dump({
+                  'tool': 'tools/dev/audit_public_headers.py',
+                  'exit_code': rc,
+                  'passed': rc == 0,
+              }, out, indent=2)
+              out.write('\n')
+          if rc != 0:
+              print('::error::public header audit failed', file=sys.stderr)
+          PY
+          echo "report=public-headers-audit.json" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+
+      # Check every relative Markdown link in the tree. Generated Doxygen
+      # output is excluded. Broken links emit ::error annotations and fail
+      # the step.
+      - name: Check documentation links
+        id: links
+        shell: bash
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          root = Path('.')
+          # Directories whose Markdown is generated or is not project prose.
+          EXCLUDED_DIRS = {'doxygen'}
+          # Inline code is not a link; match only real ](...) destinations.
+          LINK_RE = re.compile(r'\[[^\]]*\]\(\s*(<[^>]+>|[^\s)]+)(?:\s+["\'][^"\']*["\'])?\s*\)')
+          FENCE_RE = re.compile(r'^\s*(```|~~~)')
+          report = {'checked': 0, 'broken': []}
+
+          def excluded(rel: Path) -> bool:
+              return any(part in EXCLUDED_DIRS for part in rel.parts)
+
+          for path in sorted(root.rglob('*.md')):
+              rel = path.relative_to(root)
+              if excluded(rel):
+                  continue
+              in_fence = False
+              for lineno, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+                  if FENCE_RE.match(line):
+                      in_fence = not in_fence
+                      continue
+                  if in_fence:
+                      continue
+                  for match in LINK_RE.finditer(line):
+                      dest = match.group(1)
+                      if dest.startswith('<'):
+                          dest = dest[1:-1]
+                      # Skip fragments, absolute URLs, root-relative paths and
+                      # mailto:; only relative file/directory links are checked.
+                      if (dest.startswith('#') or dest.startswith('/')
+                              or re.match(r'^[A-Za-z][A-Za-z0-9+.-]*:', dest)):
+                          continue
+                      target = dest.split('#', 1)[0].split('?', 1)[0]
+                      if not target:
+                          continue
+                      resolved = (path.parent / target).resolve()
+                      report['checked'] += 1
+                      if not resolved.exists():
+                          report['broken'].append({
+                              'file': str(rel),
+                              'line': lineno,
+                              'target': dest,
+                              'resolved': os.path.relpath(resolved, root),
+                          })
+
+          with open('docs-links.json', 'w', encoding='utf-8') as out:
+              json.dump(report, out, indent=2)
+              out.write('\n')
+
+          for item in report['broken']:
+              print(f"::error file={item['file']},line={item['line']}::"
+                    f"broken link: {item['target']}")
+          print(f"docs links: checked={report['checked']} broken={len(report['broken'])}")
+          if report['broken']:
+              sys.exit(1)
+          PY
+          echo "report=docs-links.json" >> "$GITHUB_OUTPUT"
+
+      # License audit: the dual-license files must exist, carry the SPDX
+      # identifier (MIT OR Apache-2.0), and the ambiguous single LICENSE file
+      # must be absent. Violations emit ::error and fail the step; the outcome
+      # is recorded in license-audit.json.
+      - name: Audit license files
+        id: license
+        shell: bash
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          REQUIRED = ('LICENSE-MIT', 'LICENSE-APACHE', 'NOTICE')
+          SPDX = 'MIT OR Apache-2.0'
+          report = {
+              'required_files': list(REQUIRED),
+              'spdx': SPDX,
+              'present': {},
+              'spdx_found_in': [],
+              'license_file_absent': None,
+              'violations': [],
+          }
+
+          for name in REQUIRED:
+              path = Path(name)
+              present = path.is_file()
+              report['present'][name] = present
+              if not present:
+                  report['violations'].append(f'missing required file: {name}')
+                  continue
+              if SPDX in path.read_text(encoding='utf-8'):
+                  report['spdx_found_in'].append(name)
+
+          if not report['spdx_found_in']:
+              report['violations'].append(
+                  f'SPDX identifier "{SPDX}" not found in {list(REQUIRED)}')
+
+          legacy = Path('LICENSE')
+          report['license_file_absent'] = not legacy.exists()
+          if legacy.exists():
+              report['violations'].append('ambiguous LICENSE file must be absent')
+
+          report['passed'] = not report['violations']
+          with open('license-audit.json', 'w', encoding='utf-8') as out:
+              json.dump(report, out, indent=2)
+              out.write('\n')
+
+          for violation in report['violations']:
+              print(f'::error::{violation}', file=sys.stderr)
+          print('license audit: '
+                f'passed={report["passed"]} violations={len(report["violations"])}')
+          if report['violations']:
+              sys.exit(1)
+          PY
+          echo "report=license-audit.json" >> "$GITHUB_OUTPUT"
+
+      # Collect every JSON report in one artifact, including on failure so a
+      # broken link or failed gate is still visible there.
+      - name: Upload audit reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: docs-audits
+          path: |
+            doxygen-audit.json
+            public-headers-audit.json
+            docs-links.json
+            license-audit.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload HTML artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: doxygen-html
+          path: docs/doxygen/html
+          if-no-files-found: warn
+          retention-days: 7

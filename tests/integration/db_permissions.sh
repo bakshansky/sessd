@@ -34,12 +34,12 @@ trap cleanup 0 1 2 15
 
 [ "$(id -u)" -eq 0 ] || {
 	echo "db-permissions: SKIP requires root"
-	exit 0
+	exit 77
 }
 [ -x "$SESSD" ] || fail "daemon not found: $SESSD"
 if ! command -v runuser >/dev/null 2>&1; then
 	echo "db-permissions: SKIP runuser is missing"
-	exit 0
+	exit 77
 fi
 if ! id "$SESSD_USER" >/dev/null 2>&1; then
 	if command -v useradd >/dev/null 2>&1 &&
@@ -47,16 +47,16 @@ if ! id "$SESSD_USER" >/dev/null 2>&1; then
 		CREATED_USER=1
 	else
 		echo "db-permissions: SKIP $SESSD_USER user is missing"
-		exit 0
+		exit 77
 	fi
 fi
 if ! id nobody >/dev/null 2>&1; then
 	echo "db-permissions: SKIP nobody user is missing"
-	exit 0
+	exit 77
 fi
 if ! command -v pgrep >/dev/null 2>&1; then
 	echo "db-permissions: SKIP pgrep is missing"
-	exit 0
+	exit 77
 fi
 
 SESSD_UID=$(id -u "$SESSD_USER")
@@ -72,7 +72,7 @@ run_as_sessd() {
 
 # The daemon must be able to create the database inside this directory. It stay
 # traversable (0755) on purpose: then the only thing protecting the DB is its
-# own mode, wich is exactly what this test is checking.
+# own mode, which is exactly what this test is checking.
 chmod 0755 "$TMP"
 chown "$SESSD_UID:$SESSD_GID" "$TMP"
 

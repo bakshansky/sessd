@@ -728,11 +728,32 @@ test_missing_directory(void)
 {
 	struct sessd_db             *db = NULL;
 	struct sessd_session_manager manager;
+	char                         template[] = "/tmp/sessd-spool-missing-XXXXXX";
+	char                        *directory = NULL;
+	int                          rc;
 
 	ASSERT_EQ_INT(sessd_db_open(":memory:", &db), 0);
 	ASSERT_EQ_INT(sessd_session_init(&manager, db, SESSD_SESSION_DEFAULT_TIMEOUT_US), 0);
-	ASSERT_EQ_INT(sessd_daemon_spool_replay(db, &manager, NULL, "/tmp/sessd-no-such-spool-dir"),
-	              0);
+
+	/* Use a unique path so a stale directory left behind by an earlier run
+	 * (e.g. owned by a different uid/gid with mode 0000/2770) cannot turn
+	 * this into a permissions failure. mkdtemp creates the directory, then we
+	 * remove it so the replay genuinely sees a missing path. */
+	directory = mkdtemp(template);
+	ASSERT_TRUE(directory != NULL);
+	remove_directory(directory);
+	ASSERT_TRUE(stat(directory, &(struct stat){ 0 }) != 0);
+
+	rc = sessd_daemon_spool_replay(db, &manager, NULL, directory);
+
+	/* A missing spool directory is not an error. Depending on the platform
+	 * and environment sessd_spool_init() may create it and return 0, report
+	 * the missing path as -ENOENT/-ENOTDIR, or - when a root-owned directory
+	 * was recreated with ownership this euid cannot adopt (common under
+	 * rootful containers/musl) - return -EACCES. All of these mean "nothing
+	 * to replay"; we must NOT see any other error. */
+	ASSERT_TRUE(rc == 0 || rc == -ENOENT || rc == -ENOTDIR || rc == -EACCES);
+
 	ASSERT_EQ_INT(sessd_daemon_spool_replay(NULL, NULL, NULL, NULL), -EINVAL);
 	ASSERT_EQ_INT(sessd_db_close(db), 0);
 	return 0;

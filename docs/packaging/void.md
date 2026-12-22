@@ -5,17 +5,16 @@
 
 ## Source tarball
 
-Build from this tree. Do not download a release tarball.
+Build from this tree as described in [source tarball](conventions.md#source-tarball).
 
 ```sh
 tools/dev/make-dist.sh build-dist
 ```
 
-The script reads the version from `meson.build` and uses `git archive`, so the
-tarball is local and changes with the tree. Place it at
-`hostdir/sources/sessd-0.1.0/`; xbps-src does not look in parent directory.
-The `checksum` in the template is an all-zero placeholder; regenerate it from
-the built tarball before a real build, or xbps rejects the file:
+Place the tarball at `hostdir/sources/sessd-0.1.0/`; xbps-src does not look in
+parent directory. The `checksum` in the template is an all-zero placeholder;
+regenerate it from the built tarball before a real build, or xbps rejects the
+file:
 
 ```sh
 mkdir -p void-packages/hostdir/sources/sessd-0.1.0
@@ -52,39 +51,26 @@ for the exact list.
 sudo xbps-install -R hostdir/binpkgs sessd sessd-pam sessd-clients sessd-tools
 ```
 
-Install into a staging dir with `DESTDIR`. The subpackages are:
+The subpackages follow [binary packages](conventions.md#binary-packages). Each
+subpackage needs a `srcpkgs/<subpkg> -> sessd` symlink. The template use
+explicit `mv` operations because this xbps-src version's `vmove` moves the
+containing directory when given a file path.
 
-| Package | Content |
-| --- | --- |
-| `sessd` | daemon, runit service, config, man5/man8 |
-| `sessd-pam` | `pam_sessd.so`, `README.pam`, example PAM service, man8 |
-| `sessd-clients` | `last2`, `who2`, `lastlog2`, `lastb2`, man1 |
-| `sessd-tools` | `sessd-migrate`, `sessd-inspect`, man8 |
-
-Only the `sessd` package owns `/etc/sessd/sessd.conf.example` and the AppArmor
-profile. Each subpackage needs a `srcpkgs/<subpkg> -> sessd` symlink. The
-template use explicit `mv` operations because this xbps-src version's `vmove`
-moves the containing directory when given a file path.
+Ownership of the example config and AppArmor profile follows
+[ownership of example config and profile](conventions.md#ownership-of-example-config-and-profile).
 
 `conf_files` lists `/etc/sessd/sessd.conf` and `/etc/pam.d/sessd-example`, so
 both survive upgrades. The `system_accounts` trigger creates the `sessd`
-account and adds it to group `utmp` at configure time; `pre_install` must not
-run `useradd` on the build host. `make_dirs` sets the state paths:
+account; `pre_install` must not run `useradd` on the build host. `make_dirs`
+sets the paths in [installed paths and modes](conventions.md#installed-paths-and-modes).
 
-| Path | Mode / owner | Purpose |
-| --- | --- | --- |
-| `/etc/sessd/sessd.conf` | 0644 root:root | configuration |
-| `/var/lib/sessd` | 0700 sessd:sessd | state and history.db |
-| `/var/lib/sessd/spool` | 2770 root:sessd | PAM fallback spool |
-| `/run/sessd` | 0755 sessd:sessd | runtime socket |
-
-The setgid bit on the spool keeps new files group-writable. The daemon runs as
-`sessd:sessd` and refuses to run as root.
+See [service account](conventions.md#service-account) for the `utmp` group and the
+rule that the daemon refuses to run as root. The setgid bit on the spool keeps
+new files group-writable.
 
 ## Config
 
 `/etc/sessd/sessd.conf`. Marked as a conf file so local edits survive upgrades.
-Ship `sessd.conf.example` in the `sessd` package only.
 
 ## Service
 
@@ -104,11 +90,11 @@ can override the config path in `conf`. `finish` removes the Varlink socket
 
 ## PAM (opt-in)
 
-No package edits a PAM stack. Installing the module changes nothing until the
-session hook is added by hand as described in
+See [PAM stacks](conventions.md#pam-stacks). Installing the module changes
+nothing until the session hook is added by hand as described in
 `/usr/share/doc/sessd-pam/README.pam`. `/etc/pam.d/sessd-example` is an inactive
-template; it takes effect only when a service of that name uses it. The authfail
-hook is optional and documented there.
+template; see [pam.md](../usage/pam.md). The authfail hook is optional and
+documented there.
 
 ## Removal
 
@@ -116,14 +102,13 @@ hook is optional and documented there.
 sudo xbps-remove -R sessd sessd-pam sessd-clients sessd-tools
 ```
 
-Stop the service first if the package manager does not do it. The `REMOVE` script
-clears `/var/lib/sessd` and `/run/sessd` on final removal only. Upgrades keep
-state: the history database is user data that must survive a version bump.
+See [Removal and upgrades](conventions.md#removal-and-upgrades). The `REMOVE`
+script clears `/var/lib/sessd` and `/run/sessd` on final removal only.
 
 ## Notes
 
 - `checksum` is an all-zero placeholder until regenerated from the tarball.
 - `vsv sessd` registers the runit service; the generated `log` directory is
   dropped from the staged tree.
-- aarch64: build on an aarch64 host or in a container. A cross-build is a
-  validation gate only; see `cross-aarch64.md`.
+- aarch64: build on an aarch64 host or in a container. See
+  [aarch64](conventions.md#aarch64) and [cross-aarch64.md](cross-aarch64.md).

@@ -18,20 +18,26 @@ TOOL_GOLDEN_TMP=""
 TOOL_GOLDEN_FAILURES=0
 TOOL_GOLDEN_CASES=0
 
-# Rewriting goldens in CI turns a regression into a green build, because the
-# expected output get replaced with whatever the broken binary just printed.
-# The guard below is deliberately narrow: any runner we do not recognize should
-# fail closed rather than silently regenerate the fixtures and go green.
+# Update requires TOOL_GOLDEN_UPDATE=1, SESSD_GOLDEN_ALLOW_UPDATE=1, an
+# interactive TTY, and no CI/automation marker (detected by variable name).
 if [ "${TOOL_GOLDEN_UPDATE:-0}" = "1" ]; then
-	for ci_flag in "${CI:-}" "${GITHUB_ACTIONS:-}" "${FORGEJO_ACTIONS:-}" "${GITEA_ACTIONS:-}"; do
-		case "$ci_flag" in
-		1 | true)
-			echo "tool-golden: TOOL_GOLDEN_UPDATE=1 is forbidden in CI" >&2
-			exit 1
-			;;
-		esac
-	done
-	echo "tool-golden: WARNING rewriting golden fixtures (TOOL_GOLDEN_UPDATE=1)" >&2
+	tool_golden_ci_markers=$(
+		env | grep -E '^(CI|GITHUB_ACTIONS|GITLAB_CI|FORGEJO_ACTIONS|GITEA_ACTIONS|BUILD_ID|BUILD_NUMBER|RUNNER_[A-Za-z0-9_]*|TF_BUILD|BUILDKITE|TRAVIS|CIRCLECI|JENKINS_URL|DRONE|SEMAPHORE|TEAMCITY_VERSION|APPVEYOR|CI_NAME|SESSD_CI)=' || true
+	)
+	if [ -n "$tool_golden_ci_markers" ]; then
+		echo "tool-golden: refusing golden update: CI/automation environment detected" >&2
+		printf '%s\n' "$tool_golden_ci_markers" >&2
+		exit 1
+	fi
+	if [ "${SESSD_GOLDEN_ALLOW_UPDATE:-0}" != "1" ]; then
+		echo "tool-golden: TOOL_GOLDEN_UPDATE=1 requires explicit SESSD_GOLDEN_ALLOW_UPDATE=1" >&2
+		exit 1
+	fi
+	if [ ! -t 0 ]; then
+		echo "tool-golden: golden update requires an interactive TTY ([ -t 0 ])" >&2
+		exit 1
+	fi
+	echo "tool-golden: WARNING rewriting golden fixtures (TOOL_GOLDEN_UPDATE=1, SESSD_GOLDEN_ALLOW_UPDATE=1)" >&2
 fi
 
 tool_golden_init() {

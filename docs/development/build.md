@@ -61,23 +61,16 @@ meson test -C build --suite unit
 meson test -C build --suite integration
 ```
 
-A default build registers 48 tests: 22 `unit`, 1 `unit-heavy`, and 25
-`integration`. See [../testing/unit-integration.md](../testing/unit-integration.md).
+A default build registers the default Meson suite; enumerate the tests with
+`meson test -C build --list`. See
+[../testing/unit-integration.md](../testing/unit-integration.md).
 
 ## Sanitizers
 
-```sh
-meson setup build-san -Db_sanitize=address,undefined -Db_lundef=false
-ninja -C build-san
-meson test -C build-san --print-errorlogs
-
-meson setup build-tsan -Db_sanitize=thread -Db_lundef=false
-ninja -C build-tsan
-meson test -C build-tsan --print-errorlogs
-```
-
+Build and test under ASan+UBSan and TSan with the commands in
+[../testing/unit-integration.md](../testing/unit-integration.md#sanitizers-and-valgrind).
 `b_lundef=false` keeps Clang from dropping the sanitizer runtime from test
-links. TSan disables FORTIFY; see [tsan-fortify.md](tsan-fortify.md).
+links. TSan builds disable FORTIFY; see [tsan-fortify.md](tsan-fortify.md).
 
 ## Fuzzing
 
@@ -98,11 +91,12 @@ See [../testing/fuzzing.md](../testing/fuzzing.md).
 tools/dev/make-dist.sh build-dist
 ```
 
-The tarball is `build-dist/sessd-0.1.0.tar.gz` with a `.sha256sum` sidecar.
-The helper exports the committed tree, normalizes ownership and mtimes, and
-uses `gzip -n`, so the release artifact are byte-reproducible. `meson dist`
-remains useful for local smoke checks, but its tar headers carry the current
-directory mtime.
+The result is `build-dist/sessd-0.1.0.tar.gz` with a `.sha256sum` sidecar.
+The `0.1.0` version comes from `meson.build` (`version:`); derive it with
+`tools/dev/version.sh get product` and verify all copies with
+`tools/dev/version.sh check`. Artifact layout and byte-reproducibility rules
+are in [release.md](release.md#build-the-release-artifact); the tool is
+documented in [../../tools/dev/README.md](../../tools/dev/README.md).
 
 ## Install from source
 
@@ -127,11 +121,5 @@ or `systemd-sysusers`/`useradd` as described in
 
 ## Cross-build
 
-```sh
-meson setup build-aarch64 \
-    --cross-file contrib/cross/aarch64.ini \
-    -Dtests=true
-meson compile -C build-aarch64
-```
-
-See [../testing/aarch64.md](../testing/aarch64.md).
+Configure and compile with the commands in
+[../testing/aarch64.md](../testing/aarch64.md#1-cross-build-and-qemu-user).

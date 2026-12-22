@@ -10,15 +10,15 @@ set -eu
 
 if [ "${SESSD_MAC_TEST:-0}" != "1" ]; then
 	echo "mac-test: SKIP requires SESSD_MAC_TEST=1 (rootful VM job)"
-	exit 0
+	exit 77
 fi
 if [ "$(id -u)" -ne 0 ] || [ ! -d /run/systemd/system ]; then
 	echo "mac-test: SKIP requires root and a systemd PID 1"
-	exit 0
+	exit 77
 fi
 if ! systemctl cat sessd.service >/dev/null 2>&1; then
 	echo "mac-test: SKIP sessd.service is not installed"
-	exit 0
+	exit 77
 fi
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)

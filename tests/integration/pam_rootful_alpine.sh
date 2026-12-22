@@ -138,7 +138,7 @@ echo "pam-rootful-alpine: wtmp rotation ok"
 
 # BusyBox last on musl uses a 400-byte struct utmpx; sessd writes the 384-byte
 # legacy layout, so last is expected to misparse it. Assert the documented
-# limitation explicitly: a SKIP here is a result, not a silent pass.
+# limitation explicitly.
 if command -v last >/dev/null 2>&1; then
 	cp "$TMP/wtmp" /var/log/wtmp
 	if last 2>/dev/null | grep -q root; then

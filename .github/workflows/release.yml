@@ -1,0 +1,371 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+name: Release
+
+# Use the literal "on" key: YAML 1.1 parsers (including the one in some CI
+# linters) otherwise coerce it to the boolean `true`.
+"on":
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+# Default to least privilege: only the `publish` job escalates to
+# `contents: write` for `gh release create`. OIDC (`id-token: write`) is
+# intentionally not requested: this workflow publishes the source tarball
+# only and does not talk to any OIDC-protected registry.
+permissions:
+  contents: read
+
+# GitHub-hosted runners default to `bash -e` without pipefail. Several run
+# steps below use `set -eo pipefail` (and other bash constructs), so opt the
+# whole workflow into bash explicitly to keep pipeline failures visible.
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tarball:
+    name: Build source tarball
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # Full history is required: make-dist.sh takes the root commit for the
+      # reproducible mtime and feeds HEAD into `git archive`.
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install build dependencies
+        # meson/ninja are needed by verify-tarball, which receives the built
+        # artifact from this job. Install them here too so the tag is validated
+        # in one place before publishing.
+        run: |
+          set -eo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            meson ninja-build \
+            libsqlite3-dev libjansson-dev libaudit-dev libpam0g-dev \
+            libsystemd-dev
+
+      - name: Check version consistency
+        # Cross-checks all hard duplicates of the meson.build version
+        # (man pages, packaging metadata, fixtures, docs).
+        run: bash tools/dev/version.sh check
+
+      - name: Build reproducible tarball
+        # Refuses to run on a dirty tree, so a tag built from uncommitted
+        # files can never slip into a release.
+        run: tools/dev/make-dist.sh dist
+
+      - name: Verify tarball and checksum sidecar
+        run: |
+          set -eo pipefail
+          VERSION=$(bash tools/dev/version.sh get product)
+          test -f "dist/sessd-${VERSION}.tar.gz"
+          test -f "dist/sessd-${VERSION}.tar.gz.sha256sum"
+          (
+            cd dist
+            sha256sum -c "sessd-${VERSION}.tar.gz.sha256sum"
+          )
+
+      - name: Verify licensing metadata and write release manifest
+        run: |
+          set -eo pipefail
+          VERSION=$(bash tools/dev/version.sh get product)
+          TARBALL="dist/sessd-${VERSION}.tar.gz"
+          SUMFILE="dist/sessd-${VERSION}.tar.gz.sha256sum"
+          test -f "$TARBALL"
+          test -f "$SUMFILE"
+
+          fail=0
+          PREFIX="sessd-${VERSION}/"
+          LIST=$(mktemp)
+          tar -tzf "$TARBALL" >"$LIST"
+
+          # Required licensing files must be inside the tarball itself, not
+          # merely present in the checkout.
+          for f in LICENSE-MIT LICENSE-APACHE NOTICE; do
+            if grep -qxF "${PREFIX}${f}" "$LIST"; then
+              echo "  OK  tarball contains $f"
+            else
+              echo "ERROR: tarball is missing $f" >&2
+              fail=1
+            fi
+          done
+
+          # The old, removed LICENSE file must not creep back in.
+          if grep -qxF "${PREFIX}LICENSE" "$LIST"; then
+            echo "ERROR: tarball still contains the removed LICENSE file" >&2
+            fail=1
+          else
+            echo "  OK  tarball has no removed LICENSE file"
+          fi
+
+          # No GPL claims may appear in the shipped licensing files.
+          GPL_HITS=$(tar -xOzf "$TARBALL" \
+            "${PREFIX}LICENSE-MIT" "${PREFIX}LICENSE-APACHE" "${PREFIX}NOTICE" \
+            | grep -iE 'GNU General Public License|GPL' || true)
+          if [ -n "$GPL_HITS" ]; then
+            echo "ERROR: GPL claims found in the tarball licensing files:" >&2
+            printf '%s\n' "$GPL_HITS" >&2
+            fail=1
+          else
+            echo "  OK  no GPL claims in licensing files"
+          fi
+
+          EXPECTED=$(awk '{print $1}' "$SUMFILE")
+          ACTUAL=$(sha256sum "$TARBALL" | awk '{print $1}')
+          if [ -n "$ACTUAL" ] && [ "$EXPECTED" = "$ACTUAL" ]; then
+            checksum_valid=true
+          else
+            checksum_valid=false
+            fail=1
+            echo "ERROR: checksum sidecar does not match the tarball" >&2
+          fi
+
+          cat > dist/release-manifest.json <<EOF
+          {
+            "version": "${VERSION}",
+            "tarball_path": "${TARBALL}",
+            "sha256": "${ACTUAL}",
+            "files_checked": ["LICENSE-MIT", "LICENSE-APACHE", "NOTICE"],
+            "checksum_valid": ${checksum_valid}
+          }
+          EOF
+          rm -f "$LIST"
+          echo "Wrote dist/release-manifest.json"
+          test "$fail" -eq 0
+
+      - name: Upload tarball artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sessd-tarball
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256sum
+            dist/*.json
+          if-no-files-found: error
+          retention-days: 7
+
+  verify-tarball:
+    name: Verify tarball is self-contained
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: tarball
+    steps:
+      - name: Install build dependencies
+        # No checkout: the source comes exclusively from the downloaded
+        # tarball, which proves it builds without the repository around it.
+        run: |
+          set -eo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            meson ninja-build \
+            libsqlite3-dev libjansson-dev libaudit-dev libpam0g-dev \
+            libsystemd-dev
+
+      - name: Download tarball artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: sessd-tarball
+          path: dist
+
+      - name: Verify checksum and unpack
+        run: |
+          set -eo pipefail
+          (
+            cd dist
+            sha256sum -c *.sha256sum
+          )
+          mkdir -p src
+          tar -xzf dist/*.tar.gz -C src --strip-components=1
+
+      - name: Meson setup
+        # packaging/** is export-ignored, so nothing here may rely on it.
+        run: |
+          set -eo pipefail
+          meson setup build src -Dtests=true
+
+      - name: Build
+        run: ninja -C build
+
+      - name: Test
+        run: meson test -C build --print-errorlogs
+
+      - name: Verify licensing metadata in unpacked tarball
+        run: |
+          set -eo pipefail
+          test -f src/NOTICE
+
+          fail=0
+          # The NOTICE ships "Copyright 2026 Roman Bakshansky" (a plain
+          # copyright line); accept an explicit SPDX-FileCopyrightText tag
+          # too so a future SPDX-ification does not break the gate.
+          if grep -qF 'SPDX-FileCopyrightText: 2026 Roman Bakshansky' src/NOTICE \
+             || grep -qF 'Copyright 2026 Roman Bakshansky' src/NOTICE; then
+            echo "  OK  NOTICE credits '2026 Roman Bakshansky'"
+          else
+            echo "ERROR: NOTICE is missing the 2026 Roman Bakshansky copyright" >&2
+            fail=1
+          fi
+
+          if grep -qF 'SPDX-License-Identifier: MIT OR Apache-2.0' src/NOTICE; then
+            echo "  OK  NOTICE declares 'MIT OR Apache-2.0'"
+          else
+            echo "ERROR: NOTICE is missing 'MIT OR Apache-2.0'" >&2
+            fail=1
+          fi
+
+          ok=$([ "$fail" -eq 0 ] && echo true || echo false)
+          cat > verify-result.json <<EOF
+          {
+            "ok": ${ok},
+            "checks": {
+              "copyright": "2026 Roman Bakshansky",
+              "license": "MIT OR Apache-2.0"
+            }
+          }
+          EOF
+          echo "Wrote verify-result.json"
+          test "$fail" -eq 0
+
+      - name: Upload verification result
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sessd-verify-result
+          path: verify-result.json
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish GitHub Release
+    # Only after the tarball is built AND verified self-contained. The trusted
+    # ref guard is the decisive gate: a workflow_dispatch on a branch, a pull
+    # request, or any fork event is refused before this job can run.
+    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    needs: [tarball, verify-tarball]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Checkout trusted ref
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Enforce trusted ref and write publish gate
+        env:
+          REF: ${{ github.ref }}
+          EVENT: ${{ github.event_name }}
+          REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eo pipefail
+          trusted=false
+          case "$REF" in
+            refs/tags/v*) trusted=true ;;
+          esac
+          [ "$EVENT" = "push" ] || trusted=false
+
+          # Reject a tag that does not resolve to a real vX.Y.Z, and confirm
+          # the tagged commit is the checked-out HEAD before publishing.
+          if [ "$trusted" = true ]; then
+            case "$TAG" in
+              v[0-9]*.[0-9]*.[0-9]*) ;;
+              *) echo "ERROR: refusing to publish non-version tag: $TAG" >&2; trusted=false ;;
+            esac
+          fi
+          if [ "$trusted" = true ]; then
+            TAG_SHA=$(git rev-list -n 1 "$REF")
+            HEAD_SHA=$(git rev-parse HEAD)
+            if [ -z "$TAG_SHA" ] || [ "$TAG_SHA" != "$HEAD_SHA" ]; then
+              echo "ERROR: tag $REF does not point at the checked-out HEAD" >&2
+              trusted=false
+            fi
+          fi
+
+          ok=false
+          if [ "$trusted" = true ]; then
+            # --verify-tag makes gh confirm the tag exists on the remote.
+            if gh release view "$TAG" --repo "$REPOSITORY" >/dev/null 2>&1; then
+              echo "ERROR: release $TAG already exists; refusing to overwrite" >&2
+            else
+              ok=true
+            fi
+          fi
+
+          cat > publish-gate.json <<EOF
+          {
+            "ref": "${REF}",
+            "tag": "${TAG}",
+            "trusted": ${trusted},
+            "ok": ${ok}
+          }
+          EOF
+          echo "Wrote publish-gate.json"
+          test "$ok" = true
+
+      # A tag push starts ci.yml and release.yml in parallel. Refuse to
+      # publish unless the single required "CI - fast summary" check for the
+      # tagged commit is green, including when that run is still in progress,
+      # was cancelled or timed out.
+      - name: Require green CI - fast for the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_id=""
+          for _ in $(seq 1 60); do
+            run_id=$(gh api "repos/${REPOSITORY}/actions/workflows/ci.yml/runs?event=push&head_sha=${SHA}&per_page=5" \
+              --jq '.workflow_runs[0].id // empty')
+            [ -n "$run_id" ] && break
+            sleep 10
+          done
+          [ -n "$run_id" ] || { echo "::error::no CI - fast run for ${SHA}/${TAG}" >&2; exit 1; }
+
+          status=""
+          for _ in $(seq 1 90); do
+            status=$(gh api "repos/${REPOSITORY}/actions/runs/${run_id}" --jq '.status')
+            [ "$status" = completed ] && break
+            sleep 10
+          done
+          [ "$status" = completed ] || { echo "::error::CI - fast ${run_id} did not finish in time" >&2; exit 1; }
+          conclusion=$(gh api "repos/${REPOSITORY}/actions/runs/${run_id}" --jq '.conclusion // "null"')
+          [ "$conclusion" = success ] || { echo "::error::CI - fast ${run_id} concluded ${conclusion}; refusing to publish" >&2; exit 1; }
+          summary=$(gh run view "$run_id" --repo "$REPOSITORY" --json jobs \
+            --jq '[.jobs[] | select(.name == "CI - fast summary") | .conclusion][0] // empty')
+          [ "$summary" = success ] || { echo "::error::CI - fast summary missing/failed (${summary:-absent})" >&2; exit 1; }
+          echo "CI - fast ${run_id} is green for ${SHA} (${TAG})"
+
+      - name: Download verified tarball
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: sessd-tarball
+          path: dist
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eo pipefail
+          gh release create "$TAG" \
+            dist/*.tar.gz dist/*.sha256sum dist/*.json \
+            --verify-tag --generate-notes

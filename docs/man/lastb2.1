@@ -38,17 +38,19 @@ and then the sessd authfail instance.
 Show only failures for \fIUSER\fR.
 .TP
 .BR \-n ", " \-\-limit " " \fIN\fR
-Show at most \fIN\fR failures; the default is 10 and values above 1000 are
-clamped to 1000. \fIN\fR must be non-negative; zero prints nothing and exits
+Same \fB\-n\fR/\fB\-\-limit\fR semantics as
+.BR last2 (1):
+at most \fIN\fR failures, non-negative, zero prints nothing and exits
 successfully.
 .TP
 .BR \-\-since " " \fIWHEN\fR
-Lower timestamp bound. \fIWHEN\fR is \fIYYYY-MM-DD\fR,
-\fIYYYY-MM-DDTHH:MM:SS\fR, or \fI@epoch\fR.
+Same WHEN formats as
+.BR last2 (1).
 .TP
 .BR \-\-until " " \fIWHEN\fR
-Upper timestamp bound with the same formats. A date-only value includes the
-whole day.
+Same WHEN formats as
+.BR last2 (1);
+a date-only value includes the whole day.
 .TP
 .BR \-f " " \fIFILE\fR ", " \-\-file " " \fIFILE\fR
 Read a legacy 384-byte btmp file in offline mode. btmp stores failed attempts
@@ -56,9 +58,9 @@ as USER_PROCESS records; each record is one failure and no login/logout
 pairing is performed.
 .TP
 .BR \-\-socket " " \fIPATH\fR
-Daemon socket. The default is
-.BR /run/sessd/io.sessd .
-Ignored with
+Daemon socket. Same default and semantics as
+.BR last2 (1);
+ignored with
 .BR \-f .
 .TP
 .B \-\-json

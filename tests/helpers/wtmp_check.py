@@ -11,7 +11,7 @@ Write mode (regenerates the committed fixtures):
 
 The 384-byte layout is the x86_64 glibc one, not a portable utmp: musl uses
 400 bytes, so a host `last` there cannot read these files. That is why this
-tool unpacks raw bytes instead of using the C library struct, wich would
+tool unpacks raw bytes instead of using the C library struct, which would
 silently pick up the layout of whatever host happen to build the fixture.
 """
 

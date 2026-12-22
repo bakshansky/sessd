@@ -32,12 +32,12 @@ last2 -f /var/log/wtmp.1
 | `--until WHEN` | upper bound with the same formats. |
 | `-f`, `--file FILE` | read a legacy 384-byte wtmp file offline. |
 
-The limit defaults to 10 sessions and clamps to 1000; `0` prints nothing and
-exits 0. The daemon path prints one line per session with login time, logout
+The daemon path prints one line per session with login time, logout
 time, and duration; an open session is marked still logged in. `-f` uses the
 shared legacy reader (`sessd_wtmp_read_file()`) and is fully offline: no
 daemon, no SQLite, no writes. It pairs logins and logouts by `(user, tty, pid)`
-and works on rotated files.
+and works on rotated files. See [last2(1)](../man/last2.1) for the limit
+default and clamp.
 
 ## `who2`
 
@@ -58,6 +58,7 @@ Container sessions are printed as `user (container:<id>)`; JSON exposes the raw
 `container` value. Use `who2 --json` when the exact ID matters. With `-u`, the
 `--json` output is also filtered: it prints an object whose `sessions` array
 contains only the requested user's rows, not the unfiltered daemon response.
+See [who2(1)](../man/who2.1) for the JSON shape.
 
 ## `lastlog2`
 
@@ -69,10 +70,10 @@ lastlog2 -u alice
 lastlog2 --json
 ```
 
-The daemon returns only users present in the `lastlog` table. A user who never
-logged in has no row; the client prints `Never logged in` and does not synthesize
-one. On Arch Linux the binary is installed as `sessd-lastlog2`, because
-util-linux already owns `/usr/bin/lastlog2`.
+The daemon returns only users present in the `lastlog` table; the client prints
+`Never logged in` for a user without a row. On Arch Linux the binary is
+installed as `sessd-lastlog2`, because util-linux already owns
+`/usr/bin/lastlog2`. See [lastlog2(1)](../man/lastlog2.1).
 
 ## `lastb2`
 

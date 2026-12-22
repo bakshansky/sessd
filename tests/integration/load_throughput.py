@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Roman Bakshansky
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Throughput and concurrent read/write harness for the 0.1.0 audit."""
+"""Throughput and concurrent read/write harness for sessd 0.1.0."""
 
 import json
 import math
@@ -40,10 +40,10 @@ def call(path, method, parameters, timeout=5.0):
 def main():
     if os.environ.get("SESSD_LOAD_TEST") != "1":
         print("load-throughput: SKIP requires SESSD_LOAD_TEST=1 (rootful Debian job)")
-        return 0
+        return 77
     if os.geteuid() != 0:
         print("load-throughput: SKIP requires root for LoginConfirmed")
-        return 0
+        return 77
     tmp = tempfile.mkdtemp(prefix="sessd-load-")
     socket_path = os.path.join(tmp, "io.sessd")
     config = os.path.join(tmp, "sessd.conf")

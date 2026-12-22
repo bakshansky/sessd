@@ -1,0 +1,65 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+# LCOV exclusion marker baseline: <path>:<line>:<marker>
+# Signatures here are grandfathered by check_lcov_exclusions.py --allowed-new,
+# so the gate fails only on new unjustified markers.
+
+src/config.c:367:LCOV_EXCL_LINE
+src/config.c:368:LCOV_EXCL_LINE
+src/config.c:408:LCOV_EXCL_LINE
+src/config.c:409:LCOV_EXCL_LINE
+src/db.c:265:LCOV_EXCL_BR_LINE
+src/db.c:305:LCOV_EXCL_BR_LINE
+src/db.c:321:LCOV_EXCL_BR_LINE
+src/db.c:732:LCOV_EXCL_BR_LINE
+src/db.c:767:LCOV_EXCL_BR_LINE
+src/db.c:778:LCOV_EXCL_BR_LINE
+src/db.c:794:LCOV_EXCL_BR_LINE
+src/db.c:799:LCOV_EXCL_BR_LINE
+src/db.c:988:LCOV_EXCL_BR_LINE
+src/db.c:1476:LCOV_EXCL_LINE
+src/db.c:1477:LCOV_EXCL_LINE
+src/db.c:1480:LCOV_EXCL_LINE
+src/db.c:1481:LCOV_EXCL_LINE
+src/db.c:1487:LCOV_EXCL_LINE
+src/db.c:1489:LCOV_EXCL_LINE
+src/db.c:1972:LCOV_EXCL_LINE
+src/db.c:1973:LCOV_EXCL_LINE
+src/db.c:1987:LCOV_EXCL_LINE
+src/db.c:1988:LCOV_EXCL_LINE
+src/db.c:2029:LCOV_EXCL_BR_LINE
+src/db.c:2046:LCOV_EXCL_LINE
+src/db.c:2047:LCOV_EXCL_LINE
+src/db.c:2061:LCOV_EXCL_LINE
+src/db.c:2062:LCOV_EXCL_LINE
+src/db.c:2126:LCOV_EXCL_BR_LINE
+src/db.c:2176:LCOV_EXCL_BR_LINE
+src/db_migrate.c:176:LCOV_EXCL_BR_LINE
+src/db_migrate.c:177:LCOV_EXCL_BR_LINE
+src/db_migrate.c:178:LCOV_EXCL_LINE
+src/db_migrate.c:198:LCOV_EXCL_BR_LINE
+src/db_migrate.c:205:LCOV_EXCL_LINE
+src/db_migrate.c:206:LCOV_EXCL_LINE
+src/util_wtmp.c:77:LCOV_EXCL_LINE
+src/util_wtmp.c:78:LCOV_EXCL_LINE
+src/util_wtmp.c:84:LCOV_EXCL_LINE
+src/util_wtmp.c:85:LCOV_EXCL_LINE
+src/util_wtmp.c:86:LCOV_EXCL_LINE
+src/util_wtmp.c:148:LCOV_EXCL_LINE
+src/util_wtmp.c:149:LCOV_EXCL_LINE
+src/util_wtmp.c:150:LCOV_EXCL_LINE
+src/util_wtmp.c:219:LCOV_EXCL_LINE
+src/util_wtmp.c:220:LCOV_EXCL_LINE
+src/util_wtmp.c:333:LCOV_EXCL_LINE
+src/util_wtmp.c:334:LCOV_EXCL_LINE
+src/util_wtmp.c:338:LCOV_EXCL_LINE
+src/util_wtmp.c:442:LCOV_EXCL_LINE
+src/util_wtmp.c:443:LCOV_EXCL_LINE
+src/util_wtmp.c:444:LCOV_EXCL_LINE
+src/util_wtmp.c:448:LCOV_EXCL_LINE
+src/util_wtmp.c:449:LCOV_EXCL_LINE
+src/util_wtmp.c:450:LCOV_EXCL_LINE
+src/util_wtmp.c:464:LCOV_EXCL_LINE
+src/util_wtmp.c:465:LCOV_EXCL_LINE
+src/util_wtmp.c:466:LCOV_EXCL_LINE

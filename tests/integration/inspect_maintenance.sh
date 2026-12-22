@@ -5,7 +5,7 @@
 # Maintenance operations for sessd-inspect: stats, full integrity_check, and
 # VACUUM/WAL truncation. These run against a throwaway DB because VACUUM rewrites
 # the file and integrity_check must also be exercised on a deliberately corrupt
-# copy, neither of wich is safe on a real history database.
+# copy, neither of which is safe on a real history database.
 
 set -eu
 

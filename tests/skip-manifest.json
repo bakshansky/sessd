@@ -1,0 +1,53 @@
+{
+  "_spdx": "MIT OR Apache-2.0",
+  "version": 1,
+  "description": "Expected-SKIP contract for Meson env-gated tests. A gated test may exit 77 (Meson SKIP) only in the jobs listed under expected_skip_jobs; in every ok_required_jobs entry it must return OK. Each gated test name must be a key under \"tests\".",
+  "tests": {
+    "pam-authfail-stack": {
+      "gate_env": "SESSD_PAM_STACK_TEST",
+      "gate_value": "1",
+      "meson_option": "pam=enabled",
+      "skip_expected_when": "SESSD_PAM_STACK_TEST != 1 (the real-PAM stack opt-in is not enabled); the script exits 77 instead of a false PASS",
+      "expected_skip_jobs": [
+        "build-test",
+        "audit-enabled",
+        "sanitizers",
+        "tsan",
+        "valgrind",
+        "coverage",
+        "performance",
+        "musl-build-test",
+        "verify-tarball"
+      ],
+      "ok_required_jobs": [
+        "pam-docs-gate",
+        "rootful"
+      ]
+    },
+    "systemd-privileges": {
+      "gate_env": "SESSD_SYSTEMD_TEST",
+      "gate_value": "1",
+      "meson_option": "systemd=enabled",
+      "skip_expected_when": "SESSD_SYSTEMD_TEST != 1 or no root/systemd PID 1 (rootless and non-systemd runners); the script exits 77 instead of a false PASS",
+      "expected_skip_jobs": [
+        "build-test",
+        "pam-docs-gate",
+        "audit-enabled",
+        "sanitizers",
+        "tsan",
+        "valgrind",
+        "coverage",
+        "rootful",
+        "performance",
+        "sandbox-mac",
+        "pam-latency",
+        "containerized-sessd",
+        "musl-build-test",
+        "verify-tarball"
+      ],
+      "ok_required_jobs": [
+        "live-systemd-vm"
+      ]
+    }
+  }
+}

@@ -166,8 +166,8 @@ $SSH_CMD 'rm -rf /home/ci/build-aarch64 &&
 		meson compile -C /home/ci/build-aarch64 >/tmp/build.log 2>&1' ||
 		fail "aarch64 build failed"
 
-# Run the netlink test explicitly first: meson marks a TAP SKIP as a passing
-# test, but this job exists to prove the process connector works in the VM.
+# Run the netlink test explicitly first: this job exists to prove the process
+# connector works in the VM.
 # shellcheck disable=SC2086
 $SSH_CMD 'sudo /home/ci/build-aarch64/tests/integration/test-pid-monitor-netlink \
 		>/tmp/netlink.log 2>&1; cat /tmp/netlink.log; ! grep -q "# SKIP" /tmp/netlink.log' ||
@@ -196,4 +196,3 @@ timeout_count=$(grep -E '^Timeout:' "$TMP/test.log" | awk '{print $2}')
 [ "$timeout_count" = "0" ] || fail "$timeout_count guest tests timed out"
 
 echo "aarch64-qemu-system: $ok/$total tests passed on aarch64"
-echo "aarch64-qemu-system: pid-monitor-netlink passed (no SKIP)"

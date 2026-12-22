@@ -20,7 +20,7 @@ feature of the reference implementations. Full compatibility is not claimed.
 Use a Varlink-compatible subset over `SOCK_STREAM` UNIX sockets.
 
 - Frames are NUL-terminated JSON objects. A `\0\n` sequence is not a frame:
-  trimming the trailing newline make the decoder accept a frame that Varlink
+  trimming the trailing newline makes the decoder accept a frame that Varlink
   tooling rejects.
 - The service interface is `io.sessd`; introspection is
   `org.varlink.service`.

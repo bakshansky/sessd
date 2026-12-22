@@ -44,7 +44,7 @@ history.
 
 - Binary wtmp/btmp/lastlog are the default sources. wtmpdb and lastlog2 are
   imported only with explicit `--from-wtmpdb PATH` / `--from-lastlog2 PATH`,
-  because silently reading a second database could mix two histories wich
+  because silently reading a second database could mix two histories which
   disagree about the same user.
 - Binary login identity is deterministic through `sessd_wtmp_make_name()`:
   wtmp uses `wtmp:{user}:{login_us}:{tty}:{pid}`, btmp uses

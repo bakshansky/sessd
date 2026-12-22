@@ -8,7 +8,7 @@ pam_sessd \- PAM session and authfail hook for sessd
 [\fBsocket_path=\fR\fIPATH\fR] [\fBspool_dir=\fR\fIPATH\fR]
 [\fBtimeout_ms=\fR\fIMS\fR]
 .br
-.B auth [default=die] pam_sessd.so authfail
+.B auth optional pam_sessd.so authfail
 [\fBsocket_path=\fR\fIPATH\fR] [\fBspool_dir=\fR\fIPATH\fR]
 [\fBtimeout_ms=\fR\fIMS\fR]
 .SH DESCRIPTION
@@ -33,7 +33,9 @@ Before each call the module checks
 .B org.varlink.service.GetInfo
 and requires
 .B api_version=1
-from the daemon; a version mismatch leaves the event spooled and returns
+from the daemon. This is the current beta value read from the code and may
+change; it is not a frozen contract. A version mismatch leaves the event
+spooled and returns
 .BR PAM_SUCCESS .
 The module never denies a login. A daemon outage or a transport timeout leaves
 the event in the spool and returns
@@ -49,10 +51,32 @@ and sees only failures because the preceding
 uses
 .BR [success=done default=ignore] :
 a successful auth returns success immediately and skips authfail. The instance records a failed attempt and
-returns
-.BR PAM_IGNORE ,
-so it never changes the authentication result. It does not implement
-credentials, account management, or password changes.
+always returns
+.BR PAM_IGNORE ;
+it is a pure auditor. Use the
+.B optional
+control (equivalent to
+.BR [success=ok default=ignore] )
+so that PAM ignores that result and the authentication outcome is decided only by
+.BR pam_unix :
+a wrong password stays a failure and a correct password stays a success.
+.PP
+Do
+.B not
+use
+.BR [default=die] ,
+where the \fBdefault\fR action applies to every code not listed explicitly,
+including
+.BR PAM_IGNORE .
+Under
+.BR [default=die] ,
+.B pam_sessd Ns 's
+.B PAM_IGNORE
+is mapped to a hard denial: the stack returns
+.B PAM_PERM_DENIED
+even before prompting for a password, locking out the account, including root
+on the console. It does not implement credentials, account management, or
+password changes.
 .SH OPTIONS
 .TP
 .BI socket_path= PATH
@@ -146,7 +170,7 @@ service file, after any earlier auth modules:
 .PP
 .nf
 auth [success=done default=ignore] pam_unix.so
-auth [default=die] pam_sessd.so authfail
+auth optional pam_sessd.so authfail
 .fi
 .PP
 The

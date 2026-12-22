@@ -15,7 +15,9 @@ The database uses WAL mode; `auto_vacuum` stays off, and space is reclaimed by
 `sessd_db_vacuum()` (`VACUUM`).
 
 The decisions behind the importer is recorded in
-[ADR-0010](../adr/0010-legacy-and-migration.md). To inspect a file without
+[ADR-0010](../adr/0010-legacy-and-migration.md). Command-line options, exit
+status, and the full counter list are in
+[`sessd-migrate(8)`](../man/sessd-migrate.8). To inspect a file without
 importing it, use `last2 -f FILE` or `lastb2 -f FILE`.
 
 ## What is imported
@@ -182,13 +184,10 @@ sessd-migrate --from-lastlog2 /var/lib/lastlog/lastlog2.db
 sessd-migrate --wtmp /var/log/wtmp.1 --from-wtmpdb /var/lib/wtmpdb/wtmp.db
 ```
 
-Statistics printed on success or dry-run:
-
-`records_read`, `sessions_paired`, `orphan_logins`, `orphan_logouts`,
-`unknown_uids`, `corrupted_records`, `lastlog_entries`, `failed_records`,
-`clock_regressions`, `wtmpdb_records`, `wtmpdb_sessions`, `wtmpdb_reboots`,
-`wtmpdb_skipped`, `lastlog2_entries`, `lastlog2_skipped`, and an estimated
-database growth.
+On success or dry-run the command prints counters such as `records_read`,
+`sessions_paired`, `orphan_logins`, and `corrupted_records`, plus an estimated
+database growth. The complete list is in the
+[`sessd-migrate(8)` `OUTPUT` section](../man/sessd-migrate.8).
 
 ## Verification
 

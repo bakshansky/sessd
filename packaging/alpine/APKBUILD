@@ -34,7 +34,7 @@ package() {
 
 	# Alpine uses OpenRC, so the systemd unit and tmpfiles from Meson have no
 	# consumer here; ship both and two supervisors will fight over the daemon,
-	# wich is not fun to debug at 3 a.m.
+	# which is not fun to debug at 3 a.m.
 	rm -rf "$pkgdir/usr/lib/systemd" "$pkgdir/usr/lib/tmpfiles.d" "$pkgdir/usr/lib/sysusers.d"
 
 	install -Dm755 "$builddir/contrib/openrc/sessd" "$pkgdir/etc/init.d/sessd"

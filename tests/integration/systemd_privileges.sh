@@ -2,13 +2,11 @@
 # SPDX-FileCopyrightText: 2026 Roman Bakshansky
 # SPDX-License-Identifier: MIT OR Apache-2.0
 #
-# Positive privilege test for a real systemd VM. Gated because it controls a
-# host service; rootless and non-systemd runners must not touch it.
+# Positive privilege test for a real systemd VM. It controls a host service,
+# so rootless and non-systemd runners must not touch it.
 
 set -eu
 
-# Exit 77 is Meson's SKIP status: a gated test must not be reported as a PASS
-# when its environment is missing.
 if [ "${SESSD_SYSTEMD_TEST:-0}" != "1" ]; then
 	echo "systemd-privileges: SKIP requires SESSD_SYSTEMD_TEST=1 (VM job)"
 	exit 77

@@ -4,14 +4,12 @@
 #
 # Characterize last2's command line and output against golden files. Golden
 # files catch an accidental change in column layout or in how a negative limit
-# is handled, wich no assertion on a single field would notice.
+# is handled, which no assertion on a single field would notice.
 #
 # Usage: cli_golden.sh SESSD LAST2
 #
 # The golden data is fixed (see tests/helpers/cli_golden.sh): alice and bob are
-# closed sessions, carol is still logged in. Run with CLI_GOLDEN_UPDATE=1 to
-# regenerate the checked-in goldens, then inspect the diff before committing:
-# a blind regeneration just bless whatever bug you introduced.
+# closed sessions, carol is still logged in.
 
 set -eu
 

@@ -152,10 +152,10 @@ def wtmp_has(path, user):
 def main() -> int:
     if os.environ.get("SESSD_RELOAD_TEST") != "1":
         print("reload-sighup: SKIP requires SESSD_RELOAD_TEST=1 (rootful job)")
-        return 0
+        return 77
     if os.geteuid() != 0:
         print("reload-sighup: SKIP requires root for LoginConfirmed")
-        return 0
+        return 77
 
     daemon = Daemon()
     failures = 0
@@ -216,7 +216,7 @@ def main() -> int:
         text = daemon.sighup("config reload failed")
         # The warning is emitted in more than one write, and the first read may
         # contain the final fragment already or it may arrive later. Do not
-        # assume either timing, or the test become flaky on a fast machine.
+        # assume either timing, or the test becomes flaky on a fast machine.
         if "keeping current configuration" not in text:
             text += daemon.wait_log("keeping current configuration")
         daemon.request("io.sessd.Status", {})

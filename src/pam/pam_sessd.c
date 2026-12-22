@@ -862,7 +862,7 @@ has_arg(int argc, const char **argv, const char *wanted)
 
 /* Please don't segfault here: we're inside the sshd, and if you didn't keep a
  * spare root shell open, you're about to have a very interesting evening.
- * Times the author forgot this rule: 4 (and counting, LMAO). */
+ * Times the author forgot this rule: 5 (and counting, LMAO). */
 SESSD_PAM_EXPORT int
 pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, const char **argv)
 {

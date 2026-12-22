@@ -78,7 +78,7 @@ else
 			case "$decoded" in
 			*cap_sys_ptrace*)
 				echo "privilege-gate: SKIP caller already has the required capabilities"
-				exit 0
+				exit 77
 				;;
 			esac
 			;;

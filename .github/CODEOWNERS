@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+.github/workflows/ @bakshansky
+.github/CODEOWNERS @bakshansky
+tools/dev/ @bakshansky
+tests/unit/ @bakshansky
+tests/fuzz/ @bakshansky
+tests/integration/ @bakshansky

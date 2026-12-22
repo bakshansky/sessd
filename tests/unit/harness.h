@@ -74,7 +74,7 @@ harness_write_eq_failure(const char *file, int line, const char *actual_expressi
  * sessd_test_run() - run test cases and emit TAP output.
  *
  * Returns 0 when every case passes, 1 otherwise. The TAP plan is printed
- * before the cases so a partial run is still machine-readable.
+ * before the cases so a partial run is still valid TAP.
  */
 static inline int
 sessd_test_run(const struct sessd_test_case *cases, size_t count)

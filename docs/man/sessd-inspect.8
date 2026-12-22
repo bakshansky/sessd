@@ -62,12 +62,6 @@ the exclusive lock exits 1 with a lock/busy diagnostic.
 .TP
 .B 2
 The integrity check reported corruption.
-.SH NOTES
-.B \-\-vacuum
-is the only mutating mode. Stop the daemon before running it; a running daemon
-can hold the exclusive locks and SQLite's busy timeout applies. The command
-reports a locked or busy database and exits 1 rather than corrupting or
-force-unlocking it.
 .SH "SEE ALSO"
 .BR sessd-migrate (8),
 .BR sqlite3 (1)

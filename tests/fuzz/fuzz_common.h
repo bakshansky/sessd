@@ -8,6 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -23,8 +24,20 @@ extern long syscall(long number, ...);
 /* libFuzzer entry points are defined by each harness and called by the
  * runtime; declare them so -Wmissing-prototypes stays clean. Without the
  * prototype the harness itself fails the same warnings-as-errors build as
- * production code, wich is the whole point: a fuzz target that cannot build
+ * production code, which is the point: a fuzz target that cannot build
  * under the strict flags will not catch anything in the nightly run. */
+
+/*
+ * Harnesses assert parser/runtime invariants with abort(); libFuzzer treats
+ * the abort as a crash. FUZZ_CHECK provides that behaviour for all harnesses.
+ */
+#define FUZZ_CHECK(condition)                                                                      \
+	do {                                                                                       \
+		if (!(condition)) {                                                                \
+			abort();                                                                   \
+		}                                                                                  \
+	} while (0)
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 int LLVMFuzzerInitialize(int *argc, char ***argv);
 

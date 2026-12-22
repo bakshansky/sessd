@@ -6,7 +6,7 @@
 # with dbus available: without a system bus there is no logind to track
 # sessions, and the whole live-state mode has nothing to test against.
 # machinectl dedup is attempted but skipped when machined cannot create a
-# session inside a container, wich is a kernel limitation, not a product bug.
+# session inside a container, which is a kernel limitation, not a product bug.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -41,8 +41,8 @@ trap cleanup 0 1 2 15
 
 [ "$(id -u)" -eq 0 ] || fail "must run as root"
 if ! systemctl is-system-running >/dev/null 2>&1; then
-	echo "live-state-systemd: SKIP requires a systemd PID 1 runner (VM or host); the Forgejo runner uses tail as PID 1" >&2
-	exit 0
+	echo "live-state-systemd: SKIP requires a systemd PID 1 runner (VM or host); the CI runner uses tail as PID 1" >&2
+	exit 77
 fi
 [ -x "$SESSD" ] || fail "daemon not found: $SESSD"
 [ -f "$PAM_MODULE" ] || fail "PAM module not found: $PAM_MODULE"

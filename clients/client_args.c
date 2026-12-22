@@ -77,7 +77,7 @@ find_rule(const struct sessd_client_parse_spec *spec, const char *argument)
 		/* An empty short_name is a placeholder for long-only rules, so it
 		 * must never match an empty argv item. strcmp(argument, "") would
 		 * succeed for `last2 ""` and pick --socket instead of complaining
-		 * about an unknown option, wich is a confusing error to debug. */
+		 * about an unknown option, which is a confusing error to debug. */
 		if ((rule->short_name[0] != '\0' && strcmp(argument, rule->short_name) == 0) ||
 		    strcmp(argument, rule->long_name) == 0) {
 			return rule;

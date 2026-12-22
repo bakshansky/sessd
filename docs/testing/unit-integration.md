@@ -35,9 +35,9 @@ A single test:
 meson test -C build 'sessd:dispatch' --print-errorlogs
 ```
 
-`meson test -C build --list` reports the suite composition: 22 `unit`
-executables, 1 `unit-heavy` executable, and 25 `integration` tests, for 48
-total.
+`meson test -C build --list` reports the registered suite composition. The
+suite split is also available through `--suite unit`, `--suite unit-heavy`, and
+`--suite integration`.
 
 ## Unit tests
 
@@ -55,12 +55,12 @@ total.
 | `maintenance` | abort expired, boot mismatch, prune batches |
 | `pam-stack`, `pam` | real PAM stack, spool, replay, `api_version=1`, container identity |
 | `spool-replay` | file ordering, corrupt input, read errors, quotas, atomic publish |
-| `shadow` | 384-byte layout, logrotate, 2038 skip |
+| `shadow` | 384-byte layout, logrotate, skip past unsigned 32-bit (2106) |
 | `live-state` | standalone/systemd merge, dedup, outage handling |
 | `clients`, `client-common`, `client-timestamp` | output, filters, JSON, timestamp parsing |
 | `util`, `util-wtmp` | strings, time, UUIDv7, legacy record parsing |
 
-The unit suite use injectable operation tables and linker `--wrap` hooks; it
+The unit suite uses injectable operation tables and linker `--wrap` hooks; it
 does not need root, a real login service, systemd, or netlink privileges.
 
 ## Integration tests
@@ -78,11 +78,14 @@ The integration suite runs real binaries and sockets in a temporary directory:
 - load throughput (`SESSD_LOAD_TEST=1`);
 - PAM through a real service stack.
 
+The `reload-sighup` test checks the runtime reload behavior described in
+[configuration.md](../usage/configuration.md#sighup-reload); the normative
+semantics are in `sessd.conf(5)`.
+
 Tests that cannot run print `SKIP` with a reason or fail closed when a required
-capability is missing. Only two Meson gates return exit 77, which Meson reports
-as SKIP: `systemd-privileges` and `pid-monitor-netlink`. A rootless
-`meson test -C build` reports 46 OK and 2 SKIP. Other env-gated tests print a
-SKIP message and exit 0. A skip is not a silent pass: the CI log keeps the
+capability is missing. Two Meson gates return exit 77, which Meson reports as
+SKIP: `systemd-privileges` and `pid-monitor-netlink`. Other env-gated tests
+print a SKIP message and exit 0. A skip is not a silent pass: the CI log keeps the
 reason, and rootful jobs re-run the gated tests with the environment set. For
 example `systemd-privileges` gets `SESSD_SYSTEMD_TEST=1` when built with
 `-Dsystemd=enabled`.
@@ -105,7 +108,7 @@ meson test -C build-tsan --print-errorlogs
 ```
 
 TSan builds disable FORTIFY; see [../development/tsan-fortify.md](../development/tsan-fortify.md).
-Valgrind run the unit suite under
+Valgrind runs the unit suite under
 `tests/integration/valgrind-wrapper.sh` via `meson test --wrap`.
 
 The Linux audit backend is optional at build time. The `audit-enabled` CI job

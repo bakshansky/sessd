@@ -20,7 +20,7 @@ override_dh_auto_install:
 	dh_auto_install
 	# dh_installsystemd places the unit at the path used by the target release
 	# (/lib on Debian 12, /usr/lib on newer ones). Drop the Meson copy so the
-	# package do not ship the same unit twice under two paths.
+	# the package does not ship the same unit twice under two paths.
 	rm -f debian/tmp/usr/lib/systemd/system/sessd.service
 
 override_dh_install:

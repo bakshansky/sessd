@@ -39,8 +39,9 @@ __wrap_read(int fd, void *buffer, size_t count)
 }
 
 #if defined(__GLIBC__)
-/* FORTIFY_SOURCE rewrites read(fd, buf, sizeof(buf) - 1) to __read_chk, so the
- * plain --wrap=read would be bypassed in sanitizer builds. */
+/* glibc-only; musl has no __read_chk FORTIFY_SOURCE redirect. FORTIFY_SOURCE
+ * rewrites read(fd, buf, sizeof(buf) - 1) to __read_chk, so the plain
+ * --wrap=read would be bypassed in sanitizer builds. */
 // NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp): the linker --wrap ABI requires the __wrap_ prefix.
 ssize_t __wrap___read_chk(int fd, void *buffer, size_t count, size_t buffer_size);
 // NOLINTNEXTLINE(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp): the linker --wrap ABI requires the __wrap_ prefix.

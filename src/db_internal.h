@@ -14,7 +14,7 @@
  * Production code must use the public DB API, otherwise a test-only PRAGMA
  * could leak into the daemon. This internal seam lets unit tests set
  * connection-local PRAGMAs (busy timeout, max_page_count) and hold locks that
- * exercise SQLITE_BUSY, SQLITE_FULL and corruption paths, wich are hard to
+ * exercise SQLITE_BUSY, SQLITE_FULL and corruption paths, which are hard to
  * trigger through the public API alone.
  *
  * @param db open database handle; NULL returns NULL.

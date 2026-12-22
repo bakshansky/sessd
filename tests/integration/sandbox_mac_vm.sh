@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Roman Bakshansky
 # SPDX-License-Identifier: MIT OR Apache-2.0
 #
-# Root-only sandbox and MAC gate for the systemd VM.
+# Root-only sandbox and MAC check for the systemd VM.
 #
 # The VM runner's git user is allowed to run only
 # /usr/local/bin/live-state-systemd.sh through sudo. The CI job touches

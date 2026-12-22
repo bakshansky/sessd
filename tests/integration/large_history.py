@@ -248,7 +248,7 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     if os.environ.get("SESSD_PERFORMANCE_TEST") != "1":
         print("large-history: SKIP requires SESSD_PERFORMANCE_TEST=1 (isolated rootful job)")
-        return 0
+        return 77
     args = parse_args()
     global SESSD, MIGRATE, LAST2, WHO2, LASTLOG2
     SESSD = args.sessd

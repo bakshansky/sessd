@@ -8,8 +8,7 @@
 #
 # The fixed database contains lastlog rows for alice and bob. Empty responses
 # come from a fixed Varlink server because a daemon with an empty lastlog table
-# would require a second database. Run with CLI_GOLDEN_UPDATE=1 to regenerate
-# the goldens, then inspect the diff.
+# would require a second database.
 
 set -eu
 
