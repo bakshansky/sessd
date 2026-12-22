@@ -47,6 +47,9 @@ sessions. Each session includes
 .BR session_id ,
 and the other fields documented in
 .BR sessd (8).
+\fBlogout_us\fR is always an integer (0 when unknown), never JSON null;
+\fBlogout_known\fR distinguishes an open session (\fBlogout_us\fR is 0) from a
+closed one (\fBlogout_us\fR is a timestamp).
 .TP
 .B \-\-help
 Show usage.

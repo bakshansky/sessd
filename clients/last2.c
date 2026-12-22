@@ -167,6 +167,8 @@ print_one_session(json_t *session)
 	const char *container = sessd_client_json_string(session, "container");
 	int64_t     login_us = sessd_client_json_int(session, "login_us");
 	int64_t     logout_us = sessd_client_json_int(session, "logout_us");
+	bool        logout_known = sessd_client_json_bool(session, "logout_known");
+	bool        still_logged_in = sessd_client_json_bool(session, "still_logged_in");
 	char        display[SESSD_MAX_USER_LEN + SESSD_MAX_CONTAINER_LEN + 32U];
 	char        safe_tty[SESSD_MAX_TTY_LEN + 1U];
 	char        safe_host[SESSD_MAX_HOST_LEN + 1U];
@@ -183,10 +185,12 @@ print_one_session(json_t *session)
 	sessd_client_format_user(user, container, display, sizeof(display));
 	sessd_sanitize_text(display);
 	sessd_client_format_time(login_us, false, login, sizeof(login));
-	if (sessd_client_json_bool(session, "still_logged_in")) {
+	if (logout_known) {
+		sessd_client_format_duration(logout_us - login_us, duration, sizeof(duration));
+	} else if (still_logged_in) {
 		sessd_copy_truncate(duration, sizeof(duration), "still logged in");
 	} else {
-		sessd_client_format_duration(logout_us - login_us, duration, sizeof(duration));
+		sessd_copy_truncate(duration, sizeof(duration), "?");
 	}
 	sessd_client_printf(stdout, "%-8s %-12s %-20s %-16s %s\n", display,
 	                    safe_tty[0] == '\0' ? "-" : safe_tty,
@@ -300,16 +304,10 @@ offline_add_session(json_t *array, const struct sessd_wtmp_session *session)
 	    add_json_field(object, "source", json_string("pam")) != 0 ||
 	    add_json_field(object, "login_us", json_integer(session->login_us)) != 0 ||
 	    add_json_field(object, "idle_us", json_integer(0)) != 0 ||
-	    add_json_field(object, "idle_known", json_false()) != 0) {
-		json_decref(object);
-		return -ENOMEM;
-	}
-	if (session->still_logged_in) {
-		if (add_json_field(object, "logout_us", json_null()) != 0) {
-			json_decref(object);
-			return -ENOMEM;
-		}
-	} else if (add_json_field(object, "logout_us", json_integer(session->logout_us)) != 0) {
+	    add_json_field(object, "idle_known", json_false()) != 0 ||
+	    add_json_field(object, "logout_us",
+	                   json_integer(session->still_logged_in ? 0 : session->logout_us)) != 0 ||
+	    add_json_field(object, "logout_known", json_boolean(!session->still_logged_in)) != 0) {
 		json_decref(object);
 		return -ENOMEM;
 	}

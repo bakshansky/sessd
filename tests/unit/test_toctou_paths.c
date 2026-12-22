@@ -472,7 +472,10 @@ mk_hostile_tree(unsigned seed, struct hostile_tree *tree)
 	case PARENT_SYMLINK: {
 		char real_directory[PATH_MAX];
 
-		(void)snprintf(tree->parent, sizeof(tree->parent), "%s/parent", tree->base);
+		if (join_path(tree->base, "parent", tree->parent, sizeof(tree->parent)) != 0) {
+			remove_tree(tree->base);
+			return -ENAMETOOLONG;
+		}
 		if (join_path(tree->base, "attacker", real_directory, sizeof(real_directory)) !=
 		            0 ||
 		    mkdir(real_directory, 0700) != 0 || symlink("attacker", tree->parent) != 0) {
@@ -483,7 +486,10 @@ mk_hostile_tree(unsigned seed, struct hostile_tree *tree)
 		break;
 	}
 	case PARENT_WORLD_WRITABLE:
-		(void)snprintf(tree->parent, sizeof(tree->parent), "%s/parent", tree->base);
+		if (join_path(tree->base, "parent", tree->parent, sizeof(tree->parent)) != 0) {
+			remove_tree(tree->base);
+			return -ENAMETOOLONG;
+		}
 		if (mkdir(tree->parent, 0700) != 0 || chmod(tree->parent, 0777) != 0) {
 			rc = -errno;
 			remove_tree(tree->base);
@@ -491,7 +497,10 @@ mk_hostile_tree(unsigned seed, struct hostile_tree *tree)
 		}
 		break;
 	case PARENT_NO_EXECUTE:
-		(void)snprintf(tree->parent, sizeof(tree->parent), "%s/parent", tree->base);
+		if (join_path(tree->base, "parent", tree->parent, sizeof(tree->parent)) != 0) {
+			remove_tree(tree->base);
+			return -ENAMETOOLONG;
+		}
 		if (mkdir(tree->parent, 0700) != 0) {
 			rc = -errno;
 			remove_tree(tree->base);
@@ -500,7 +509,10 @@ mk_hostile_tree(unsigned seed, struct hostile_tree *tree)
 		break;
 	case PARENT_ROOT_OWNED:
 	default:
-		(void)snprintf(tree->parent, sizeof(tree->parent), "%s/parent", tree->base);
+		if (join_path(tree->base, "parent", tree->parent, sizeof(tree->parent)) != 0) {
+			remove_tree(tree->base);
+			return -ENAMETOOLONG;
+		}
 		if (mkdir(tree->parent, 0700) != 0) {
 			rc = -errno;
 			remove_tree(tree->base);

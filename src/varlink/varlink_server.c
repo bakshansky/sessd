@@ -547,7 +547,12 @@ listener_open(const char *path, int *out_fd)
 		(void)close(fd);
 		return rc;
 	}
-	if (fchmod(fd, 0666) != 0) {
+	/* fchmod() on an AF_UNIX socket fd does not change its filesystem mode
+	 * on Linux; chmod() on the path is required. This is safe here because
+	 * listener_open() already lstat()-ed and unlink()-ed the path and bound
+	 * this socket in a 0755 sessd-owned directory, so a non-owner cannot
+	 * swap the path between bind() and chmod(). */
+	if (chmod(path, 0666) != 0) {
 		rc = -errno;
 		(void)close(fd);
 		(void)unlink(path);

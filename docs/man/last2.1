@@ -125,7 +125,10 @@ offline sessions use the same shape as the daemon response. The
 that
 .BR sessd-migrate (8)
 would assign to the same login, so an offline view and a later import describe
-the same sessions.
+the same sessions. Both views include \fBlogout_known\fR: \fBlogout_us\fR is
+always an integer (0 when unknown), never JSON null, and \fBlogout_known\fR
+tells whether it is a real logout timestamp (true for a closed session, false
+for an open one where \fBlogout_us\fR is 0).
 .PP
 On Alpine, BusyBox
 .B last

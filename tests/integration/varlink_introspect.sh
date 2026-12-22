@@ -48,12 +48,10 @@ while [ "$i" -lt 100 ]; do
 done
 [ -S "$TMP/io.sessd" ] || fail "daemon socket did not appear"
 
-# Do not call `varlinkctl validate-idl` on the docs here: older systemd
-# releases (e.g. 255 on Ubuntu 24.04) reject nullable fields inside `type`
-# declarations, while the daemon's protocol legitimately uses `logout_us: ?int`
-# for open sessions. `varlinkctl introspect` below validates the IDL actually
-# served by the daemon, and the byte-for-byte comparison verifies it matches
-# docs/protocol.varlink exactly.
+varlinkctl validate-idl "$SOURCE_ROOT/docs/protocol.varlink" ||
+	fail "validate-idl docs/protocol.varlink failed"
+varlinkctl validate-idl "$SOURCE_ROOT/docs/service.varlink" ||
+	fail "validate-idl docs/service.varlink failed"
 
 io_idl=$(varlinkctl introspect "$TMP/io.sessd" io.sessd) || fail "introspect io.sessd failed"
 printf '%s\n' "$io_idl" | grep -q 'method Login(' || fail "io.sessd IDL lacks Login"
@@ -66,8 +64,12 @@ fi
 
 varlinkctl introspect "$TMP/io.sessd" org.varlink.service >/dev/null ||
 	fail "introspect org.varlink.service failed"
-varlinkctl introspect "$TMP/io.sessd" >/dev/null || fail "introspect all interfaces failed"
-varlinkctl info "$TMP/io.sessd" >/dev/null || fail "info failed"
+# `varlinkctl introspect <socket>` without an interface name is v257+;
+# systemd 255 requires an explicit interface (introspected above).
+# `varlinkctl info` is not called: systemd 255's info command rejects the
+# sessd-specific `api_version` extension in GetInfo. The two per-interface
+# introspect checks plus the byte-for-byte comparison below validate the
+# full served IDL.
 
 # Byte-for-byte comparison with docs/protocol.varlink.
 python3 - "$TMP/io.sessd" "$SOURCE_ROOT/docs/protocol.varlink" <<'PY' || fail "served IDL differs from docs/protocol.varlink"

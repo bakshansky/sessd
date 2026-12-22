@@ -59,6 +59,7 @@ tool_golden_normalize() {
 				-e 's/"db_size_bytes": [0-9]+/"db_size_bytes": <BYTES>/' \
 				-e 's/"current_boot_id": "[^"]+"/"current_boot_id": "<BOOT_ID>"/' \
 				-e 's/"oldest_boot_id_in_db": "[^"]+"/"oldest_boot_id_in_db": "<BOOT_ID>"/' \
+				-e 's/\\n(Tree [0-9]+ page |Page )[0-9]+: /\\n<PAGE>: /g' \
 				"$src" >"$dst"
 		else
 			cp "$src" "$dst"
@@ -76,6 +77,7 @@ tool_golden_normalize() {
 		-e 's/^(sessd: \[warn\] live-state: logind bus unavailable: ).*$/\1<ERRNO>/' \
 		-e 's/^(sessd: (logging initialization failed|daemon startup failed): ).*$/\1<ERRNO>/' \
 		-e 's/^(logs=(error|warn): (database open failed|database permissions failed|session init failed|live-state init failed|varlink init failed|daemon loop failed|spool replay failed): ).*$/\1<ERRNO>/' \
+		-e 's/^(Tree [0-9]+ page |Page )[0-9]+: /<PAGE>: /' \
 		-e 's/[[:space:]]+$//' \
 		-e '/^profiling:.*/d' \
 		-e '/^libgcov profiling error:.*/d' \

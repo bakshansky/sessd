@@ -1,2 +1,2 @@
 sessd-inspect: corrupted: *** in database main ***
-Tree 2 page 2: btreeInitPage() returns error code 11
+<PAGE>: btreeInitPage() returns error code 11

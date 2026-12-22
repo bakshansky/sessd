@@ -343,7 +343,8 @@ def derive_oracle(none_records, btmp_records, lastlog_records, truncated):
             "host": sanitize(rec["host"]),
             "pid": rec["pid"],
             "login_us": login_us,
-            "logout_us": None,
+            "logout_us": 0,
+            "logout_known": False,
             "still_logged_in": True,
         })
 
@@ -373,6 +374,7 @@ def derive_oracle(none_records, btmp_records, lastlog_records, truncated):
             clock_regressions += 1
             logout_us = match["login_us"]
         match["logout_us"] = logout_us
+        match["logout_known"] = True
         match["still_logged_in"] = False
 
     sessions.sort(key=lambda s: (-s["login_us"], -s["login_us"]))
@@ -434,6 +436,7 @@ def derive_oracle(none_records, btmp_records, lastlog_records, truncated):
             "host": session["host"],
             "login_us": session["login_us"],
             "logout_us": session["logout_us"],
+            "logout_known": session["logout_known"],
             "still_logged_in": session["still_logged_in"],
         })
 
@@ -543,6 +546,7 @@ def sessions_from_last2_json(data):
             "host": entry.get("host"),
             "login_us": entry.get("login_us"),
             "logout_us": entry.get("logout_us"),
+            "logout_known": entry.get("logout_known"),
             "still_logged_in": entry.get("still_logged_in"),
             "session_id": entry.get("session_id"),
             "event_id": entry.get("event_id"),
@@ -581,13 +585,14 @@ def sessions_from_migrate_state(text):
         if fields.get("type") != "1":
             continue
         logout = fields.get("logout_us")
+        known = logout is not None and logout != "None"
         out.append({
             "event_id": parts[0],
             "user": fields.get("user"),
             "tty": fields.get("tty"),
             "login_us": int(fields.get("login_us", 0)),
-            "logout_us": None if logout == "None" or logout is None
-            else int(logout),
+            "logout_us": int(logout) if known else 0,
+            "logout_known": known,
         })
     return sorted(out, key=lambda s: str(s["event_id"]))
 
@@ -783,6 +788,7 @@ def run_migration(paths, oracle, workdir, raw_out):
             "tty": s["tty"],
             "login_us": s["login_us"],
             "logout_us": s["logout_us"] or s["login_us"],
+            "logout_known": s["logout_known"],
         } for s in oracle["imported_sessions"]],
         "migrate_state",
     )
@@ -820,6 +826,7 @@ def build_varlink_responses(oracle):
             "idle_us": 0,
             "idle_known": False,
             "logout_us": s["logout_us"],
+            "logout_known": s["logout_known"],
             "still_logged_in": s["still_logged_in"],
             "status": "closed" if not s["still_logged_in"] else "confirmed",
             "type": "login",

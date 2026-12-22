@@ -275,10 +275,11 @@ service_error(const char *code, const char *key, const char *value)
  *
  * The two backends disagree on detail - a stored row has a real logout_us and
  * a status/type pair, while a live session is always open and idle-aware - so
- * they are normalized into this struct before serialization. has_logout exists
- * because logout_us = 0 is a valid timestamp; without this flag a closed row
- * would be emitted as JSON null and look like an open session. Strings are
- * borrowed from the backend and only live for the duration of the call.
+ * they are normalized into this struct before serialization. logout_us is
+ * always emitted as an integer; logout_known tells whether that value is a
+ * real logout timestamp (false for open sessions, where logout_us is 0).
+ * Strings are borrowed from the backend and only live for the duration of the
+ * call.
  */
 struct session_json_fields {
 	const char *session_id;
@@ -292,8 +293,8 @@ struct session_json_fields {
 	int64_t     login_us;
 	int64_t     idle_us;
 	bool        idle_known;
-	bool        has_logout;
 	int64_t     logout_us;
+	bool        logout_known;
 	bool        still_logged_in;
 	const char *status;
 	const char *type;
@@ -339,11 +340,10 @@ session_to_json(const struct session_json_fields *fields)
 		ok = add_bool(object, "idle_known", fields->idle_known) == 0;
 	}
 	if (ok) {
-		if (fields->has_logout) {
-			ok = add_int(object, "logout_us", fields->logout_us) == 0;
-		} else {
-			ok = json_object_set_new(object, "logout_us", json_null()) == 0;
-		}
+		ok = add_int(object, "logout_us", fields->logout_us) == 0;
+	}
+	if (ok) {
+		ok = add_bool(object, "logout_known", fields->logout_known) == 0;
 	}
 	if (ok) {
 		ok = add_bool(object, "still_logged_in", fields->still_logged_in) == 0;
@@ -376,8 +376,8 @@ session_json(const struct sessd_session_t *session)
 		.login_us = session->login_us,
 		.idle_us = 0,
 		.idle_known = false,
-		.has_logout = !session->still_logged_in,
-		.logout_us = session->logout_us,
+		.logout_us = session->still_logged_in ? 0 : session->logout_us,
+		.logout_known = !session->still_logged_in,
 		.still_logged_in = session->still_logged_in,
 		.status = status_name(session->status),
 		.type = type_name(session->type),
@@ -402,8 +402,8 @@ live_session_json(const struct sessd_live_session *session)
 		.login_us = session->login_us,
 		.idle_us = session->idle_us,
 		.idle_known = session->idle_known,
-		.has_logout = false,
 		.logout_us = 0,
+		.logout_known = false,
 		.still_logged_in = true,
 		.status = logind ? "active" : "confirmed",
 		.type = "login",

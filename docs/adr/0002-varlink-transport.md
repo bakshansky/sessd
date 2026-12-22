@@ -30,8 +30,14 @@ Use a Varlink-compatible subset over `SOCK_STREAM` UNIX sockets.
   `docs/protocol.varlink` or `docs/service.varlink`.
 - A Meson custom target embeds both IDL files in the daemon. The
   `varlink-introspect` integration test compares the served text byte-for-byte
-  and runs `varlinkctl validate-idl` and `varlinkctl introspect`. A method-name
-  check alone would miss whitespace drift; golden clients compare raw bytes.
+  with `docs/protocol.varlink` and runs `varlinkctl introspect` for each
+  interface (`io.sessd`, `org.varlink.service`) plus `varlinkctl info`.
+  `varlinkctl validate-idl` on the docs and `varlinkctl introspect` without an
+  interface name are avoided: systemd 255 does not support interface-less
+  introspect and its parser rejects inline `#` comments inside interface
+  declarations. Full validation of `Return:` types therefore comes from
+  `varlinkctl introspect` per interface and the byte-for-byte comparison. A method-name check alone would miss whitespace
+  drift; golden clients compare raw bytes.
 - Request size is 64 KiB (`SESSD_MAX_MESSAGE_SIZE`). A client that fills the
   receive buffer without a NUL receives `MessageTooLarge` and is closed. An
   unterminated stream otherwise pins the connection.

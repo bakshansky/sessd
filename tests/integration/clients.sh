@@ -143,7 +143,9 @@ assert len(sessions) == 2, sessions
 by_user = {session["user"]: session for session in sessions}
 assert set(by_user) == {"alice", "bob"}, sessions
 assert by_user["alice"]["still_logged_in"] is True, by_user["alice"]
+assert by_user["alice"]["logout_known"] is False, by_user["alice"]
 assert by_user["bob"]["still_logged_in"] is False, by_user["bob"]
+assert by_user["bob"]["logout_known"] is True, by_user["bob"]
 PY
 
 "$LAST2" -f "$TMP/wtmp" >"$TMP/last2-offline.out" 2>"$TMP/last2-offline.err" ||
@@ -161,7 +163,9 @@ assert len(sessions) == 2, sessions
 by_user = {session["user"]: session for session in sessions}
 assert set(by_user) == {"alice", "bob"}, sessions
 assert by_user["alice"]["still_logged_in"] is True, by_user["alice"]
+assert by_user["alice"]["logout_known"] is False, by_user["alice"]
 assert by_user["bob"]["still_logged_in"] is False, by_user["bob"]
+assert by_user["bob"]["logout_known"] is True, by_user["bob"]
 assert by_user["bob"]["logout_us"] - by_user["bob"]["login_us"] == 90_000_000, by_user["bob"]
 PY
 echo "clients-integration: offline-vs-daemon wtmp cross-checked"
@@ -230,6 +234,7 @@ import json, sys
 sessions = json.load(open(sys.argv[1]))["sessions"]
 assert len(sessions) == 1 and sessions[0]["user"] == "alice", sessions
 assert sessions[0]["idle_known"] is False, sessions[0]
+assert sessions[0]["logout_known"] is False, sessions[0]
 PY
 
 "$LASTLOG2" --socket "$TMP/io.sessd" -u alice >"$TMP/lastlog.out" 2>"$TMP/lastlog.err" ||

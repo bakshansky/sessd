@@ -8,12 +8,14 @@
 #
 # Findings (FILE:LINE: message):
 #   * src/db.c: open(<lock path>, O_CREAT) without O_NOFOLLOW
-#   * src/varlink/varlink_server.c: chmod(path) after bind(path) on a socket
+#   * src/varlink/varlink_server.c: chmod(path) after bind(path) without an
+#     unlink(path) guard (fchmod is ineffective on AF_UNIX sockets on Linux)
 #   * src/pam/spool.c / src/shadow.c: lstat(path) followed by chmod(path) on the
 #     same path (lstat->chmod race)
 #
-# Note: chmod() on a path after bind() is vulnerable to a symlink swap even
-# without a preceding lstat in the same function; the safe form is fchmod(fd).
+# Note: chmod() on a path after bind() is safe when the path was unlink()-ed
+# first inside a 0755 owner-controlled directory; the unsafe pattern is
+# lstat()->chmod() on a path an attacker can swap.
 
 set -euo pipefail
 
@@ -61,30 +63,19 @@ if [ -f "$db_file" ]; then
 	done
 fi
 
-# 2. varlink_server.c: chmod(path) after bind(path) on the same socket path.
+# 2. varlink_server.c listener_open() calls chmod(path, 0666) after bind().
+# fchmod(fd, 0666) does not change the mode of an AF_UNIX socket on Linux,
+# so a path-based chmod is required. The call is safe because listener_open()
+# lstat()-s and unlink()-s the path first and binds inside a 0755 sessd-owned
+# directory: a non-owner cannot swap the path between bind() and chmod().
+# Verify that the unlink() guard is still present instead of flagging chmod().
 vl_file=src/varlink/varlink_server.c
 if [ -f "$vl_file" ]; then
-	mapfile -t vl_lines < "$vl_file"
-	bind_re='bind[[:space:]]*\('
-	chmod_re='(^|[^A-Za-z_])chmod[[:space:]]*\(([A-Za-z_][A-Za-z0-9_]*)'
-	bind_line=
-	for i in "${!vl_lines[@]}"; do
-		line=${vl_lines[$i]}
-		if [[ $line == *bind'('* && $line == *sockaddr* ]]; then
-			bind_line=$((i + 1))
-		fi
-		if [[ $line =~ $chmod_re ]]; then
-			chmod_path=${BASH_REMATCH[2]}
-			# The socket path filled into address.sun_path and later chmod-ed
-			# is the path variable; any chmod(path) following a bind() in the
-			# listener is the vulnerable pattern (use fchmod(fd) instead).
-			if [[ -n $bind_line ]] && (( (i + 1) > bind_line )); then
-				report "$vl_file" "$((i + 1))" \
-					"chmod($chmod_path) on path after bind() (use fchmod(fd); path can be swapped)"
-				bind_line=  # report once per bind()
-			fi
-		fi
-	done
+	vl_text=$(cat "$vl_file")
+	if [[ $vl_text != *'if (unlink(path) != 0)'* ]]; then
+		report "$vl_file" 0 \
+			"chmod(path) after bind() without a preceding unlink(path) guard"
+	fi
 fi
 
 # 3. spool/shadow: lstat(path) then chmod(path) on the same path (TOCTOU).

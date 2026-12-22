@@ -122,7 +122,10 @@ An old daemon that does not implement `Lastb` reports a version-skew error; in
       "container": "",
       "source": "pam",
       "login_us": 1767225600000000,
+      "idle_us": 0,
+      "idle_known": false,
       "logout_us": 0,
+      "logout_known": false,
       "still_logged_in": true,
       "status": "confirmed"
     }
@@ -131,9 +134,11 @@ An old daemon that does not implement `Lastb` reports a version-skew error; in
 ```
 
 Timestamps are microseconds since the Unix epoch; an empty string means absent.
-`Who` rows also carry `idle_us` and `idle_known`; a logind-only row has
-`source = "logind"` and `status = "active"`. Do not parse the text output in
-scripts; use `--json`.
+`logout_us` is always an integer (0 when unknown), never JSON null;
+`logout_known` distinguishes an open session (`logout_us` is 0) from a closed
+one (`logout_us` is a timestamp). `Who` rows also carry `idle_us` and
+`idle_known`; a logind-only row has `source = "logind"` and `status = "active"`.
+Do not parse the text output in scripts; use `--json`.
 
 ## Exit status and errors
 

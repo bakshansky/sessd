@@ -258,7 +258,11 @@ parse_local_datetime(const char *text, size_t length, int64_t *out_us)
 	value.tm_isdst = -1;
 	errno = 0;
 	epoch = mktime(&value);
-	if (epoch == (time_t)-1 && errno != 0) {
+	/* glibc 2.35 sets errno=ENOENT when mktime() crosses the epoch without
+	 * a timezone file, while still returning the correct negative time_t.
+	 * Only EOVERFLOW is a real failure; field normalization below catches
+	 * invalid dates regardless of errno. */
+	if (epoch == (time_t)-1 && errno == EOVERFLOW) {
 		return -EINVAL;
 	}
 	/* mktime() happily rolls Feb 30 into Mar 1 instead of rejecting it, so

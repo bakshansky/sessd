@@ -1146,6 +1146,7 @@ test_read_model(void)
 	            0);
 	ASSERT_TRUE(json_is_false(json_object_get(item, "still_logged_in")));
 	ASSERT_EQ_INT((int)json_integer_value(json_object_get(item, "logout_us")), 2500);
+	ASSERT_TRUE(json_is_true(json_object_get(item, "logout_known")));
 	json_decref(response);
 
 	response = exchange(&fixture, "{\"method\":\"io.sessd.Lastlog\",\"parameters\":"
@@ -1244,6 +1245,7 @@ test_login_lifecycle(void)
 		ASSERT_TRUE(item != NULL);
 		ASSERT_TRUE(json_is_false(json_object_get(item, "still_logged_in")));
 		ASSERT_TRUE(json_integer_value(json_object_get(item, "logout_us")) > 0);
+		ASSERT_TRUE(json_is_true(json_object_get(item, "logout_known")));
 		ASSERT_TRUE(strcmp(json_string_value(json_object_get(item, "status")), "closed") ==
 		            0);
 	}
@@ -1373,6 +1375,7 @@ test_login_confirmed_and_logout(void)
 		ASSERT_TRUE(item != NULL);
 		ASSERT_TRUE(json_is_false(json_object_get(item, "still_logged_in")));
 		ASSERT_TRUE(json_integer_value(json_object_get(item, "logout_us")) > 0);
+		ASSERT_TRUE(json_is_true(json_object_get(item, "logout_known")));
 	}
 	json_decref(response);
 
@@ -1810,7 +1813,7 @@ test_golden_last_session_json(void)
 		"\"event_id\":\"last-1\",\"user\":\"alice\",\"tty\":\"pts/0\","
 		"\"host\":\"host-a\",\"service\":\"sshd\",\"container\":\"\",\"source\":\"pam\","
 		"\"login_us\":1000,\"idle_us\":0,\"idle_known\":false,"
-		"\"logout_us\":null,\"still_logged_in\":true,"
+		"\"logout_us\":0,\"logout_known\":false,\"still_logged_in\":true,"
 		"\"status\":\"confirmed\",\"type\":\"login\"}]}}";
 	struct fixture fixture;
 	json_t        *response;
@@ -1839,7 +1842,7 @@ test_golden_who_pam_json(void)
 		"\"event_id\":\"last-1\",\"user\":\"alice\",\"tty\":\"pts/0\","
 		"\"host\":\"host-a\",\"service\":\"sshd\",\"container\":\"\",\"source\":\"pam\","
 		"\"login_us\":1000,\"idle_us\":0,\"idle_known\":false,"
-		"\"logout_us\":null,\"still_logged_in\":true,"
+		"\"logout_us\":0,\"logout_known\":false,\"still_logged_in\":true,"
 		"\"status\":\"confirmed\",\"type\":\"login\"}]}}";
 	struct fixture fixture;
 	json_t        *response;
@@ -1868,12 +1871,13 @@ test_golden_who_logind_dedup_json(void)
 		"\"event_id\":\"event-pam\",\"user\":\"alice\",\"tty\":\"pts/0\","
 		"\"host\":\"host-a\",\"service\":\"sshd\",\"container\":\"\",\"source\":\"pam\","
 		"\"login_us\":5000,\"idle_us\":9000000,\"idle_known\":true,"
-		"\"logout_us\":null,\"still_logged_in\":true,"
+		"\"logout_us\":0,\"logout_known\":false,\"still_logged_in\":true,"
 		"\"status\":\"confirmed\",\"type\":\"login\"},{"
 		"\"session_id\":\"\",\"event_id\":\"\",\"user\":\"bob\","
 		"\"tty\":\"pts/2\",\"host\":\"host-b\",\"service\":\"sshd\","
 		"\"container\":\"\",\"source\":\"logind\",\"login_us\":1712345678901234,"
-		"\"idle_us\":42000000,\"idle_known\":true,\"logout_us\":null,"
+		"\"idle_us\":42000000,\"idle_known\":true,"
+		"\"logout_us\":0,\"logout_known\":false,"
 		"\"still_logged_in\":true,\"status\":\"active\",\"type\":\"login\"}]}}";
 	struct fixture fixture;
 	json_t        *response;

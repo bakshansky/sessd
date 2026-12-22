@@ -13,6 +13,7 @@
       "idle_us": 0,
       "idle_known": false,
       "logout_us": 1705400950000000,
+      "logout_known": true,
       "still_logged_in": false,
       "status": "closed",
       "type": "login"
@@ -30,6 +31,7 @@
       "idle_us": 0,
       "idle_known": false,
       "logout_us": 1705400850000000,
+      "logout_known": true,
       "still_logged_in": false,
       "status": "closed",
       "type": "login"
