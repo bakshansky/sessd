@@ -46,7 +46,7 @@ jobs:
           # Pin clang-format across CI and developer machines: formatting
           # rules differ between LLVM releases, so an unpinned apt package
           # makes this gate fail on some Ubuntu images and pass on others.
-          python3 -m pip install --user --disable-pip-version-check \
+          python3 -m pip install --user --break-system-packages --disable-pip-version-check \
             'clang-format==23.1.8' 'clang-tidy==23.1.8'
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
@@ -192,11 +192,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.x'
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            meson ninja-build ccache clang clang-tidy \
+            meson ninja-build ccache clang \
             libsqlite3-dev libjansson-dev libaudit-dev \
             libpam0g-dev libsystemd-dev python3
 
@@ -345,7 +350,12 @@ jobs:
         # harnesses intentionally use __wrap_* reserved identifiers, system()
         # and fault-injection paths that the strict cert/bugprone/analyzer
         # profile forbids; production C code is fully checked.
-        run: clang-tidy -p build $(git ls-files '*.c' | grep -vE '^tests/(fuzz|unit)/')
+        run: |
+          python3 -m pip install --user --break-system-packages --disable-pip-version-check \
+            'clang-tidy==23.1.8'
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          clang-tidy -p build $(git ls-files '*.c' | grep -vE '^tests/(fuzz|unit)/')
 
       - name: Upload test logs
         if: failure()
