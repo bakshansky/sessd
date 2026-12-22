@@ -149,6 +149,7 @@ fuzz_files=()
 for file in "${all_c_files[@]}"; do
 	case $file in
 	tests/fuzz/*) fuzz_files+=("$file") ;;
+	tests/unit/*) ;;  # intentional __wrap_* / fault-injection test harnesses
 	*) c_files+=("$file") ;;
 	esac
 done
@@ -209,7 +210,7 @@ clang_tidy_gates() {
 		gate "clang-tidy (run-clang-tidy.sh)" \
 			tools/dev/run-clang-tidy.sh "${c_files[@]}"
 	else
-		skip "clang-tidy" "no tracked C files outside tests/fuzz/"
+		skip "clang-tidy" "no tracked C files outside tests/fuzz/ and tests/unit/"
 	fi
 
 	# Fuzz targets are not in the default compile DB; tidy them only when they

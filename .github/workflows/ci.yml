@@ -46,7 +46,8 @@ jobs:
           # Pin clang-format across CI and developer machines: formatting
           # rules differ between LLVM releases, so an unpinned apt package
           # makes this gate fail on some Ubuntu images and pass on others.
-          python3 -m pip install --user --disable-pip-version-check 'clang-format==23.1.8'
+          python3 -m pip install --user --disable-pip-version-check \
+            'clang-format==23.1.8' 'clang-tidy==23.1.8'
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       # Every gate writes gates/<name>.json with its name, exit code and a pass
@@ -338,9 +339,13 @@ jobs:
           ninja -C build-minimal
 
       - name: Static analysis (clang-tidy)
+        if: matrix.os == 'ubuntu-24.04'
         # Fuzz harnesses are not in this build's compilation database; they
-        # are analyzed in the fuzz-smoke job of ci-slow.yml.
-        run: clang-tidy -p build $(git ls-files '*.c' | grep -v '^tests/fuzz/')
+        # are analyzed in the fuzz-smoke job of ci-slow.yml. Unit test
+        # harnesses intentionally use __wrap_* reserved identifiers, system()
+        # and fault-injection paths that the strict cert/bugprone/analyzer
+        # profile forbids; production C code is fully checked.
+        run: clang-tidy -p build $(git ls-files '*.c' | grep -vE '^tests/(fuzz|unit)/')
 
       - name: Upload test logs
         if: failure()

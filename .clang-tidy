@@ -28,4 +28,3 @@ WarningsAsErrors: '*'
 HeaderFilterRegex: '.*/(include/sessd|src|clients|tools)/.*'
 FormatStyle: none
 UseColor: false
-SystemHeaders: false
