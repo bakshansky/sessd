@@ -51,8 +51,8 @@ def run_mode(mode):
             failures.append(f"fail-once: expected exactly one diagnostic, got {err!r}")
 
     elif mode == "no-assert":
-        # A case that returns success without asserting is currently a false
-        # positive in the harness: it exits 0. The harness fix must make this 1.
+        # A case that returns success without asserting must not pass the
+        # harness: it exits 1 with an unchanged TAP "ok" line.
         if rc != 1:
             failures.append(f"no-assert: exit {rc} != 1 (harness accepted an unasserted case)")
         if out != "1..1\nok 1 - no_assert\n":

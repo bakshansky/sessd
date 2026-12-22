@@ -550,9 +550,7 @@ test_login_confirm_who(void)
 	char          *dump;
 	const char    *session_id;
 
-	if (geteuid() != 0) {
-		return 0;
-	}
+	TEST_SKIP_IF(geteuid() != 0);
 	ASSERT_EQ_INT(fixture_init(&fixture, 1000), 0);
 	request = login_request();
 	dump = json_dumps(request, JSON_COMPACT);
@@ -1187,9 +1185,7 @@ test_login_lifecycle(void)
 	char           session_id[SESSD_UUID_STR_LEN];
 	const char    *value;
 
-	if (geteuid() != 0) {
-		return 0;
-	}
+	TEST_SKIP_IF(geteuid() != 0);
 	ASSERT_EQ_INT(fixture_init(&fixture, 1000), 0);
 
 	request = json_pack("{s:s,s:{s:s,s:s,s:s,s:s,s:i,s:s}}", "method", "io.sessd.Login",
@@ -1278,9 +1274,7 @@ test_login_confirmed_and_logout(void)
 	char           session_id[SESSD_UUID_STR_LEN];
 	const char    *value;
 
-	if (geteuid() != 0) {
-		return 0;
-	}
+	TEST_SKIP_IF(geteuid() != 0);
 	ASSERT_EQ_INT(fixture_init(&fixture, 1000), 0);
 
 	request =
@@ -1390,9 +1384,7 @@ test_prune(void)
 	json_t        *response;
 	json_t        *parameters;
 
-	if (geteuid() != 0) {
-		return 0;
-	}
+	TEST_SKIP_IF(geteuid() != 0);
 	ASSERT_EQ_INT(fixture_init(&fixture, 1000), 0);
 	/*
 	 * Prune only deletes "history" rows: the query deliberately keeps

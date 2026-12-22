@@ -173,8 +173,9 @@ doxygen_gate() {
 	return 0
 }
 
-# Locate a built harness probe for the harness-meta self-test. The probe is not
-# registered in meson, so it is only tested when a build provides one.
+# Locate a built harness probe for the harness-meta self-test. Meson registers
+# harness-probe as an executable and runs test_harness_meta.py in --quick; this
+# --full/--ci gate checks the same contract explicitly.
 find_harness_probe() {
 	local candidate
 	for candidate in \
@@ -294,7 +295,7 @@ if [ "$mode" = full ]; then
 			python3 tests/unit/test_harness_meta.py "$probe"
 	else
 		skip "harness-meta" \
-			"no harness_probe binary in build dirs (not registered in meson)"
+			"no harness_probe binary in build dirs"
 	fi
 
 	if [ -f coverage.xml ]; then

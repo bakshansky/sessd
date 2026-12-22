@@ -4,7 +4,9 @@
 #ifndef SESSD_TEST_HARNESS_H
 #define SESSD_TEST_HARNESS_H
 
+#include <stdatomic.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -12,6 +14,11 @@
 #include "sessd/common.h"
 
 typedef int (*sessd_test_fn)(void);
+
+/* Counted per test case so a case that returns 0 without ever asserting
+ * cannot be reported as a passing test. An explicit skip via TEST_SKIP_IF
+ * counts as a deliberate outcome (not a forgotten assertion). */
+static _Atomic size_t harness_assert_count;
 
 struct sessd_test_case {
 	const char   *name;
@@ -57,13 +64,13 @@ harness_write_failure(const char *file, int line, const char *detail)
  */
 static inline void
 harness_write_eq_failure(const char *file, int line, const char *actual_expression,
-                         const char *expected_expression, int actual, int expected)
+                         const char *expected_expression, int64_t actual, int64_t expected)
 {
 	char detail[256];
 	int  written;
 
-	written = snprintf(detail, sizeof(detail), "%s == %s (%d != %d)", actual_expression,
-	                   expected_expression, actual, expected);
+	written = snprintf(detail, sizeof(detail), "%s == %s (%lld != %lld)", actual_expression,
+	                   expected_expression, (long long)actual, (long long)expected);
 	if (written < 0) {
 		detail[0] = '\0';
 	}
@@ -80,17 +87,23 @@ static inline int
 sessd_test_run(const struct sessd_test_case *cases, size_t count)
 {
 	size_t index = 0;
-	int    failed = 0;
+	int    failed = count == 0U;
 
 	printf("1..%zu\n", count);
 	for (index = 0; index < count; ++index) {
-		int rc = cases[index].function();
+		int rc;
 
-		if (rc == 0) {
-			printf("ok %zu - %s\n", index + 1U, cases[index].name);
-		} else {
+		atomic_store(&harness_assert_count, 0U);
+		rc = cases[index].function();
+		if (rc != 0) {
 			printf("not ok %zu - %s\n", index + 1U, cases[index].name);
 			failed = 1;
+		} else if (atomic_load(&harness_assert_count) == 0U) {
+			/* A case that never asserted cannot be a passing test. */
+			printf("ok %zu - %s\n", index + 1U, cases[index].name);
+			failed = 1;
+		} else {
+			printf("ok %zu - %s\n", index + 1U, cases[index].name);
 		}
 	}
 	return failed;
@@ -98,6 +111,7 @@ sessd_test_run(const struct sessd_test_case *cases, size_t count)
 
 #define ASSERT_TRUE(condition)                                                                     \
 	do {                                                                                       \
+		atomic_fetch_add(&harness_assert_count, 1U);                                       \
 		if (!(condition)) {                                                                \
 			harness_write_failure(__FILE__, __LINE__, #condition);                     \
 			return 1;                                                                  \
@@ -106,12 +120,26 @@ sessd_test_run(const struct sessd_test_case *cases, size_t count)
 
 #define ASSERT_EQ_INT(actual, expected)                                                            \
 	do {                                                                                       \
-		int actual_value = (int)(actual);                                                  \
-		int expected_value = (int)(expected);                                              \
+		int64_t actual_value = (int64_t)(actual);                                          \
+		int64_t expected_value = (int64_t)(expected);                                      \
+		atomic_fetch_add(&harness_assert_count, 1U);                                       \
 		if (actual_value != expected_value) {                                              \
 			harness_write_eq_failure(__FILE__, __LINE__, #actual, #expected,           \
 			                         actual_value, expected_value);                    \
 			return 1;                                                                  \
+		}                                                                                  \
+	} while (0)
+
+#define TEST_SKIP()                                                                                \
+	do {                                                                                       \
+		atomic_fetch_add(&harness_assert_count, 1U);                                       \
+		return 0;                                                                          \
+	} while (0)
+
+#define TEST_SKIP_IF(condition)                                                                    \
+	do {                                                                                       \
+		if (condition) {                                                                   \
+			TEST_SKIP();                                                               \
 		}                                                                                  \
 	} while (0)
 

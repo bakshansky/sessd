@@ -544,7 +544,6 @@ if python3.found()
 		python3,
 		args: [files('test_harness_meta.py'), harness_probe.full_path()],
 		suite: 'unit',
-		should_fail: true,
 	)
 
 	test(

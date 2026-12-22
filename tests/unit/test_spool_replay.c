@@ -591,7 +591,7 @@ test_spool_read_error_keeps_event(void)
 
 	if (geteuid() == 0) {
 		printf("spool-read-error: SKIP root bypasses mode 0000\n");
-		return 0;
+		TEST_SKIP();
 	}
 	ASSERT_TRUE(directory != NULL);
 	ASSERT_EQ_INT(sessd_spool_init(&spool, directory), 0);
@@ -633,12 +633,12 @@ test_spool_init_creates_shared_directory(void)
 
 	if (geteuid() != 0) {
 		printf("spool-create: SKIP requires root\n");
-		return 0;
+		TEST_SKIP();
 	}
 	group = getgrnam("sessd");
 	if (group == NULL) {
 		printf("spool-create: SKIP sessd group is not installed\n");
-		return 0;
+		TEST_SKIP();
 	}
 	ASSERT_TRUE(root != NULL);
 	(void)snprintf(path, sizeof(path), "%s/spool", root);
