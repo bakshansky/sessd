@@ -4,17 +4,14 @@
 name: CI - slow (self-hosted)
 
 "on":
-  push:
-    branches: [main]
-  schedule:
-    - cron: '43 4 * * 0'
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# The VM runner is single-capacity; a weekly slow run must not be cancelled by
-# a later push, and the rootful/trusted jobs must not overlap with it.
+# Self-hosted runs are manual only (workflow_dispatch), with no push or
+# schedule trigger. The VM runner is single-capacity; a slow run must not be
+# cancelled, and the rootful/trusted jobs must not overlap with it.
 concurrency:
   group: sessd-vm
   cancel-in-progress: false
@@ -28,7 +25,7 @@ jobs:
     name: Audit backend (-Daudit=enabled)
     # Defense-in-depth: this workflow has no pull_request trigger, so a fork
     # must never reach a self-hosted runner even if the trigger set changes.
-    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: self-hosted
     runs-on: [self-hosted, linux, x64, sessd-heavy]
     timeout-minutes: 45
@@ -136,7 +133,7 @@ jobs:
 
   sanitizers:
     name: ASan and UBSan
-    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: self-hosted
     runs-on: [self-hosted, linux, x64, sessd-heavy]
     timeout-minutes: 60
@@ -232,7 +229,7 @@ jobs:
 
   tsan:
     name: TSan
-    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: self-hosted
     runs-on: [self-hosted, linux, x64, sessd-heavy]
     timeout-minutes: 60
@@ -326,7 +323,7 @@ jobs:
 
   valgrind:
     name: Valgrind
-    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: self-hosted
     runs-on: [self-hosted, linux, x64, sessd-heavy]
     timeout-minutes: 60
@@ -445,7 +442,7 @@ jobs:
 
   coverage:
     name: Coverage
-    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: self-hosted
     runs-on: [self-hosted, linux, x64, sessd-heavy]
     timeout-minutes: 45
@@ -550,12 +547,12 @@ jobs:
           python3 tools/dev/check_coverage_ratchet.py \
             --diff-gate "${{ github.event.pull_request.base.sha }}"
 
-      # Mutation testing is an hour-scale job: nightly only, never on push/PR.
+      # Mutation testing is an hour-scale gate: run only on manual dispatch.
       # Capture the gate's raw JSON and exit code into an artifact even when
       # the gate fails. The final `exit "$rc"` preserves the gate's own
       # pass/fail as the step result.
-      - name: Mutation score (nightly only)
-        if: github.event_name == 'schedule'
+      - name: Mutation score (manual dispatch)
+        if: github.event_name == 'workflow_dispatch'
         shell: bash
         run: |
           set -o pipefail
@@ -581,7 +578,7 @@ jobs:
               total = 0
               score = None
           document = {
-              "event": "schedule",
+              "event": "workflow_dispatch",
               "rc": rc,
               "score": score,
               "killed": killed,
@@ -714,7 +711,7 @@ jobs:
 
   fuzz-smoke:
     name: Fuzz (smoke)
-    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: self-hosted
     runs-on: [self-hosted, linux, x64, sessd-heavy]
     timeout-minutes: 60
@@ -778,9 +775,9 @@ jobs:
           for target in fuzz_wtmp fuzz_spool fuzz_config fuzz_varlink \
                         fuzz_pid_monitor fuzz_framing fuzz_cli_args fuzz_uuid \
                         fuzz_spool_replay fuzz_pam fuzz_container_identity; do
-            # Isolate by run id: fuzz-nightly uses the same sessd-heavy runner
-            # and MUST NOT share /tmp paths with smoke (different concurrency
-            # groups would otherwise let them clobber each other's corpus).
+            # Isolate by run id: the 8h fuzz workflow uses the same sessd-heavy
+            # runner and MUST NOT share /tmp paths with smoke (different
+            # concurrency groups would otherwise let them clobber each other).
             corpus="/tmp/sessd-fuzz-smoke-$GITHUB_RUN_ID-$target"
             artifacts="/tmp/sessd-fuzz-smoke-artifacts-$GITHUB_RUN_ID/$target"
             rm -rf "$corpus" "$artifacts"
@@ -857,7 +854,7 @@ jobs:
 
   docs:
     name: Documentation (Doxygen)
-    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: self-hosted
     runs-on: [self-hosted, linux, x64, sessd-heavy]
     timeout-minutes: 30
@@ -962,7 +959,7 @@ jobs:
 
   rootful:
     name: Integration (rootful, trusted-only)
-    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: trusted-only
     runs-on: [self-hosted, linux, x64, trusted-only]
     timeout-minutes: 60
@@ -1077,7 +1074,7 @@ jobs:
 
   pam-rootful:
     name: PAM integration (rootful, trusted-only)
-    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: trusted-only
     runs-on: [self-hosted, linux, x64, trusted-only]
     timeout-minutes: 45
@@ -1125,10 +1122,9 @@ jobs:
 
   performance:
     name: Performance (load throughput, trusted-only)
-    # Defense-in-depth fork guard: no pull_request trigger here, but a reusable
-    # workflow call could still carry one; workflow_dispatch is limited to main
-    # so a fork cannot push a dispatch to this trusted runner.
-    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    # Defense-in-depth: manual dispatch on main only, so no fork PR can reach
+    # this trusted self-hosted runner.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: trusted-only
     runs-on: [self-hosted, linux, x64, trusted-only]
     timeout-minutes: 40
@@ -1246,7 +1242,9 @@ jobs:
 
   live-systemd-vm:
     name: Live-state systemd (VM)
-    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    # Defense-in-depth: manual dispatch on main only; the VM is trusted and
+    # single-capacity, sharing the sessd-vm concurrency group.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
     runs-on: [self-hosted, linux, x64, systemd-vm]
     timeout-minutes: 90
@@ -1374,23 +1372,22 @@ jobs:
         run: |
           systemctl status 'actions.runner.*' --no-pager -l 2>&1 | tail -50 || true
 
+      # Cleanup of sessd.service and sessdtest is root-owned work: the
+      # --systemd-privileges wrapper mode stops sessd.service (via the
+      # systemd-privileges test cleanup) and removes the sessdtest user on exit;
+      # the git user has no direct sudo systemctl/userdel permission.
       - name: Cleanup
         if: always()
         shell: bash
         run: |
-          sudo systemctl stop sessd.service >/dev/null 2>&1 || true
-          sudo userdel -r sessdtest >/dev/null 2>&1 || true
           rm -f /tmp/netlink.out
 
   sandbox-mac:
     name: Sandbox and MAC (systemd VM)
-    # Defense-in-depth: this workflow has no pull_request trigger, but a
-    # reusable-workflow call or a dispatch could still carry a fork ref onto
-    # this trusted, single-capacity VM runner. Block pull_request_target
-    # outright, require head.repo == self for any PR-shaped event, and pin
-    # dispatch/workflow_call to main. Workflow-level concurrency (sessd-vm)
-    # already serializes this job against the other VM jobs.
-    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    # Defense-in-depth: manual dispatch on main only, so no fork PR can reach
+    # this trusted, single-capacity VM runner. Workflow-level concurrency
+    # (sessd-vm) already serializes this job against the other VM jobs.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
     runs-on: [self-hosted, linux, x64, systemd-vm]
     timeout-minutes: 60
@@ -1550,10 +1547,9 @@ jobs:
 
   pam-latency:
     name: PAM latency (rootful, trusted-only)
-    # Defense-in-depth fork + dispatch guard: this workflow has no pull_request
-    # trigger, but a reusable-workflow call could still carry a fork ref onto
-    # this trusted self-hosted runner. Pin dispatch/workflow_call to main.
-    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    # Defense-in-depth: manual dispatch on main only, so no fork PR can reach
+    # this trusted self-hosted runner.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: trusted-only
     runs-on: [self-hosted, linux, x64, trusted-only]
     timeout-minutes: 45
@@ -1693,9 +1689,9 @@ jobs:
 
   containerized-sessd:
     name: Containerized sessd (systemd VM)
-    # Defense-in-depth fork + dispatch guard (see live-systemd-vm): this VM is
-    # trusted, single-capacity and shares the sessd-vm concurrency group.
-    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    # Defense-in-depth: manual dispatch on main only (see live-systemd-vm);
+    # this VM is trusted, single-capacity and shares the sessd-vm group.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
     runs-on: [self-hosted, linux, x64, systemd-vm]
     timeout-minutes: 60

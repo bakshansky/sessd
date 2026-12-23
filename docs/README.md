@@ -58,7 +58,7 @@ runit service, and distributor packages install those capabilities explicitly.
 - [VM, AppArmor, and SELinux](testing/vm-mac.md) -- systemd VM tests and
   mandatory-access-control checks.
 - [Fuzzing](testing/fuzzing.md) -- libFuzzer harnesses, smoke runs, and the
-  nightly corpus.
+  grown corpus from the 8h fuzz dispatch.
 - [Performance](testing/performance.md) -- the 1M-session fixture and latency
   budgets.
 - [aarch64](testing/aarch64.md) -- cross-build, qemu-user, qemu-system, and ABI

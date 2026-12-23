@@ -89,6 +89,10 @@ cleanup() {
 
 	cp "$BACKUP" /etc/pam.d/su
 	rm -f "$BACKUP"
+	# Root-owned cleanup of the host service started by systemd-privileges:
+	# previously the CI job called `sudo systemctl stop sessd.service` and
+	# `sudo userdel -r sessdtest` directly, bypassing argv-pinned sudoers.
+	systemctl stop sessd.service >/dev/null 2>&1 || true
 	if id "$TEST_USER" >/dev/null 2>&1; then
 		userdel -r "$TEST_USER" >/dev/null 2>&1 || true
 	fi

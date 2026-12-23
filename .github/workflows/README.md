@@ -21,7 +21,12 @@ For workflow placement:
 - rootless sanitizers, Valgrind, coverage, fuzz smoke -> `ci-slow.yml`;
 - rootful/PAM/VM/package/cross builds -> `ci-slow.yml` (`trusted-only`,
   `systemd-vm`) or `distro.yml`;
-- documentation -> `docs.yml`; nightly fuzzing -> `fuzz-nightly.yml`.
+- documentation -> `docs.yml`; 8h fuzzing -> `fuzz-nightly.yml`.
+
+All self-hosted workflows (`ci-slow.yml`, `distro.yml`, `fuzz-nightly.yml`)
+are manual `workflow_dispatch` only; do not add `push` or `schedule` triggers
+to them. Every privileged job pins `github.event_name == 'workflow_dispatch'`
+and `github.ref == 'refs/heads/main'` as defense in depth.
 
 ## Adding a gate
 
@@ -44,9 +49,10 @@ For workflow placement:
 Required on **every** job that runs repository-controlled code on a self-hosted
 runner or under sudo/passwordless-sudo wrappers:
 
-- [ ] Add the trusted-ref guard to **every** job (including jobs with no
-      `pull_request` trigger and every job in a `needs` chain); the exact expression
-      and rationale are in [CI - Environments](../../docs/development/ci.md#environments).
+- [ ] Keep the workflow on `workflow_dispatch` only (no `push`, `pull_request`
+      or `schedule`) and add the dispatch-on-main guard to **every** job
+      (including every job in a `needs` chain); the exact expression and
+      rationale are in [CI - Environments](../../docs/development/ci.md#environments).
 - [ ] Set the matching `environment:` (`self-hosted`, `vm`, or `trusted-only`)
       so the protected runner is gated by environment rules.
 - [ ] `actions/checkout` with `persist-credentials: false`.
@@ -83,7 +89,7 @@ match the pool:
 | fast, GitHub-hosted (`ci.yml`) | `fast-${{ github.ref }}` | `true` |
 | docs (`docs.yml`) | `docs-${{ github.ref }}` | `true` |
 | release (`release.yml`) | `release-${{ github.ref }}` | `false` |
-| nightly fuzz (`fuzz-nightly.yml`) | `fuzz-nightly` | `false` |
+| 8h fuzz (`fuzz-nightly.yml`) | `fuzz` | `false` |
 | single-capacity systemd VM (`ci-slow.yml`, `distro.yml`) | `sessd-vm` | `false` |
 
 VM-backed workflows **must** share the exact group `sessd-vm` so they cannot

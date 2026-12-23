@@ -4,8 +4,6 @@
 name: Distro & package matrix
 
 "on":
-  schedule:
-    - cron: '23 3 * * *'
   workflow_dispatch:
 
 permissions:
@@ -167,16 +165,13 @@ jobs:
   # Reconcile the single-capacity systemd VM with the 12 distro images in the
   # manifest before any package job runs. The package scripts execute as root
   # through the sudoers wrapper, so the pulls must land in root's podman store:
-  # runner provisioning has to allow the runner user `sudo podman pull`.
+  # runner provisioning pins `sudo podman pull` to those exact 12 images.
   # NOTE: the --gentoo mode additionally boots gentoo/stage3:systemd; add that
   # tag here too if the reconciliation plan tracks it as a separate image.
   pre-pull-images:
     name: Pre-pull distro images
     runs-on: [self-hosted, linux, x64, systemd-vm]
-    if: >-
-      (github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository) &&
-      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
     timeout-minutes: 60
     steps:
@@ -217,18 +212,14 @@ jobs:
           exit "$failed"
 
   # The VM exposes passwordless-sudo wrappers. A fork PR must never execute
-  # repository-controlled shell under sudo there. This workflow has no PR
-  # trigger, but a reusable-workflow call from a fork PR would still carry a
-  # pull_request event with a forked head repo, so each VM job repeats the
-  # trusted-ref guard: GitHub Actions evaluates job-level `if` before `needs`,
-  # and a skipped dependency would otherwise skip the whole chain silently.
+  # repository-controlled shell under sudo there. This workflow is manual
+  # dispatch on main only, but each VM job repeats the guard: GitHub Actions
+  # evaluates job-level `if` before `needs`, and a skipped dependency would
+  # otherwise skip the whole chain silently.
   package-deb:
     name: Package (Debian/Ubuntu)
     runs-on: [self-hosted, linux, x64, systemd-vm]
-    if: >-
-      (github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository) &&
-      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
     timeout-minutes: 90
     needs: [pre-pull-images]
@@ -265,10 +256,7 @@ jobs:
   package-rpm:
     name: Package (Fedora/Rocky/openSUSE)
     runs-on: [self-hosted, linux, x64, systemd-vm]
-    if: >-
-      (github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository) &&
-      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
     timeout-minutes: 60
     needs: [package-deb]
@@ -305,10 +293,7 @@ jobs:
   package-arch:
     name: Package (Arch Linux)
     runs-on: [self-hosted, linux, x64, systemd-vm]
-    if: >-
-      (github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository) &&
-      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
     timeout-minutes: 45
     needs: [package-rpm]
@@ -345,10 +330,7 @@ jobs:
   package-alpine:
     name: Package (Alpine)
     runs-on: [self-hosted, linux, x64, systemd-vm]
-    if: >-
-      (github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository) &&
-      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
     timeout-minutes: 45
     needs: [package-arch]
@@ -385,10 +367,7 @@ jobs:
   package-void:
     name: Package (Void Linux)
     runs-on: [self-hosted, linux, x64, systemd-vm]
-    if: >-
-      (github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository) &&
-      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
     timeout-minutes: 60
     needs: [package-alpine]
@@ -425,10 +404,7 @@ jobs:
   package-gentoo:
     name: Package (Gentoo)
     runs-on: [self-hosted, linux, x64, systemd-vm]
-    if: >-
-      (github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository) &&
-      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
     timeout-minutes: 90
     needs: [package-void]
@@ -465,10 +441,7 @@ jobs:
   package-slackware-build:
     name: Package (Slackware 15.0 build)
     runs-on: [self-hosted, linux, x64, systemd-vm]
-    if: >-
-      (github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository) &&
-      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
     timeout-minutes: 45
     needs: [package-gentoo]
@@ -515,10 +488,7 @@ jobs:
   package-slackware-install:
     name: Package (Slackware 15.0 install)
     runs-on: [self-hosted, linux, x64, systemd-vm]
-    if: >-
-      (github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository) &&
-      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
     timeout-minutes: 30
     needs: [package-slackware-build]
@@ -562,10 +532,7 @@ jobs:
   aarch64-cross:
     name: Cross-build aarch64 (qemu-user)
     runs-on: [self-hosted, linux, x64, systemd-vm]
-    if: >-
-      (github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository) &&
-      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
     timeout-minutes: 45
     needs: [package-slackware-install]
@@ -602,10 +569,7 @@ jobs:
   aarch64-abi:
     name: ABI check (pahole)
     runs-on: [self-hosted, linux, x64, systemd-vm]
-    if: >-
-      (github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository) &&
-      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
     timeout-minutes: 30
     needs: [aarch64-cross]
@@ -642,10 +606,7 @@ jobs:
   aarch64-qemu:
     name: Integration aarch64 (qemu-system)
     runs-on: [self-hosted, linux, x64, systemd-vm]
-    if: >-
-      (github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository) &&
-      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
     timeout-minutes: 120
     needs: [aarch64-abi]
@@ -685,10 +646,7 @@ jobs:
   musl-build-test:
     name: Build and test (musl / Alpine)
     runs-on: [self-hosted, linux, x64, systemd-vm]
-    if: >-
-      (github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository) &&
-      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
     timeout-minutes: 60
     needs: [pre-pull-images]

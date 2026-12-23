@@ -83,6 +83,28 @@ readonly PODMAN_IMAGES=(
 	docker.io/vbatts/slackware:15.0
 )
 
+# sudoers regex for `sudo podman pull IMAGE`: restrict the argument to the
+# exact images above (and never oci-archive:/docker-archive: transport prefixes
+# or a wildcard `pull *`). Quote a literal colon, write dots as [.] and escape
+# regex metacharacters: sudoers does not accept an unescaped ':' inside a
+# C-quoted regex argument, while [.] is valid in both sudoers and POSIX ERE.
+podman_images_regex() {
+	local image out='' ch
+	for image in "${PODMAN_IMAGES[@]}"; do
+		[ -n "$out" ] && out+='|'
+		for ((i = 0; i < ${#image}; i++)); do
+			ch=${image:i:1}
+			case "$ch" in
+				:) out+='\:' ;;
+				.) out+='[.]' ;;
+				'+' | '*' | '?' | '(' | ')' | '^' | '$' | '|' | '\') out+="\\$ch" ;;
+				*) out+="$ch" ;;
+			esac
+		done
+	done
+	printf '%s' "$out"
+}
+
 # Exactly the modes the repository wrapper implements AND the workflows use.
 # Only fixed, validated modes are exposed; no arbitrary Meson mode.
 readonly WRAPPER_FLAGS=(
@@ -521,12 +543,14 @@ WRAPPER_EOF
 # ---------------------------------------------------------------------------
 # 7. sudoers. The manifest rule goes verbatim into /etc/sudoers.d/sessd-runner.
 #    A separate, tightly scoped drop-in lets pre-pull-images run `sudo podman
-#    pull` into root's store (RUNNER-REQUIREMENTS.json note: provisioning must
-#    allow that). Both are validated with `visudo -cf` before being kept.
+#    pull` into root's store, restricted by argv regex to the exact 12 images in
+#    PODMAN_IMAGES (RUNNER-REQUIREMENTS.json note). Both are validated with
+#    `visudo -cf` before being kept.
 # ---------------------------------------------------------------------------
 install_sudoers() {
-	local podman_bin
+	local podman_bin pull_rule
 	podman_bin="$(command -v podman || printf '/usr/bin/podman')"
+	pull_rule="${RUNNER_USER} ALL=(root) NOPASSWD: ${podman_bin} pull \"^($(podman_images_regex))$\""
 
 	log "writing $SUDOERS_FILE"
   cat > "$SUDOERS_FILE" <<EOF
@@ -546,13 +570,15 @@ EOF
 	chmod 0440 "$SUDOERS_FILE"
 	visudo -cf "$SUDOERS_FILE" >/dev/null || die "visudo rejected $SUDOERS_FILE"
 
-	log "writing $PODMAN_SUDOERS_FILE (scoped to podman pull, no shell escape)"
+	log "writing $PODMAN_SUDOERS_FILE (argv-pinned to ${#PODMAN_IMAGES[@]} images)"
   cat > "$PODMAN_SUDOERS_FILE" <<EOF
 # SPDX-FileCopyrightText: 2026 Roman Bakshansky
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # systemd-vm: distro.yml pre-pull-images runs 'sudo podman pull' into root's
-# container store /var/lib/containers. Pinned binary path, literal 'pull *' args.
-${RUNNER_USER} ALL=(root) NOPASSWD: ${podman_bin} pull *
+# container store /var/lib/containers. Pinned binary path and argv regex over
+# the exact 12 distro images; oci-archive:, docker-archive: and 'pull *' are
+# rejected.
+${pull_rule}
 EOF
 	chown root:root "$PODMAN_SUDOERS_FILE"
 	chmod 0440 "$PODMAN_SUDOERS_FILE"
@@ -561,6 +587,13 @@ EOF
 
 	log "sudoers validated: ${SUDOERS_RULE}"
 	log "staging constructor rule: ${STAGE_CONSTRUCTOR_RULE}"
+	log "podman pull rule: ${pull_rule}"
+}
+
+# Emit the exact sudoers argv regex for the 12 podman images (used by checks
+# that verify the repo matches the provisioned drop-in).
+podman-pull-regex() {
+	podman_images_regex
 }
 
 # ---------------------------------------------------------------------------
@@ -687,6 +720,8 @@ emit_ready_json() {
   "sudoers_wrapper": "${WRAPPER}",
   "sudoers_rule": "${SUDOERS_RULE}",
   "sudoers_stage_constructor_rule": "${STAGE_CONSTRUCTOR_RULE}",
+  "sudoers_podman_pull_rule": "${RUNNER_USER} ALL=(root) NOPASSWD: ${podman_bin} pull \"^($(podman_images_regex))$\"",
+  "sudoers_podman_pull_images": ["${PODMAN_IMAGES[0]}", "${PODMAN_IMAGES[1]}", "${PODMAN_IMAGES[2]}", "${PODMAN_IMAGES[3]}", "${PODMAN_IMAGES[4]}", "${PODMAN_IMAGES[5]}", "${PODMAN_IMAGES[6]}", "${PODMAN_IMAGES[7]}", "${PODMAN_IMAGES[8]}", "${PODMAN_IMAGES[9]}", "${PODMAN_IMAGES[10]}", "${PODMAN_IMAGES[11]}"],
   "argv_validated": true,
   "argv_validation": {
     "mode_whitelist": true,

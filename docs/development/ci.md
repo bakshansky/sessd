@@ -13,24 +13,28 @@ The workflows under [`.github/workflows/`](../../.github/workflows/) are:
 | Workflow | Purpose |
 | :--- | :--- |
 | `ci.yml` - **CI - fast** | GitHub-hosted gates, a two-runner build/test matrix, the mandatory-PAM documentation/stack gate, and the single required summary check |
-| `ci-slow.yml` - **CI - slow (self-hosted)** | weekly deep checks on self-hosted runners: audit backend, sanitizers, Valgrind, coverage, fuzz smoke, Doxygen, rootful/PAM integration, live systemd |
-| `distro.yml` - **Distro & package matrix** | nightly package install/remove and musl build/test jobs on the distro families and host targets enumerated in the [`distro-manifest.json`](../../.github/workflows/distro.yml) written by `matrix-manifest`, plus a JSON manifest and image pre-pull stage |
-| `fuzz-nightly.yml` - **Fuzz nightly** | nightly 8-hour libFuzzer run with a persistent, quarantine-aware corpus; the target list and per-target `max_len` come from the `fuzz-nightly.yml` matrix and `fuzz-targets.json` (see [Fuzzing](#fuzzing)) |
+| `ci-slow.yml` - **CI - slow (self-hosted)** | manual deep checks on self-hosted runners: audit backend, sanitizers, Valgrind, coverage, fuzz smoke, Doxygen, rootful/PAM integration, live systemd |
+| `distro.yml` - **Distro & package matrix** | manual package install/remove and musl build/test jobs on the distro families and host targets enumerated in the [`distro-manifest.json`](../../.github/workflows/distro.yml) written by `matrix-manifest`, plus a JSON manifest and image pre-pull stage |
+| `fuzz-nightly.yml` - **Fuzz (self-hosted)** | manual 8-hour libFuzzer run with a persistent, quarantine-aware corpus; the target list and per-target `max_len` come from the `fuzz-nightly.yml` matrix and `fuzz-targets.json` (see [Fuzzing](#fuzzing)) |
 | `docs.yml` - **Docs** | pull-request Doxygen build and public-header audit on a GitHub-hosted runner |
 | `release.yml` - **Release** | reproducible source tarball, self-containment verification, and `gh release create` on `v*` tags |
 
 Only `ci.yml` and `docs.yml` run for fork pull requests. Every workflow that can
-execute repository-controlled code on a self-hosted runner carries a job-level
-trusted-ref guard and has no `pull_request` trigger.
+execute repository-controlled code on a self-hosted runner (`ci-slow.yml`,
+`distro.yml`, `fuzz-nightly.yml`) has **only** a `workflow_dispatch` trigger:
+no `push`, no `schedule`, no `pull_request`. Every privileged job carries a
+job-level `github.event_name == 'workflow_dispatch' && github.ref ==
+'refs/heads/main'` guard as defense in depth. There are no cron triggers and
+no automatic self-hosted runs; an admin dispatches each run manually.
 
 ## Lanes
 
 | Lane / workflow | Trigger | Runner | Jobs | Environment | Concurrency |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | [`ci.yml`](../../.github/workflows/ci.yml) (fast) | `push` `**` + `v*` tags, `pull_request`, `workflow_dispatch` | `ubuntu-latest`; `ubuntu-24.04`, `ubuntu-22.04` | `gates`, `build-test` (2x matrix), `pam-docs-gate`, `summary` | none | `fast-${{ github.ref }}`, cancel in progress |
-| [`ci-slow.yml`](../../.github/workflows/ci-slow.yml) | `push` `main`, `schedule` `43 4 * * 0` (Sun 04:43), `workflow_dispatch` | `[self-hosted, linux, x64, sessd-heavy]` x7, `[self-hosted, linux, x64, trusted-only]` x4, `[self-hosted, linux, x64, systemd-vm]` x3 | `audit-enabled`, `sanitizers`, `tsan`, `valgrind`, `coverage`, `fuzz-smoke`, `docs`, `rootful`, `pam-rootful`, `performance`, `live-systemd-vm`, `sandbox-mac`, `pam-latency`, `containerized-sessd` | `self-hosted` (7 heavy jobs), `trusted-only` (`rootful`, `pam-rootful`, `performance`, `pam-latency`), `vm` (`live-systemd-vm`, `sandbox-mac`, `containerized-sessd`) | `sessd-vm`, **no cancellation** |
-| [`distro.yml`](../../.github/workflows/distro.yml) | `schedule` `23 3 * * *` (03:23), `workflow_dispatch` (no `workflow_call`) | `ubuntu-latest` x1 (`matrix-manifest`); `[self-hosted, linux, x64, systemd-vm]` x13 | `matrix-manifest`, `pre-pull-images`, `package-deb`, `package-rpm`, `package-arch`, `package-alpine`, `package-void`, `package-gentoo`, `package-slackware-build`, `package-slackware-install`, `aarch64-cross`, `aarch64-abi`, `aarch64-qemu`, `musl-build-test` | `vm` (all 13 VM jobs); `matrix-manifest` has none | `sessd-vm`, **no cancellation** (shared with `ci-slow.yml`) |
-| [`fuzz-nightly.yml`](../../.github/workflows/fuzz-nightly.yml) | `schedule` `17 2 * * *` (02:17), `workflow_dispatch` | `[self-hosted, linux, x64, sessd-heavy]` matrix (`max-parallel: 4`); target list from the `matrix.target` / `include` entries | `fuzz` (targets from the matrix and `fuzz-targets.json`) | `self-hosted` | `fuzz-nightly`, no cancellation |
+| [`ci-slow.yml`](../../.github/workflows/ci-slow.yml) | `workflow_dispatch` only (manual, no push/schedule) | `[self-hosted, linux, x64, sessd-heavy]` x7, `[self-hosted, linux, x64, trusted-only]` x4, `[self-hosted, linux, x64, systemd-vm]` x3 | `audit-enabled`, `sanitizers`, `tsan`, `valgrind`, `coverage`, `fuzz-smoke`, `docs`, `rootful`, `pam-rootful`, `performance`, `live-systemd-vm`, `sandbox-mac`, `pam-latency`, `containerized-sessd` | `self-hosted` (7 heavy jobs), `trusted-only` (`rootful`, `pam-rootful`, `performance`, `pam-latency`), `vm` (`live-systemd-vm`, `sandbox-mac`, `containerized-sessd`) | `sessd-vm`, **no cancellation** |
+| [`distro.yml`](../../.github/workflows/distro.yml) | `workflow_dispatch` only (manual, no push/schedule) | `ubuntu-latest` x1 (`matrix-manifest`); `[self-hosted, linux, x64, systemd-vm]` x13 | `matrix-manifest`, `pre-pull-images`, `package-deb`, `package-rpm`, `package-arch`, `package-alpine`, `package-void`, `package-gentoo`, `package-slackware-build`, `package-slackware-install`, `aarch64-cross`, `aarch64-abi`, `aarch64-qemu`, `musl-build-test` | `vm` (all 13 VM jobs); `matrix-manifest` has none | `sessd-vm`, **no cancellation** (shared with `ci-slow.yml`) |
+| [`fuzz-nightly.yml`](../../.github/workflows/fuzz-nightly.yml) | `workflow_dispatch` only (manual, no push/schedule) | `[self-hosted, linux, x64, sessd-heavy]` matrix (`max-parallel: 2`); target list from the `matrix.target` / `include` entries | `fuzz` (targets from the matrix and `fuzz-targets.json`) | `self-hosted` | `fuzz`, no cancellation |
 | [`docs.yml`](../../.github/workflows/docs.yml) | `pull_request`, `push` `main`, `workflow_dispatch` | `ubuntu-latest` | `docs` | none | `docs-${{ github.ref }}`, cancel in progress |
 | [`release.yml`](../../.github/workflows/release.yml) | `push` `v*` tags, `workflow_dispatch` | `ubuntu-latest` | `tarball`, `verify-tarball`, `publish` | `release` (`publish` only; `tarball`/`verify-tarball` have none) | `release-${{ github.ref }}`, no cancellation |
 
@@ -45,8 +49,8 @@ Notes on the table:
 - `ci.yml` deliberately does not duplicate the self-hosted VM/package matrix;
   that work lives in `ci-slow.yml` and `distro.yml`.
 - `ci-slow.yml` and `distro.yml` share the `sessd-vm` concurrency group because
-  one single-capacity VM backs both. A weekly slow run must not be cancelled by
-  a later push, and rootful/trusted jobs must not overlap with it.
+  one single-capacity VM backs both. A manual slow run must not be cancelled by
+  a later dispatch, and rootful/trusted jobs must not overlap with it.
 - `distro.yml` uses a linear `needs` chain so the package builds never compete
   for the VM: `pre-pull-images -> deb -> rpm -> arch -> alpine -> void -> gentoo ->
   slackware-build -> slackware-install -> aarch64-cross -> aarch64-abi ->
@@ -72,9 +76,9 @@ Three self-hosted roles are used. All are Linux x64 and enrolled with labels
 
 | Role | Shape / capabilities | Work it runs |
 | :--- | :--- | :--- |
-| `sessd-heavy` | Unprivileged self-hosted host with the full build toolchain (Meson, Ninja, GCC, Clang, `clang-tidy`, `gcovr`, Valgrind, Doxygen). The fuzz-smoke job additionally requires Clang + libFuzzer + the ASan runtime preinstalled in the image. `fuzz-nightly` may install Clang only if root or passwordless `sudo -n` is available. | `audit-enabled`, `sanitizers`, `tsan`, `valgrind`, `coverage`, `fuzz-smoke`, `docs` (slow), and the `fuzz-nightly` targets from the matrix |
+| `sessd-heavy` | Unprivileged self-hosted host with the full build toolchain (Meson, Ninja, GCC, Clang, `clang-tidy`, `gcovr`, Valgrind, Doxygen). The fuzz-smoke job additionally requires Clang + libFuzzer + the ASan runtime preinstalled in the image. The 8h fuzz job may install Clang only if root or passwordless `sudo -n` is available. | `audit-enabled`, `sanitizers`, `tsan`, `valgrind`, `coverage`, `fuzz-smoke`, `docs` (slow), and the `fuzz-nightly` targets from the matrix |
 | `trusted-only` | Rootful container with host PID/network and `CAP_NET_ADMIN`, **without** systemd PID 1. Emits `needs_root=true`, `needs_systemd=false`, `sudoers_wrapper=""` in `runner-meta.json`. | `rootful`, `pam-rootful`, `performance` and `pam-latency` |
-| `systemd-vm` | Private, single-capacity systemd VM with PID 1, logind, machinectl, podman images, aarch64 cross toolchain and a narrow passwordless-sudo wrapper. Emits `needs_root=true`, `needs_systemd=true`, `sudoers_wrapper=/usr/local/bin/live-state-systemd.sh` in `runner-meta.json`. Serialized through the shared `sessd-vm` concurrency group. | `live-systemd-vm`, `sandbox-mac`, `containerized-sessd`, `pre-pull-images`, and the whole `distro.yml` package/aarch64/musl matrix |
+| `systemd-vm` | Private, single-capacity systemd VM with PID 1, logind, machinectl, podman images, aarch64 cross toolchain and narrow passwordless-sudo rules (wrapper plus exact 12-image `podman pull`): Emits `needs_root=true`, `needs_systemd=true`, `sudoers_wrapper=/usr/local/bin/live-state-systemd.sh` in `runner-meta.json`. Serialized through the shared `sessd-vm` concurrency group. | `live-systemd-vm`, `sandbox-mac`, `containerized-sessd`, `pre-pull-images`, and the whole `distro.yml` package/aarch64/musl matrix |
 
 The authoritative JSON form of this table is
 [`RUNNER-REQUIREMENTS.json`](../../.github/workflows/RUNNER-REQUIREMENTS.json)
@@ -114,17 +118,26 @@ workflow comments matter for provisioning:
   missing toolchain. Verify Clang with `command -v clang` and a link probe
   using `clang -fsanitize=fuzzer,address`; install
   `libclang-rt-<major>-dev` when the runtime is missing.
-- `fuzz-nightly` may install Clang only if it is root or has passwordless
+- The 8h fuzz job may install Clang only if it is root or has passwordless
   `sudo -n`, and resolves the versioned runtime package from `clang -dumpversion`
   rather than hard-coding a release number.
 
 ### sudoers wrapper
 
-On `systemd-vm`, the git user may call exactly one passwordless-sudo command:
+On `systemd-vm`, the git user has only two passwordless-sudo command patterns:
 
 ```
-/usr/local/bin/live-state-systemd.sh
+/usr/local/bin/live-state-systemd.sh ...
+/usr/bin/podman pull "^(<exact 12 distro images>)$"
 ```
+
+The second rule is argv-pinned to the exact 12 distro images pulled by
+`distro.yml` `pre-pull-images`; `oci-archive:`, `docker-archive:`, `pull *`,
+`podman run`, `podman exec`, `SETENV` and `NOPASSWD: ALL` are forbidden.
+For the full rule see `sudoers_rules` in
+[`RUNNER-REQUIREMENTS.json`](../../.github/workflows/RUNNER-REQUIREMENTS.json).
+Root-owned cleanup of `sessd.service` and `sessdtest` runs inside the wrapper;
+the git user has no direct `sudo systemctl` or `sudo userdel` permission.
 
 The workflows invoke it with 16 modes: `--chaos`, `--coverage`,
 `--systemd-privileges`, `--containerized`, `--packages`, `--rpm`, `--arch`,
@@ -190,13 +203,13 @@ self-hosted runner access and protected publishing, not an approval gate.
 Fork-PR safety comes from the job-level guard repeated on every privileged job:
 
 ```yaml
-if: github.event_name != 'pull_request' ||
-    github.event.pull_request.head.repo.full_name == github.repository
+if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
 ```
 
-This guard exists even where there is no `pull_request` trigger, because a
-reusable-workflow call from a fork PR can still carry a `pull_request` event.
-GitHub evaluates job-level `if` before `needs`, so a skipped dependency would
+Since no self-hosted workflow has a `pull_request`, `push` or `schedule`
+trigger, dispatch is the only entry point; the explicit guard is defense in
+depth against any future trigger change or reusable-workflow call. GitHub
+evaluates job-level `if` before `needs`, so a skipped dependency would
 otherwise skip the whole `distro.yml` chain silently.
 
 ### Runner telemetry artifacts
@@ -214,8 +227,8 @@ pass size and provision hosts without guessing from job names:
   Keep these literal values in sync with the roles in
   [`RUNNER-REQUIREMENTS.json`](../../.github/workflows/RUNNER-REQUIREMENTS.json),
   from which external tooling provisions sudoers/roles.
-- `fuzz-runner-meta.json` / `fuzz-targets.json` - written on every nightly
-  `fuzz` leg (see [Fuzzing](#fuzzing)).
+- `fuzz-runner-meta.json` / `fuzz-targets.json` - written on every `fuzz` leg
+  (see [Fuzzing](#fuzzing)).
 
 ### Redact steps on self-hosted jobs
 
@@ -233,12 +246,12 @@ hex/base64 blobs, and values of secret-looking environment variables.
 ### Disk and housekeeping
 
 Provision the VM and heavy runners with **at least 256 GB of free disk**. The
-nightly fuzz run replays and grows corpora for every target in the
-`fuzz-nightly.yml` matrix (see [Fuzzing](#fuzzing)) over eight hours,
+manual 8h fuzz run replays and grows corpora for every target in the
+`fuzz-nightly.yml` matrix (see [Fuzzing](#fuzzing)),
 and `fuzz-nightly.yml` hard-fails when `/tmp` has fewer than 200 GB free. The
 aarch64 qemu-system job boots a guest image, and the package jobs unpack
 several distro trees. Self-hosted runners keep `/tmp` across jobs, so a
-`schedule`-driven housekeeping job (or host cron) must prune
+host cron must prune
 `/tmp/sessd-fuzz-*`, `/tmp/opencode/sessd-quarantine.json`, stale workspaces,
 and old artifacts. These are operational requirements: they are documented
 here because the workflow YAML cannot enforce host disk size or host cron.
@@ -321,7 +334,7 @@ first.
 | `rot-gate` | `tools/dev/rot-gate.py` | `ci.yml` (`--json-out rot-gate.json`, report-only). Seven checks (golden updates, SKIP accounting, test liveness, Meson registration, fixture coverage, assert vitality, wrap integrity) report outstanding findings |
 | `lcov-exclusions` | `tools/dev/check_lcov_exclusions.py --check` | `ci.yml` (`--json`, report-only). Every `LCOV_EXCL_LINE/BR_LINE/START/STOP` marker must carry `/* LCOV_EXCL_...: <reason>[, test:<name>] */` with a reason in `impossible`, `fault-injection`, `compiler-artifact`; `test:` must name a Meson-declared test. `--allowed-new` grandfathers `tools/dev/lcov-exclusions.baseline` (absent so far). Current baseline has 57 findings |
 | `coverage-ratchet` | `tools/dev/check_coverage_ratchet.py` | `ci-slow.yml` `coverage` (`--check --json-out coverage-ratchet.json`, plus `--diff-gate BASE_REF` on PRs). Fails if a file loses covered lines or branches, or a new file has 0% branch coverage. `--diff-gate` requires changed `.c` files to meet `max(baseline, 85)%` line and `max(baseline, 60)%` branch coverage; `--verify-freshness` rejects `.gcda` older than the test binary; `--update-baseline` writes a new snapshot (manual only). The same job enforces the project floors of 85% line / 50% branch with `gcovr` |
-| `mutation-gate` | `tools/dev/mutation_gate.py --score` | Nightly `ci-slow.yml` `coverage` (`if: github.event_name == 'schedule'`). 16 registered mutations (`tools/dev/mutations.json`), P0 score must reach 100%; isolated sandbox under `/tmp/opencode`, never mutates the checkout |
+| `mutation-gate` | `tools/dev/mutation_gate.py --score` | Manual `ci-slow.yml` `coverage` (`if: github.event_name == 'workflow_dispatch'`). 16 registered mutations (`tools/dev/mutations.json`), P0 score must reach 100%; isolated sandbox under `/tmp/opencode`, never mutates the checkout |
 | `self-healing` | `tools/dev/self_healing.py redact` | Explicit `if: always()` redact steps run before artifact upload on the log-bearing self-hosted jobs; see [Redact steps on self-hosted jobs](#redact-steps-on-self-hosted-jobs). `triage` / `annotate` / `bisect` / `flaky` (3x repeat with a 7-day quarantine manifest at `/tmp/opencode/sessd-quarantine.json`) are available as local incident tools |
 | `harness-meta` | `tests/unit/test_harness_meta.py` | Meson unit test (`harness-probe` is a registered executable). Asserting exact TAP bytes guards three fixed defects in `harness.h` (unasserted case, zero cases, int64 truncation) |
 | `docs-contract` | `tests/unit/test_docs_contract.py` | Meson unit test and explicit `ci.yml` `gates` step. T1-T7 cover config keys/defaults, restart-only vs reloadable, CLI help, 13 Varlink methods, api_version, and version numbers. T5 verifies that every referenced `io.sessd.Error.*` code is declared in the IDL |
@@ -338,7 +351,7 @@ first.
 
 ## Fuzzing
 
-The smoke run and the nightly run serve different purposes; both are required.
+The smoke run and the 8h fuzz run serve different purposes; both are required.
 
 - **Seeded smoke** - `fuzz-smoke` in `ci-slow.yml`. After verifying the Clang
   runtime, it configures `CC=clang meson setup build-fuzz -Dtests=false
@@ -351,7 +364,7 @@ The smoke run and the nightly run serve different purposes; both are required.
   A crash, sanitizer report, or leak fails the job; crashes are uploaded as
   `fuzz-crashes-slow`. The harnesses named in that matrix are listed as a
   local example in [fuzzing.md](../testing/fuzzing.md).
-- **Nightly 8h** - `fuzz-nightly.yml`. Each target gets `-max_total_time=28800`
+- **8h fuzz run** - `fuzz-nightly.yml` (manual dispatch). Each target gets `-max_total_time=28800`
   (8h) with `-fork=2 -reload=0`, `-ignore_ooms=0 -ignore_timeouts=0`, and a
   `timeout --signal=INT --kill-after=60s 30000` backstop plus a 510-minute job
   timeout. `ulimit -c 0` prevents multi-GB core dumps from filling the shared
@@ -359,9 +372,9 @@ The smoke run and the nightly run serve different purposes; both are required.
   cages the process. `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1` and
   `LSAN_OPTIONS=exitcode=1:print_suppressions=0` make reports fatal.
 
-**Corpus lifecycle.** Before each nightly run the job starts from clean
+**Corpus lifecycle.** Before each 8h fuzz run the job starts from clean
 `/tmp/sessd-fuzz-{corpus,artifacts,quarantine}` directories. With `GH_TOKEN`
-and the `gh` CLI it downloads the most recent completed nightly's
+and the `gh` CLI it downloads the most recent completed fuzz run's
 `fuzz-corpus-<target>` artifact; a failed run still uploaded its grown corpus
 because that step is `if: always()`. Files named `crash-*`, `oom-*`,
 `timeout-*`, or `leak-*` are moved into the quarantine directory instead of
@@ -375,11 +388,11 @@ run corpus together with the committed seed. Each run uploads the grown corpus
 The harness must terminate cleanly: a timeout or OOM is a failure, not a skip.
 Quarantined failure units are never replayed as new findings - they are only
 uploaded for triage. Every harness is registered in `tests/fuzz/meson.build`
-and present in both workflows; the nightly matrix `include` and its
+and present in both workflows; the `fuzz-nightly.yml` matrix `include` and its
 `fuzz-targets.json` manifest are the authoritative source for the target list
 and per-target `max_len`.
 
-**Fuzz reports.** The nightly `fuzz` job writes
+**Fuzz reports.** The `fuzz` job writes
 `fuzz-targets.json` (target, `max_len`, corpus and quarantine paths)
 and `fuzz-runner-meta.json` (free `/tmp` GB, clang version, ASan-runtime presence,
 `ok`) on every matrix leg. The smoke job writes one `fuzz-smoke/<target>.json`
@@ -403,7 +416,7 @@ the per-run reports below are uploaded from the jobs that produce them:
 | `runner-info.json` | `ci-slow.yml` heavy jobs | OS/arch/labels/`is_self_hosted` (see [Runner telemetry artifacts](#runner-telemetry-artifacts)) |
 | `runner-meta.json` | `ci-slow.yml` `rootful`, `pam-rootful`, `live-systemd-vm` | Role contract: environment, `needs_root`, `needs_systemd`, `sudoers_wrapper` |
 | `coverage-meta.json` | `ci-slow.yml` `coverage` | Line/branch %, `ratchet_ok`, `mutation_score_or_null`, `redacted: true` |
-| `mutation-score.json` | `ci-slow.yml` `coverage` (nightly) | `rc`, `score`, `killed`/`total`, raw results |
+| `mutation-score.json` | `ci-slow.yml` `coverage` (manual dispatch) | `rc`, `score`, `killed`/`total`, raw results |
 | `fuzz-targets.json` | `fuzz-nightly.yml` `fuzz` | Target list with `max_len`, corpus and quarantine paths |
 | `fuzz-runner-meta.json` | `fuzz-nightly.yml` `fuzz` | Free `/tmp` GB, clang version, ASan presence, `ok` |
 | `fuzz-smoke/<target>.json` | `ci-slow.yml` `fuzz-smoke` | Per-target `rc`, `crashes_found`, `max_len` (uploaded as `fuzz-smoke-results-slow`) |
@@ -464,11 +477,11 @@ by `ops/runners/roles/systemd-vm.sh` and documented in
    exact file and line so they can be fixed directly. Promote one to a blocking
    gate only when its baseline is clean.
 2. **Keep the fuzz surface complete.** Every harness is registered in
-   `tests/fuzz/meson.build` and runs in both the smoke loop and the nightly
+   `tests/fuzz/meson.build` and runs in both the smoke loop and the 8h fuzz
    matrix. Committed seed corpora live in [`tests/fuzz/corpus/`](../../tests/fuzz/corpus/),
    one directory per target; the target list and `max_len` come from
-   `fuzz-targets.json` and the nightly matrix. Any future target must be added
-   to the nightly matrix `include`, `fuzz-targets.json`, and the smoke loop with
+   `fuzz-targets.json` and the `fuzz-nightly.yml` matrix. Any future target must
+   be added to that matrix `include`, `fuzz-targets.json`, and the smoke loop with
    matching `max_len`.
 3. **Keep the single required check.** New lanes should report into or be
    added to the `summary` aggregation, not create extra branch-protection

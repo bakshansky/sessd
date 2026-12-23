@@ -1,11 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Roman Bakshansky
 # SPDX-License-Identifier: MIT OR Apache-2.0
 
-name: Fuzz nightly
+name: Fuzz (self-hosted)
 
 "on":
-  schedule:
-    - cron: '17 2 * * *'
   workflow_dispatch:
 
 permissions:
@@ -14,7 +12,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: fuzz-nightly
+  group: fuzz
   cancel-in-progress: false
 
 jobs:
@@ -22,9 +20,9 @@ jobs:
     name: Fuzz 8h (${{ matrix.target }})
     environment: self-hosted
     runs-on: [self-hosted, linux, x64, sessd-heavy]
-    # Defense in depth: this workflow is schedule/dispatch only, but a fork ref
-    # must never get repository-controlled shell on a self-hosted runner.
-    if: (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') && (github.event_name != 'workflow_call' || github.ref == 'refs/heads/main')
+    # Defense in depth: manual dispatch on main only, so no fork ref can get
+    # repository-controlled shell on a self-hosted runner.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     # libFuzzer's -max_total_time (28800s = 8h) is the effective budget; the
     # outer `timeout 30000` and this job timeout are hard backstops so a slow
     # corpus replay cannot be mistaken for a crash.
@@ -75,7 +73,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # Inventory of every nightly target, kept in sync with the matrix include
+      # Inventory of every fuzz target, kept in sync with the matrix include
       # and the Restore/Fuzz steps.
       - name: Emit fuzz target manifest
         shell: bash
@@ -143,7 +141,7 @@ jobs:
           fi
           asan_probe || { echo "::error::ASan/libFuzzer runtime still missing after install" >&2; exit 1; }
 
-      # Fail fast on an under-provisioned host. The nightly needs >=200 GB free
+      # Fail fast on an under-provisioned host. The 8h fuzz run needs >=200 GB free
       # on /tmp for 11 grown corpora + artifacts; a missing ASan runtime would
       # turn every harness into a link failure. Fails with an actionable message.
       - name: Runner resource check
@@ -185,10 +183,10 @@ jobs:
           cat fuzz-runner-meta.json
 
           if [ "$free_gb" -lt 200 ]; then
-            echo "::error::insufficient disk on /tmp: ${free_gb} GB free, need >=200 GB for the nightly corpora" >&2
+            echo "::error::insufficient disk on /tmp: ${free_gb} GB free, need >=200 GB for the fuzz corpora" >&2
           fi
           if [ -z "$clang_version" ]; then
-            echo "::error::clang not found on PATH; install clang before running the fuzz nightly" >&2
+            echo "::error::clang not found on PATH; install clang before running the 8h fuzz job" >&2
           fi
           if [ "$asan_present" != true ]; then
             echo "::error::ASan/libFuzzer runtime missing for clang; install libclang-rt-<major>-dev" >&2
@@ -228,8 +226,8 @@ jobs:
           mkdir -p "$corpus" "$artifacts" "$quarantine"
 
           # GH_TOKEN comes from the job env. Take the most recent completed
-          # nightly that actually ran; a failed run still uploaded its grown
-          # corpus (if: always()), and failure units are quarantined below.
+          # fuzz run; a failed run still uploaded its grown corpus
+          # (if: always()), and failure units are quarantined below.
           if command -v gh >/dev/null 2>&1; then
             run_id="$(
               gh run list \
@@ -248,13 +246,13 @@ jobs:
                 mkdir -p "$previous"
               fi
             else
-              echo "No prior completed nightly; using seed corpus only"
+              echo "No prior completed fuzz run; using seed corpus only"
             fi
           else
             echo "::warning::gh CLI not found; using seed corpus only"
           fi
 
-          # A previous nightly may have leaked a libFuzzer failure unit into the
+          # A previous fuzz run may have leaked a libFuzzer failure unit into the
           # uploaded corpus. Quarantine it instead of merging: a known
           # crash/oom/timeout/leak seed must never be replayed as a new finding.
           find "$previous" -maxdepth 1 -type f \

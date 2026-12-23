@@ -225,13 +225,16 @@ of `main` (`meson.build`, `tests/integration/*.sh`, packaging recipes and the
 `run:` blocks of the workflows themselves.
 
 The `vm` environment has **no required reviewers** and the only required
-branch-protection check is `CI - fast summary` on GitHub-hosted runners. The
-job-level fork guards keep fork PRs off the VM, but they only control *which
-ref* triggers a run, not *which bytes* root executes: a commit on `main` (push,
-nightly schedule, or `workflow_dispatch`) reaches root on the next VM job. A
-compromised maintainer token or admin bypass therefore defeats every daemon
-control above on that VM, including the capability mask, AppArmor/SELinux
-profile, Varlink authorization and the privacy of `history.db`.
+branch-protection check is `CI - fast summary` on GitHub-hosted runners. Every
+self-hosted workflow (`ci-slow.yml`, `distro.yml`, `fuzz-nightly.yml`) is manual
+`workflow_dispatch` only, with no `push`, `pull_request` or `schedule` trigger;
+the job-level `github.event_name == 'workflow_dispatch' && github.ref ==
+'refs/heads/main'` guard keeps fork PRs off the VM. This controls *which ref*
+and *which human* triggers a run, not *which bytes* root executes: a manual
+dispatch on `main` reaches root on the next VM job. A compromised maintainer
+token or admin bypass therefore defeats every daemon control above on that VM,
+including the capability mask, AppArmor/SELinux profile, Varlink authorization
+and the privacy of `history.db`.
 
 ### The sudoers wrapper boundary (post-staging contract)
 

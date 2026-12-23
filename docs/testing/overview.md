@@ -72,8 +72,8 @@ The cross-build, qemu-system, and ABI gates are described in
 ## Fuzzing and performance
 
 libFuzzer covers the legacy wtmp/btmp parser, PAM spool JSON, INI configuration,
-and Varlink JSON/dispatch. A 60-second smoke pass runs in CI; a scheduled
-8-hour pass runs each harness. See [fuzzing.md](fuzzing.md).
+and Varlink JSON/dispatch. A 60-second smoke pass runs in CI; a manual
+8-hour dispatch runs each harness. See [fuzzing.md](fuzzing.md).
 
 The 1M-session fixture (2M wtmp records, about 768 MB) is the performance gate
 for query latency, startup, migration, and RSS. See

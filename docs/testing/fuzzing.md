@@ -29,20 +29,21 @@ new units do not modify the checkout.
 ## CI
 
 - **Smoke (`fuzz-smoke` job in `.github/workflows/ci-slow.yml`):** the workflow
-  triggers on `push` to `main`, a weekly `schedule` (`43 4 * * 0`), and
-  `workflow_dispatch`; tags and pull requests are not triggers. The job
+  triggers only on manual `workflow_dispatch` on `main`; there is no `push`,
+  `schedule`, tag or pull-request trigger. The job
   configures with `-Dfuzz=true`, builds, runs `clang-tidy -p build-fuzz` over
   the harness sources (the main build's compilation database does not contain
   them), then wraps each harness in `timeout 75` with `-max_total_time=60` and
   a fresh copy of the committed seed corpus. Per-target `max_len` values come
   from the workflow loop. A crash, sanitizer report, or leak fails the job.
-- **Nightly (`.github/workflows/fuzz-nightly.yml`):** a daily `02:17` schedule
-  plus manual dispatch. Each target runs for 8 hours (`-max_total_time=28800`)
-  with a per-target `max_len` from the matrix. The grown corpus is uploaded on
-  every run (`if: always()`) so coverage gains survive runner recycling; the
-  crash artifact directory is uploaded on failure (`if: failure()`).
+- **8h fuzz run (`.github/workflows/fuzz-nightly.yml`):** manual
+  `workflow_dispatch` on `main` only, no schedule. Each target runs for 8 hours
+  (`-max_total_time=28800`) with a per-target `max_len` from the matrix. The
+  grown corpus is uploaded on every run (`if: always()`) so coverage gains
+  survive runner recycling; the crash artifact directory is uploaded on failure
+  (`if: failure()`).
 
-For the exact smoke, nightly, corpus-lifecycle, and crash-to-seed-to-regression
+For the exact smoke, 8h fuzz, corpus-lifecycle, and crash-to-seed-to-regression
 steps, see the [Fuzzing section of ci.md](../development/ci.md#fuzzing).
 
 ## What is not fuzzed

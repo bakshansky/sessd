@@ -17,7 +17,7 @@ and the `roles` object in
 
 | Role | Environment | Runs |
 | :--- | :--- | :--- |
-| `sessd-heavy` | `self-hosted` | sanitizers, TSan, Valgrind, coverage, fuzz-smoke, docs, nightly fuzz matrix ([fuzz-nightly.yml](../../.github/workflows/fuzz-nightly.yml), [`fuzz_targets` in RUNNER-REQUIREMENTS.json](../../.github/workflows/RUNNER-REQUIREMENTS.json)) |
+| `sessd-heavy` | `self-hosted` | sanitizers, TSan, Valgrind, coverage, fuzz-smoke, docs, 8h fuzz matrix ([fuzz-nightly.yml](../../.github/workflows/fuzz-nightly.yml), [`fuzz_targets` in RUNNER-REQUIREMENTS.json](../../.github/workflows/RUNNER-REQUIREMENTS.json)) |
 | `trusted-only` | `trusted-only` | rootful / PAM-rootful integration (rootful container, no systemd PID 1) |
 | `systemd-vm` | `vm` | live systemd VM, distro image matrix ([`images[]` in RUNNER-REQUIREMENTS.json](../../.github/workflows/RUNNER-REQUIREMENTS.json)), aarch64 cross/QEMU matrix |
 
@@ -81,15 +81,19 @@ unset RUNNER_TOKEN
 ## Security notes
 
 - Run jobs as the dedicated unprivileged `git` user; never as `root`.
-- Least privilege: no blanket sudo for `git`. On `systemd-vm` the ONLY
-  passwordless command is `/usr/local/bin/live-state-systemd.sh`; other roles
+- Least privilege: no blanket sudo for `git`. On `systemd-vm` the only
+  passwordless command patterns are `/usr/local/bin/live-state-systemd.sh` and
+  `podman pull` pinned by argv regex to the exact 12 distro images; other roles
   have no passwordless sudo. Provision exactly the `sudoers_rules` listed in
   the manifest (see [ci.md#sudoers-wrapper](../../docs/development/ci.md#sudoers-wrapper)).
+- All self-hosted workflows (`ci-slow.yml`, `distro.yml`, `fuzz-nightly.yml`)
+  are manual `workflow_dispatch` only, with no `push`, `pull_request` or
+  `schedule` trigger.
 - Environments `self-hosted`, `trusted-only`, `vm` have **no required
   reviewers** - they only scope protected runner access (see
   [ci.md#environments](../../docs/development/ci.md#environments)). Fork-PR safety comes
   from the repeated job-level guard
-  `github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository`.
+  `github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'`.
 - GitHub-hosted jobs run fork PRs unprivileged with no secrets and no
   self-hosted runner access. Never expose `GH_TOKEN` to fork PRs.
 - Keep `persist-credentials: false` on `actions/checkout`; redact self-hosted
