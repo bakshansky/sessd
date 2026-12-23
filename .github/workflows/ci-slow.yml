@@ -5,6 +5,11 @@ name: CI - slow (self-hosted)
 
 "on":
   workflow_dispatch:
+    inputs:
+      trusted_only_unpriv:
+        description: "Use the unprivileged trusted-only runner with the argv-pinned root-owned entrypoint (infra must be rolled out first)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -963,6 +968,11 @@ jobs:
     environment: trusted-only
     runs-on: [self-hosted, linux, x64, trusted-only]
     timeout-minutes: 60
+    env:
+      # Opt-in future contract: with the unprivileged trusted-only runner the
+      # rootfully executed recipes are dispatched via the argv-pinned
+      # root-owned entrypoint. Default false keeps the current root runner path.
+      SESSD_TRUSTED_ONLY_UNPRIV: ${{ inputs.trusted_only_unpriv && '1' || '0' }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -977,15 +987,17 @@ jobs:
           set -eo pipefail
           python3 - <<'PY'
           import json
+          import os
           from pathlib import Path
 
+          unpriv = os.environ.get("SESSD_TRUSTED_ONLY_UNPRIV") == "1"
           meta = {
               "job": "rootful",
               "labels": ["self-hosted", "linux", "x64", "trusted-only"],
               "runner_environment": "trusted-only",
               "needs_root": True,
               "needs_systemd": False,
-              "sudoers_wrapper": "",
+              "sudoers_wrapper": "/usr/local/bin/trusted-only-root.sh" if unpriv else "",
           }
           Path("runner-meta.json").write_text(
               json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8"
@@ -1007,11 +1019,20 @@ jobs:
 
       # CAP_NET_ADMIN is the capability the rootless runners cannot provide.
       # A skip here means the trusted runner is misconfigured, so fail.
+      # With SESSD_TRUSTED_ONLY_UNPRIV=1 the root-owned entrypoint stages the
+      # checkout and dispatches the fixed rootful recipe; the default path is
+      # unchanged until infra rolls out the entrypoint.
       - name: Netlink integration (must not skip)
         shell: bash
         run: |
           set -eo pipefail
-          ./build-root/tests/integration/test-pid-monitor-netlink | tee /tmp/netlink.out
+          if [ "${SESSD_TRUSTED_ONLY_UNPRIV:-0}" = 1 ]; then
+            stage=$(sudo -n /usr/local/bin/trusted-only-root.sh --stage "$PWD/build-root" "$PWD")
+            sudo -n /usr/local/bin/trusted-only-root.sh --rootful --staging "$stage"
+            cp -f "$stage/out/netlink.out" /tmp/netlink.out
+          else
+            ./build-root/tests/integration/test-pid-monitor-netlink | tee /tmp/netlink.out
+          fi
           if grep -q '# SKIP' /tmp/netlink.out; then
             echo "pid-monitor netlink test was skipped; CAP_NET_ADMIN is missing" >&2
             exit 1
@@ -1022,7 +1043,16 @@ jobs:
           SESSD_CHAOS_TEST: "1"
           SESSD_2PC_TEST: "1"
           SESSD_RELOAD_TEST: "1"
-        run: meson test -C build-root --suite integration --print-errorlogs
+          SESSD_TRUSTED_ONLY_UNPRIV: ${{ inputs.trusted_only_unpriv && '1' || '0' }}
+        run: |
+          set -eo pipefail
+          if [ "$SESSD_TRUSTED_ONLY_UNPRIV" = 1 ]; then
+            stage=$(sudo -n /usr/local/bin/trusted-only-root.sh --stage "$PWD/build-root" "$PWD")
+            sudo -n /usr/local/bin/trusted-only-root.sh --rootful --staging "$stage"
+            cp -f "$stage/out/testlog.json" build-root/meson-logs/testlog.json
+          else
+            meson test -C build-root --suite integration --print-errorlogs
+          fi
 
       # SKIP != PASS: Meson reports exit 77 as SKIP and still exits 0. Parse
       # the JSON log so a mandatory test that never actually ran is a failure.
@@ -1078,6 +1108,8 @@ jobs:
     environment: trusted-only
     runs-on: [self-hosted, linux, x64, trusted-only]
     timeout-minutes: 45
+    env:
+      SESSD_TRUSTED_ONLY_UNPRIV: ${{ inputs.trusted_only_unpriv && '1' || '0' }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1092,15 +1124,17 @@ jobs:
           set -eo pipefail
           python3 - <<'PY'
           import json
+          import os
           from pathlib import Path
 
+          unpriv = os.environ.get("SESSD_TRUSTED_ONLY_UNPRIV") == "1"
           meta = {
               "job": "pam-rootful",
               "labels": ["self-hosted", "linux", "x64", "trusted-only"],
               "runner_environment": "trusted-only",
               "needs_root": True,
               "needs_systemd": False,
-              "sudoers_wrapper": "",
+              "sudoers_wrapper": "/usr/local/bin/trusted-only-root.sh" if unpriv else "",
           }
           Path("runner-meta.json").write_text(
               json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8"
@@ -1118,7 +1152,14 @@ jobs:
         run: ninja -C build-pam
 
       - name: Real PAM services
-        run: ./tests/integration/pam_rootful.sh "$PWD/build-pam"
+        run: |
+          set -eo pipefail
+          if [ "${SESSD_TRUSTED_ONLY_UNPRIV:-0}" = 1 ]; then
+            stage=$(sudo -n /usr/local/bin/trusted-only-root.sh --stage "$PWD/build-pam" "$PWD")
+            sudo -n /usr/local/bin/trusted-only-root.sh --pam-rootful --staging "$stage"
+          else
+            ./tests/integration/pam_rootful.sh "$PWD/build-pam"
+          fi
 
   performance:
     name: Performance (load throughput, trusted-only)
@@ -1128,6 +1169,8 @@ jobs:
     environment: trusted-only
     runs-on: [self-hosted, linux, x64, trusted-only]
     timeout-minutes: 40
+    env:
+      SESSD_TRUSTED_ONLY_UNPRIV: ${{ inputs.trusted_only_unpriv && '1' || '0' }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1151,12 +1194,19 @@ jobs:
         shell: bash
         run: |
           set -eo pipefail
-          [ "$(id -u)" -eq 0 ] || {
-            echo "ERROR: load-throughput requires root; trusted-only runner is misconfigured" >&2
-            exit 1
-          }
-          SESSD_LOAD_TEST=1 meson test -C build load-throughput \
-            --print-errorlogs 2>&1 | tee load-throughput.out
+          if [ "${SESSD_TRUSTED_ONLY_UNPRIV:-0}" = 1 ]; then
+            stage=$(sudo -n /usr/local/bin/trusted-only-root.sh --stage "$PWD/build" "$PWD")
+            sudo -n /usr/local/bin/trusted-only-root.sh --performance --staging "$stage"
+            cp -f "$stage/out/testlog.json" build/meson-logs/testlog.json
+            cp -f "$stage/out/load-throughput.out" load-throughput.out
+          else
+            [ "$(id -u)" -eq 0 ] || {
+              echo "ERROR: load-throughput requires root; trusted-only runner is misconfigured" >&2
+              exit 1
+            }
+            SESSD_LOAD_TEST=1 meson test -C build load-throughput \
+              --print-errorlogs 2>&1 | tee load-throughput.out
+          fi
 
       # Meson reports exit 77 as SKIP and still exits 0. Parse testlog.json: a
       # missing or non-OK result is a failure, then emit a JSON
@@ -1304,9 +1354,9 @@ jobs:
           fi
           echo "sudo wrapper present and executable: $wrapper"
 
-      # -Dsystemd=enabled builds the host systemd integration components; the
-      # privileged checks themselves are invoked directly by the root-owned
-      # wrapper (no `meson test`, no REGENERATE_BUILD under root).
+      # systemd-privileges is registered in meson.build with its opt-in derived
+      # from -Dsystemd, so force that option on (a step-level env would be
+      # overridden by Meson's per-test env). The test also needs root + PID 1.
       - name: Configure
         run: |
           set -eo pipefail
@@ -1327,19 +1377,44 @@ jobs:
       # systemd-privileges needs root, systemd PID 1 and sessd.service, so it
       # runs only on this role (the rootful trusted-only jobs exit 77). It
       # goes through the dedicated, validated --systemd-privileges wrapper
-      # mode, which invokes the root-owned systemd_privileges.sh directly
-      # (no `meson test`, so no REGENERATE_BUILD under root) and prints
-      # "systemd-privileges: ok" on success. The script exits 77 on SKIP,
-      # which Meson would otherwise report as SKIP with exit 0; check the
-      # success line to reject a SKIP.
+      # mode; SESSD_SYSTEMD_TEST=1 comes from -Dsystemd=enabled. Meson reports
+      # exit 77 as SKIP and still exits 0, so the anti-SKIP gate below requires
+      # result == OK.
       - name: systemd-privileges (must not skip)
         shell: bash
         run: |
           set -eo pipefail
           stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD/build-vm" "$PWD")
-          sudo /usr/local/bin/live-state-systemd.sh --systemd-privileges --staging "$stage" |
-            tee systemd-privileges.out
-          grep -qx 'systemd-privileges: ok' systemd-privileges.out
+          sudo /usr/local/bin/live-state-systemd.sh --systemd-privileges --staging "$stage"
+          python3 - <<'PY'
+          import json
+          import sys
+
+          log = "build-vm/meson-logs/testlog.json"
+          results = []
+          try:
+              with open(log, encoding="utf-8") as stream:
+                  for line in stream:
+                      line = line.strip()
+                      if not line:
+                          continue
+                      entry = json.loads(line)
+                      name = entry.get("name", "")
+                      if name == "systemd-privileges" or name.endswith(":systemd-privileges"):
+                          results.append(entry.get("result"))
+          except OSError as error:
+              print("ERROR: cannot read %s: %s" % (log, error), file=sys.stderr)
+              sys.exit(1)
+
+          if not results:
+              print("ERROR: systemd-privileges missing from %s" % log, file=sys.stderr)
+              sys.exit(1)
+          if any(result != "OK" for result in results):
+              print("ERROR: systemd-privileges result=%s (SKIP is not PASS)"
+                    % results, file=sys.stderr)
+              sys.exit(1)
+          print("systemd-privileges executed: %d result(s), all OK" % len(results))
+          PY
 
       - name: Runner status
         if: always()
@@ -1407,28 +1482,27 @@ jobs:
             exit 1
           }
 
-      # Build the pam-harness unprivileged first so root never invokes Meson or
-      # Ninja on git-controlled meson.build. The root-owned
-      # /etc/sessd/sandbox-vm.marker is staged by --stage, which routes
-      # --packages to sandbox_mac_vm.sh with the staged build tree; no
-      # git-controlled marker and no new sudo flag. Tee the combined output so
-      # the anti-SKIP gate below can parse the real
-      # "mac-test: ok (apparmor=1 selinux=0)" marker.
+      # The VM runner's git user may only call this sudoers wrapper. The
+      # root-owned /etc/sessd/sandbox-vm.marker is staged by --stage, which
+      # routes --packages to sandbox_mac_vm.sh without any git-controlled
+      # marker or new sudo flag. Tee the combined output so the anti-SKIP gate
+      # below can parse the real "mac-test: ok (apparmor=1 selinux=0)" marker
+      # the standalone script prints - sandbox_mac_vm.sh builds under a
+      # temporary $WORK/source and cleans it up, so no meson testlog.json.
       - name: Sandbox and MAC tests (sudoers wrapper)
         shell: bash
         run: |
           set -eo pipefail
-          rm -rf build-mac
-          meson setup build-mac -Dtests=true -Dpam=enabled
-          ninja -C build-mac tests/integration/pam-harness
-          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD/build-mac" "$PWD" /etc/sessd/sandbox-vm.marker)
+          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD" /etc/sessd/sandbox-vm.marker)
           sudo /usr/local/bin/live-state-systemd.sh --packages --staging "$stage" 2>&1 | tee sandbox-mac.out
 
       # The sandbox/MAC suite runs as standalone scripts under the sudoers
-      # wrapper, not through `meson test`, so there is no testlog.json: check
-      # the "mac-test: ok (...)" line that mac_test_vm.sh prints on success
-      # (with apparmor=/selinux= 1 or 0) in the tee'd output instead; a SKIP
-      # (script never reaching that line) or an unenforced LSM is not a pass.
+      # wrapper, not through `meson test`, and the build tree lives inside a
+      # temporary $WORK/source that cleanup removes. There is no testlog.json:
+      # check the "mac-test: ok (...)" line that mac_test_vm.sh prints on
+      # success (with apparmor=/selinux= 1 or 0) in the tee'd output instead;
+      # a SKIP (script never reaching that line) or an unenforced LSM is not
+      # a pass.
       - name: Anti-SKIP gate and emit mac-result.json
         shell: bash
         run: |
@@ -1529,6 +1603,8 @@ jobs:
     environment: trusted-only
     runs-on: [self-hosted, linux, x64, trusted-only]
     timeout-minutes: 45
+    env:
+      SESSD_TRUSTED_ONLY_UNPRIV: ${{ inputs.trusted_only_unpriv && '1' || '0' }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1572,7 +1648,13 @@ jobs:
           SESSD_PAM_LATENCY: "1"
         run: |
           set -eo pipefail
-          ./tests/integration/pam_rootful_alpine.sh "$PWD/build-pam" 2>&1 | tee pam-latency.out
+          if [ "${SESSD_TRUSTED_ONLY_UNPRIV:-0}" = 1 ]; then
+            stage=$(sudo -n /usr/local/bin/trusted-only-root.sh --stage "$PWD/build-pam" "$PWD")
+            sudo -n /usr/local/bin/trusted-only-root.sh --pam-latency --staging "$stage"
+            cp -f "$stage/out/pam-latency.out" pam-latency.out
+          else
+            ./tests/integration/pam_rootful_alpine.sh "$PWD/build-pam" 2>&1 | tee pam-latency.out
+          fi
 
       # Meson reports exit 77 as SKIP and still exits 0, so parse
       # build-pam/meson-logs/testlog.json when present and reject a SKIPped
@@ -1688,24 +1770,15 @@ jobs:
 
       # --containerized is a mode of the sudoers wrapper implemented in
       # tests/integration/live-state-systemd.sh ("--containerized" ->
-      # run_containerized -> sessd_containerized.sh). It runs sessd in Podman
-      # with --pid=host --network=host and checks the private-PID warning in a
-      # second container. When infra opts in (SESSD_UNPRIVILEGED_MODES=1 plus
-      # /etc/sessd/unprivileged-modes.enabled), the same mode runs through the
-      # rootless helper as the git user; otherwise the 16-mode staged sudoers
-      # contract is unchanged.
+      # run_containerized -> sessd_containerized.sh). It runs sessd in rootful
+      # Podman with --pid=host --network=host and checks the private-PID
+      # warning in a second container.
       - name: Containerized sessd and host-PID close
         shell: bash
-        env:
-          SESSD_UNPRIVILEGED_MODES: ${{ vars.SESSD_UNPRIVILEGED_MODES || '0' }}
         run: |
           set -eo pipefail
-          if [ "${SESSD_UNPRIVILEGED_MODES:-0}" = "1" ]; then
-            /usr/local/bin/sessd-vm-unprivileged.sh --containerized "$PWD/build-vm" "$PWD" 2>&1 | tee containerized.out
-          else
-            stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD/build-vm" "$PWD")
-            sudo /usr/local/bin/live-state-systemd.sh --containerized --staging "$stage" 2>&1 | tee containerized.out
-          fi
+          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD/build-vm" "$PWD")
+          sudo /usr/local/bin/live-state-systemd.sh --containerized --staging "$stage" 2>&1 | tee containerized.out
 
       # Record the three observable contract properties and the pass flag. A
       # SKIP (script never reaching "all checks passed") is not a pass.

@@ -19,6 +19,11 @@
 #                   queried from the GitHub API (falls back to the pin below).
 #   RUNNER_DIR      install directory (default /opt/actions-runner).
 #   RUNNER_USER     service user for non-root roles (default git).
+#   SESSD_TRUSTED_ONLY_UNPRIV  set to 1 to run the trusted-only service as
+#                   RUNNER_USER instead of root (opt-in; default is root to
+#                   avoid breaking the currently provisioned host). Root-owned
+#                   recipes are then dispatched via the separate argv-pinned
+#                   entrypoint ops/runners/roles/trusted-only-root.sh.
 #
 # Run as root. Do not put tokens in this file, in labels, or in logs.
 
@@ -26,6 +31,9 @@ set -euo pipefail
 
 readonly RUNNER_DIR="${RUNNER_DIR:-/opt/actions-runner}"
 readonly RUNNER_USER="${RUNNER_USER:-git}"
+# Opt-in unprivileged trusted-only service (default 0 keeps the current host
+# working until infra rolls out the root-owned entrypoint and sudoers rule).
+readonly SESSD_TRUSTED_ONLY_UNPRIV="${SESSD_TRUSTED_ONLY_UNPRIV:-0}"
 # Fallback pin used only when the GitHub API cannot be reached. Override with
 # RUNNER_VERSION to reproduce a known-good runner build.
 readonly DEFAULT_RUNNER_VERSION="2.339.1"
@@ -43,7 +51,8 @@ commands:
                          ROLE   e.g. sessd-heavy, trusted-only, systemd-vm
                          LABELS comma-separated, e.g. self-hosted,linux,x64,sessd-heavy
   install  [ROLE]        install+start the svc.sh service (user: git; root for
-                         trusted-only). ROLE is only needed for trusted-only.
+                         trusted-only unless SESSD_TRUSTED_ONLY_UNPRIV=1).
+                         ROLE is only needed for trusted-only.
   status                 show svc.sh status and every actions.runner.* unit.
 
 environment for register:
@@ -52,6 +61,7 @@ environment for register:
   RUNNER_VERSION optional version pin
   RUNNER_DIR     optional install dir (default /opt/actions-runner)
   RUNNER_USER    optional service user (default git)
+  SESSD_TRUSTED_ONLY_UNPRIV  1 to run trusted-only as RUNNER_USER
 EOF
 }
 
@@ -66,12 +76,21 @@ if [ "$(id -u)" -ne 0 ]; then
 	die "must run as root (try: sudo $0 $*)"
 fi
 
-# trusted-only is a rootful container (uid 0, host PID/network, CAP_NET_ADMIN),
-# so its runner process must be root. All other roles run as RUNNER_USER.
+# trusted-only currently runs its runner process as root so the four rootful
+# jobs inherit uid 0 (host PID/network, CAP_NET_ADMIN, PAM). With
+# SESSD_TRUSTED_ONLY_UNPRIV=1 the runner process runs as RUNNER_USER instead,
+# and root-owned recipes are invoked only through the separate argv-pinned
+# entrypoint ops/runners/roles/trusted-only-root.sh (deployed as 0755
+# root:root with a single sudoers rule). All other roles run as RUNNER_USER.
 runner_user_for_role() {
 	case "${1:-}" in
-		trusted-only) printf 'root' ;;
-		*)            printf '%s' "$RUNNER_USER" ;;
+		trusted-only)
+			case "$SESSD_TRUSTED_ONLY_UNPRIV" in
+				1) printf '%s' "$RUNNER_USER" ;;
+				*) printf 'root' ;;
+			esac
+			;;
+		*) printf '%s' "$RUNNER_USER" ;;
 	esac
 }
 

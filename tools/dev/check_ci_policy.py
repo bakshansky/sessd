@@ -195,7 +195,9 @@ def on_block(text):
         if line.strip() and not line.startswith((" ", "\t")):
             break
         if line.strip() and not line.lstrip().startswith("#"):
-            collected.append(line.strip())
+            # Keep indentation so callers can distinguish event names from
+            # nested `workflow_dispatch.inputs` keys.
+            collected.append(line)
     return collected
 
 
@@ -211,9 +213,17 @@ def check_self_hosted_triggers(report):
         if block is None:
             report.fail(tag, f"{rel}: no 'on' block")
             continue
-        triggers = [re.match(r"^([A-Za-z_][\w-]*):", line).group(1)
-                    for line in block
-                    if re.match(r"^([A-Za-z_][\w-]*):", line)]
+        # Event keys share the smallest indentation in the `on` block;
+        # `workflow_dispatch.inputs` keys are strictly deeper.
+        key_lines = [(len(line) - len(line.lstrip(" ")), line.strip())
+                     for line in block
+                     if re.match(r"^\s*[A-Za-z_][\w-]*:\s*(?:#.*)?$", line)]
+        if not key_lines:
+            report.fail(tag, f"{rel}: no trigger keys in 'on' block")
+            continue
+        depth = min(indent for indent, _ in key_lines)
+        triggers = [re.match(r"^([A-Za-z_][\w-]*):", text).group(1)
+                    for indent, text in key_lines if indent == depth]
         forbidden = [t for t in ("push", "schedule", "pull_request",
                                  "workflow_call") if t in triggers]
         if triggers == ["workflow_dispatch"]:
