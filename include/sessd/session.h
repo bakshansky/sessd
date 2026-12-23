@@ -28,8 +28,9 @@
  * pending_timeout_us is the PENDING expiration window.
  *
  * db_ok/db_degraded/db_degraded_reason/db_health_checked_ms cache the last
- * health decision. db_degraded is sticky until a manual restart; db_ok is
- * refreshed at most every 5 seconds. The fields are plain values because the
+ * health decision. db_degraded and its first reason are sticky until a manual
+ * restart; later failures only set db_ok=false and never overwrite the reason.
+ * db_ok is refreshed at most every 5 seconds. The fields are plain values because the
  * daemon is single-threaded (ADR-0005); a future writer thread must
  * synchronize them.
  */
@@ -102,7 +103,9 @@ void sessd_session_configure_db_health(struct sessd_session_manager *manager, st
 /**
  * sessd_session_note_quick_check_result() - apply a read-path health check.
  *
- * Startup, maintenance, and Status share the same degradation policy:
+ * Startup, maintenance, and Status share the same degradation policy. Once
+ * db_degraded is set, the first reason wins: later failures never overwrite
+ * it, and only a manual restart with a healthy file clears the state.
  * - 0: db_ok=true; the reason is cleared only when not already degraded.
  * - 1: corruption.
  * - -ETIMEDOUT: warn and keep the current state (a slow check proves nothing).

@@ -237,7 +237,7 @@ test_degraded_axioms = executable(
 	dependencies: sessd_daemon_deps,
 	link_args: ['-Wl,--wrap=sqlite3_step'],
 )
-test('degraded-axioms', test_degraded_axioms, suite: 'unit', should_fail: true)
+test('degraded-axioms', test_degraded_axioms, suite: 'unit')
 
 test_config_property = executable(
 	'test-config-property',

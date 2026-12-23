@@ -79,7 +79,8 @@ Reasons are `corruption`, `disk_full`, `readonly`, `busy`, and `io_error`;
 `SQLITE_BUSY`/`SQLITE_LOCKED` give `corruption`, `disk_full`, `readonly`, and
 `busy` respectively; any other write error gives `io_error`. A failed write
 always sets the sticky degraded state, even when a later `quick_check` looks
-clean. The same bounded check runs at startup, on `Status`, and during daily
+clean. The first reason wins: subsequent failures refresh `db_ok` but never
+overwrite `db_degraded_reason` until the daemon restarts with a healthy file. The same bounded check runs at startup, on `Status`, and during daily
 maintenance. While degraded, writes return `DatabaseUnavailable`, PAM spools
 events, and reads still work. `db_degraded` and its reason stay set until the
 daemon restarts with a healthy file. The periodic health check refreshes

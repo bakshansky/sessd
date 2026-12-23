@@ -43,6 +43,8 @@ sessd_session_note_quick_check_result(struct sessd_session_manager *manager, int
 	}
 	if (rc == 0) {
 		manager->db_ok = true;
+		/* A clean check alone does not undo degraded mode; the first reason
+		 * stays sticky until full recovery clears db_degraded. */
 		if (!manager->db_degraded) {
 			manager->db_degraded_reason = SESSD_DB_DEGRADED_NONE;
 		}
@@ -53,6 +55,10 @@ sessd_session_note_quick_check_result(struct sessd_session_manager *manager, int
 		return;
 	}
 	manager->db_ok = false;
+	if (manager->db_degraded && manager->db_degraded_reason != SESSD_DB_DEGRADED_NONE) {
+		/* First failure reason stays sticky until full recovery. */
+		return;
+	}
 	manager->db_degraded = true;
 	switch (rc) {
 	case 1:
@@ -184,6 +190,9 @@ db_write_guard(const struct sessd_session_manager *manager)
  * and would otherwise be lost. The bounded quick_check still runs so that a
  * positive corruption result is reported as the more specific reason. The
  * reason is taken from sessd_db_take_last_error(), falling back to io_error.
+ *
+ * Once degraded, the first reason stays sticky until full recovery clears
+ * db_degraded; repeated failures only refresh db_ok and drain last_error.
  */
 static int
 note_db_error(struct sessd_session_manager *manager, int rc)
@@ -197,6 +206,10 @@ note_db_error(struct sessd_session_manager *manager, int rc)
 	}
 	reason = sessd_db_take_last_error(manager->db);
 	check = sessd_db_quick_check_limited(manager->db, 1, 50, message, sizeof(message));
+	if (manager->db_degraded && manager->db_degraded_reason != SESSD_DB_DEGRADED_NONE) {
+		manager->db_ok = false;
+		return rc;
+	}
 	if (check == 1) {
 		reason = SESSD_DB_DEGRADED_CORRUPTION;
 		sessd_log_error("database corruption after write: %s\n", message);
