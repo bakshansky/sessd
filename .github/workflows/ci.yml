@@ -111,6 +111,7 @@ jobs:
             run_gate golden-immutable text bash tools/dev/check_golden_immutable.sh
             run_gate nofollow text bash tools/dev/check_nofollow.sh
             run_gate spdx-headers text python3 tools/dev/check_spdx_headers.py
+            run_gate ci-policy text python3 tools/dev/check_ci_policy.py
           } >> gates.log 2>&1
 
           cat gates.log

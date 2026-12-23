@@ -22,7 +22,8 @@ The workflows under [`.github/workflows/`](../../.github/workflows/) are:
 Only `ci.yml` and `docs.yml` run for fork pull requests. Every workflow that can
 execute repository-controlled code on a self-hosted runner (`ci-slow.yml`,
 `distro.yml`, `fuzz-nightly.yml`) has **only** a `workflow_dispatch` trigger:
-no `push`, no `schedule`, no `pull_request`. Every privileged job carries a
+no `push`, no `schedule`, no `pull_request`, no `workflow_call`. Every
+privileged job carries a
 job-level `github.event_name == 'workflow_dispatch' && github.ref ==
 'refs/heads/main'` guard as defense in depth. There are no cron triggers and
 no automatic self-hosted runs; an admin dispatches each run manually.
@@ -206,9 +207,10 @@ Fork-PR safety comes from the job-level guard repeated on every privileged job:
 if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
 ```
 
-Since no self-hosted workflow has a `pull_request`, `push` or `schedule`
-trigger, dispatch is the only entry point; the explicit guard is defense in
-depth against any future trigger change or reusable-workflow call. GitHub
+Since no self-hosted workflow has a `pull_request`, `push`, `schedule` or
+`workflow_call` trigger, dispatch is the only entry point; the explicit guard
+is defense in depth against any future trigger change or reusable-workflow
+call. GitHub
 evaluates job-level `if` before `needs`, so a skipped dependency would
 otherwise skip the whole `distro.yml` chain silently.
 
@@ -342,6 +344,7 @@ first.
 | `golden-immutable` | `tools/dev/check_golden_immutable.sh` | `ci.yml` `gates`. Fails on dirty `tests/fixtures/`, on `*_UPDATE=1` combined with a CI marker (`CI`, `GITHUB_ACTIONS`, `FORGEJO_ACTIONS`, ...), and on a `*_golden.sh` that registers zero cases; warns on an all-empty `.out`/`.err` with `rc=0` |
 | `nofollow` | `tools/dev/check_nofollow.sh` | `ci.yml` `gates`. Checks that `src/db.c` opens the lock path with `O_NOFOLLOW`, that `src/varlink/varlink_server.c` sets socket mode with `umask` around `bind()` instead of a path-based `chmod()`, and that `src/pam/spool.c` / `src/shadow.c` / `src/main.c` have no `lstat(path) -> chmod(path)` TOCTOU races (use fd-based `fchmod`). Current tree has 0 findings |
 | `NOLINT link check` | `tools/dev/check-nolint.py` | `check.sh --quick`. Insecure-API suppressions must cite `https://github.com/llvm/llvm-project/issues/64027`; bare `NOLINT` is rejected. Currently 88 suppressions, 0 findings |
+| `CI policy` | `tools/dev/check_ci_policy.py` | `check.sh --quick` and `ci.yml` `gates`. Blocking gate for CODEOWNERS catch-all/explicit rules, manual-only self-hosted dispatch, job-level dispatch-on-main guards, forbidden privileged argv, and the staging/sudoers invariants from `0c67657` |
 
 `version.sh check`, `check-shebangs.sh`, `check-adr-refs.sh`, `clang-format`,
 `clang-tidy`, Doxygen (0 warnings/errors, `WARN_AS_ERROR=YES`) and
@@ -446,10 +449,24 @@ inspectable.
   `pam_docs_no_die.sh`, builds with `-Dpam=enabled`, runs `pam-authfail-stack`,
   and parses `testlog.json` to reject a `SKIP` (exit 77) or a missing result -
   Meson otherwise reports exit 77 as SKIP and still exits 0.
-- [`CODEOWNERS`](../../.github/CODEOWNERS) assigns `@bakshansky` to
+- [`CODEOWNERS`](../../.github/CODEOWNERS) starts with a catch-all
+  `* @bakshansky` rule, so every new file has an owner until an explicit rule
+  takes precedence. Explicit rules cover root `meson.build`, `meson.options`,
+  `**/meson.build`, `packaging/`, `contrib/`, `ops/runners/`, `src/`, `include/`,
+  `docs/`, `README.md`, `CHANGELOG.md`, `LICENSE*`, `NOTICE`,
   `.github/workflows/`, `.github/CODEOWNERS`, `tools/dev/`, `tests/unit/`,
-  `tests/fuzz/`, and `tests/integration/`. Documentation paths are not
-  currently covered by a code-owner rule.
+  `tests/fuzz/`, and `tests/integration/`. With one maintainer, `@bakshansky`
+  is the sole owner of every path; when a second maintainer joins, enable
+  **Require review from Code Owners** and raise `required_approving_review_count`
+  to 1 (or 2 for `main`) so external contributions cannot merge without a
+  maintainer review.
+- All self-hosted workflows remain manual-only: `ci-slow.yml`, `distro.yml`
+  and `fuzz-nightly.yml` have **only** `workflow_dispatch` (no `push`,
+  `pull_request`, `schedule` or `workflow_call`), and every self-hosted job
+  pins `github.event_name == 'workflow_dispatch' && github.ref ==
+  'refs/heads/main'`. `tools/dev/check_ci_policy.py` enforces this together
+  with the CODEOWNERS rules and the sudoers-argv invariants; it runs in
+  `tools/dev/check.sh --quick` and in `ci.yml` `gates`.
 
 ## Coverage notes
 
@@ -487,6 +504,25 @@ by `ops/runners/roles/systemd-vm.sh` and documented in
    added to the `summary` aggregation, not create extra branch-protection
    rules. The `sessd-vm` group must stay shared and non-cancelling across all
    VM workflows.
+4. **External-contributor readiness (E2-E5).** The current gate set is
+   designed for one admin maintaining `main` with external contributors opening
+   PRs: catch-all CODEOWNERS, manual-only self-hosted dispatch, and
+   `check_ci_policy.py` blocking any policy regression. Residual debt before
+   onboarding broader write access:
+   - **E2** - enable **Require review from Code Owners** and at least one
+     required approving review on `main` once a second maintainer exists;
+     with a single maintainer this is deferred so the admin is not locked out
+     by self-review rules.
+   - **E3** - add required reviewer groups to the `self-hosted`, `trusted-only`
+     and `vm` GitHub environments (they currently have none), so a compromised
+     write credential alone cannot dispatch a privileged VM run.
+   - **E4** - split the runner roles into an unprivileged `systemd-vm` plus a
+     separate root-only runner that accepts only a signed/pinned artifact and
+     root-owned recipes from a pinned release tag (see
+     [Residual trust boundary on the VM](#residual-trust-boundary-on-the-vm)).
+   - **E5** - keep the CI policy gate and `RUNNER-REQUIREMENTS.json` in sync as
+     new surfaces (languages, packaging targets, workflows, runners) are added
+     by external contributors.
 
 ## Local equivalents
 

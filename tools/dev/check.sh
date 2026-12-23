@@ -12,8 +12,8 @@
 #   bash tools/dev/check.sh --full --mutation     # include mutation gate (slow)
 #
 # Modes:
-#   --quick  version, shebangs, ADR refs, clang-format plus the "optional"
-#            gates (rot, LCOV exclusions, NOLINT links) when their tool exists.
+#   --quick  version, shebangs, ADR refs, clang-format, SPDX headers, CI policy
+#            plus the "optional" gates (NOLINT links) when their tool exists.
 #            These are the default gates; every other mode runs them first.
 #   --full   --quick + meson setup/ninja/meson test + clang-tidy + doxygen +
 #            audit_public_headers + docs-contract + harness-meta +
@@ -275,6 +275,7 @@ fi
 gate_opt "NOLINT link check" tools/dev/check-nolint.py \
 	python3 tools/dev/check-nolint.py
 gate "SPDX headers" python3 tools/dev/check_spdx_headers.py
+gate "CI policy" python3 tools/dev/check_ci_policy.py
 
 # -- full and ci gates -----------------------------------------------------
 if [ "$mode" = full ] || [ "$mode" = ci ]; then

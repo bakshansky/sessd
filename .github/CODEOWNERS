@@ -1,9 +1,32 @@
 # SPDX-FileCopyrightText: 2026 Roman Bakshansky
 # SPDX-License-Identifier: MIT OR Apache-2.0
 
-.github/workflows/ @bakshansky
-.github/CODEOWNERS @bakshansky
-tools/dev/ @bakshansky
-tests/unit/ @bakshansky
-tests/fuzz/ @bakshansky
-tests/integration/ @bakshansky
+# Catch-all first: every new file has an owner until an explicit rule wins.
+* @bakshansky
+
+# Build and packaging surfaces.
+/meson.build @bakshansky
+/meson.options @bakshansky
+**/meson.build @bakshansky
+/packaging/ @bakshansky
+/contrib/ @bakshansky
+
+# Self-hosted runner infrastructure.
+/ops/runners/ @bakshansky
+
+# Code, headers and documentation.
+/src/ @bakshansky
+/include/ @bakshansky
+/docs/ @bakshansky
+/README.md @bakshansky
+/CHANGELOG.md @bakshansky
+/LICENSE* @bakshansky
+/NOTICE @bakshansky
+
+# CI policy, developer gates and tests.
+/.github/workflows/ @bakshansky
+/.github/CODEOWNERS @bakshansky
+/tools/dev/ @bakshansky
+/tests/unit/ @bakshansky
+/tests/fuzz/ @bakshansky
+/tests/integration/ @bakshansky
