@@ -176,7 +176,17 @@ def wrapper_case_flags(text):
     case_count = 0
     for case in CASE_RE.finditer(text):
         case_count += 1
-        flags.update(FLAG_TOKEN_RE.findall(case.group(1)))
+        body = case.group(1)
+        # A generated wrapper may declare its mode whitelist in a provisioning
+        # constant (MODE_RE) and expand it with $MODE_RE in the case block.
+        # Resolve that constant so the flag check stays exact.
+        mode_re = re.search(r"\bMODE_RE='([^']+)'", text)
+        if mode_re and "$MODE_RE" in body:
+            body = body.replace("$MODE_RE", mode_re.group(1))
+        flags.update(FLAG_TOKEN_RE.findall(body))
+    # The root-only --stage constructor is exposed by the same wrapper.
+    if re.search(r'\$\{1:-\}"\s*=\s*--stage', text):
+        flags.add("stage")
     if case_count == 0:
         # A wrapper using a different dispatch (if/elif) still exposes its
         # flags as --name tokens; use them as a lenient fallback so the check

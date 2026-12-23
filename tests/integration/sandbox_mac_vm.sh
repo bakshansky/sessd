@@ -5,9 +5,10 @@
 # Root-only sandbox and MAC check for the systemd VM.
 #
 # The VM runner's git user is allowed to run only
-# /usr/local/bin/live-state-systemd.sh through sudo. The CI job touches
-# .sessd-sandbox-vm in its checkout, then calls that wrapper with --packages.
-# sessd_package_test.sh detects the marker and execs this script as root: apt,
+# /usr/local/bin/live-state-systemd.sh through sudo. The CI job asks the
+# root-owned wrapper to stage /etc/sessd/sandbox-vm.marker, then calls
+# --packages with the resulting staging id. sessd_package_test.sh detects only
+# that root-owned staging-level marker and execs this script as root: apt,
 # dpkg, apparmor_parser, and systemctl need real root, and this routing keeps
 # sudoers narrow instead of granting the git user a blanket passwordless sudo.
 

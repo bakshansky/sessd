@@ -241,7 +241,8 @@ jobs:
       - name: Build, install, and purge .deb packages
         run: |
           rc=0
-          sudo /usr/local/bin/live-state-systemd.sh --packages "$PWD" "$PWD" || rc=$?
+          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
+          sudo /usr/local/bin/live-state-systemd.sh --packages --staging "$stage" || rc=$?
           cat > package-result.json <<JSON
           {"distro":"debian:13,debian:12,ubuntu:24.04,ubuntu:22.04","image":"debian:13,debian:12,ubuntu:24.04,ubuntu:22.04","rc":${rc},"artifact_path":null}
           JSON
@@ -280,7 +281,8 @@ jobs:
       - name: Build, install, upgrade, and remove RPM packages
         run: |
           rc=0
-          sudo /usr/local/bin/live-state-systemd.sh --rpm "$PWD" "$PWD" || rc=$?
+          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
+          sudo /usr/local/bin/live-state-systemd.sh --rpm --staging "$stage" || rc=$?
           cat > package-result.json <<JSON
           {"distro":"fedora:42,rockylinux:10,opensuse/tumbleweed","image":"fedora:42,rockylinux:10,opensuse/tumbleweed","rc":${rc},"artifact_path":null}
           JSON
@@ -319,7 +321,8 @@ jobs:
       - name: Build, install, reinstall, and remove the Arch package
         run: |
           rc=0
-          sudo /usr/local/bin/live-state-systemd.sh --arch "$PWD" "$PWD" || rc=$?
+          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
+          sudo /usr/local/bin/live-state-systemd.sh --arch --staging "$stage" || rc=$?
           cat > package-result.json <<JSON
           {"distro":"archlinux:base-devel","image":"archlinux:base-devel","rc":${rc},"artifact_path":null}
           JSON
@@ -358,7 +361,8 @@ jobs:
       - name: Build, install, and remove the Alpine package
         run: |
           rc=0
-          sudo /usr/local/bin/live-state-systemd.sh --alpine "$PWD" "$PWD" || rc=$?
+          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
+          sudo /usr/local/bin/live-state-systemd.sh --alpine --staging "$stage" || rc=$?
           cat > package-result.json <<JSON
           {"distro":"alpine:3.22","image":"alpine:3.22","rc":${rc},"artifact_path":null}
           JSON
@@ -397,7 +401,8 @@ jobs:
       - name: Build, install, and remove the Void packages
         run: |
           rc=0
-          sudo /usr/local/bin/live-state-systemd.sh --void "$PWD" "$PWD" || rc=$?
+          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
+          sudo /usr/local/bin/live-state-systemd.sh --void --staging "$stage" || rc=$?
           cat > package-result.json <<JSON
           {"distro":"ghcr.io/void-linux/void-glibc","image":"ghcr.io/void-linux/void-glibc","rc":${rc},"artifact_path":null}
           JSON
@@ -436,7 +441,8 @@ jobs:
       - name: Build, install, and remove the Gentoo packages
         run: |
           rc=0
-          sudo /usr/local/bin/live-state-systemd.sh --gentoo "$PWD" "$PWD" || rc=$?
+          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
+          sudo /usr/local/bin/live-state-systemd.sh --gentoo --staging "$stage" || rc=$?
           cat > package-result.json <<JSON
           {"distro":"gentoo/stage3","image":"gentoo/stage3","rc":${rc},"artifact_path":null}
           JSON
@@ -475,7 +481,8 @@ jobs:
       - name: Build the Slackware package
         run: |
           rc=0
-          sudo /usr/local/bin/live-state-systemd.sh --slackware-build "$PWD" "$PWD" || rc=$?
+          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
+          sudo /usr/local/bin/live-state-systemd.sh --slackware-build --staging "$stage" || rc=$?
           artifact=$(find "$PWD" -maxdepth 1 -name 'sessd-*.txz' -print -quit)
           cat > package-result.json <<JSON
           {"distro":"docker.io/vbatts/slackware:15.0","image":"docker.io/vbatts/slackware:15.0","rc":${rc},"artifact_path":"${artifact}"}
@@ -530,7 +537,8 @@ jobs:
       - name: Install, start, and remove the Slackware package
         run: |
           rc=0
-          sudo /usr/local/bin/live-state-systemd.sh --slackware-install "$PWD" "$PWD" || rc=$?
+          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
+          sudo /usr/local/bin/live-state-systemd.sh --slackware-install --staging "$stage" || rc=$?
           artifact=$(find "$PWD" -maxdepth 1 -name 'sessd-*.txz' -print -quit)
           cat > package-result.json <<JSON
           {"distro":"docker.io/vbatts/slackware:15.0","image":"docker.io/vbatts/slackware:15.0","rc":${rc},"artifact_path":"${artifact}"}
@@ -570,7 +578,8 @@ jobs:
       - name: Cross-build and run unit tests
         run: |
           rc=0
-          sudo /usr/local/bin/live-state-systemd.sh --aarch64-cross "$PWD" "$PWD" || rc=$?
+          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
+          sudo /usr/local/bin/live-state-systemd.sh --aarch64-cross --staging "$stage" || rc=$?
           cat > package-result.json <<JSON
           {"distro":"aarch64-cross","image":null,"rc":${rc},"artifact_path":null}
           JSON
@@ -609,7 +618,8 @@ jobs:
       - name: Compare utmp structures
         run: |
           rc=0
-          sudo /usr/local/bin/live-state-systemd.sh --aarch64-abi "$PWD" "$PWD" || rc=$?
+          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
+          sudo /usr/local/bin/live-state-systemd.sh --aarch64-abi --staging "$stage" || rc=$?
           cat > package-result.json <<JSON
           {"distro":"aarch64-abi","image":null,"rc":${rc},"artifact_path":null}
           JSON
@@ -648,7 +658,8 @@ jobs:
       - name: Boot, build, and test aarch64
         run: |
           rc=0
-          sudo /usr/local/bin/live-state-systemd.sh --aarch64-system "$PWD" "$PWD" || rc=$?
+          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
+          sudo /usr/local/bin/live-state-systemd.sh --aarch64-system --staging "$stage" || rc=$?
           cat > package-result.json <<JSON
           {"distro":"aarch64-qemu","image":"/var/lib/sessd-aarch64/debian-13-genericcloud-arm64.qcow2","rc":${rc},"artifact_path":null}
           JSON
@@ -698,8 +709,11 @@ jobs:
           set +e
           image=alpine:3.22
           mkdir -p musl-out
-          sudo /usr/local/bin/live-state-systemd.sh --musl-build-test "$PWD" "$PWD/musl-out"
+          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
+          sudo /usr/local/bin/live-state-systemd.sh --musl-build-test --staging "$stage"
           tests_rc=$?
+          cp -f "$stage/out/testlog.json" musl-out/testlog.json 2>/dev/null || true
+          cp -f "$stage/out/testlog.txt" musl-out/testlog.txt 2>/dev/null || true
           if [ "$tests_rc" -eq 0 ]; then ok=true; else ok=false; fi
           cat > musl-result.json <<JSON
           {"job":"musl-build-test","image":"${image}","tests_rc":${tests_rc},"ok":${ok}}

@@ -11,10 +11,11 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 REPO=${1:-"$ROOT"}
 
 # In the sandbox VM the git user may call only the sudoers wrapper, never apt
-# or dpkg directly. The marker tells us to hand off to sandbox_mac_vm.sh,
-# which the wrapper execs as root; without it we would try to build packages
-# as a user that cannot write /usr.
-if [ -f "$REPO/.sessd-sandbox-vm" ]; then
+# or dpkg directly. Only the root-owned, staging-level marker (copied from
+# /etc/sessd/sandbox-vm.marker by the sudoers wrapper after validation) may
+# route --packages to sandbox_mac_vm.sh. A git-writable marker inside the
+# checkout is ignored.
+if [ -f "$REPO/../sandbox.marker" ] && [ ! -L "$REPO/../sandbox.marker" ]; then
 	exec "$REPO/tests/integration/sandbox_mac_vm.sh" "$REPO"
 fi
 

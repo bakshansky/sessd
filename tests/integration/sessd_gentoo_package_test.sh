@@ -42,7 +42,7 @@ command -v podman >/dev/null 2>&1 || fail "podman is unavailable"
 # Use the reproducible release tarball: the committed Manifest pins its
 # checksum, and a tarball generated with a different tool would fail to fetch
 # even though the source is identical.
-"$REPO/tools/dev/make-dist.sh" "$TMP/work" >/dev/null
+GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null "$REPO/tools/dev/make-dist.sh" "$TMP/work" >/dev/null
 
 name="sessd-gentoo-test-$$"
 podman run -d --init --name "$name" \

@@ -49,7 +49,7 @@ xbps-install -Suy xbps >/tmp/xbps.log 2>&1
 xbps-install -y base-devel bash util-linux shadow git >/tmp/xbps.log 2>&1
 useradd -m -s /bin/bash builder
 usermod -aG xbuilder builder
-git config --global --add safe.directory '*'
+git config --global --add safe.directory /repo
 git clone --depth=1 https://github.com/void-linux/void-packages.git /work/void-packages >/tmp/clone.log 2>&1
 chown -R builder:builder /work/void-packages
 su - builder -c 'cd /work/void-packages && XBPS_CHROOT_CMD=uchroot ./xbps-src binary-bootstrap' >/tmp/bootstrap.log 2>&1

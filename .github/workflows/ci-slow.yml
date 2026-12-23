@@ -1322,7 +1322,9 @@ jobs:
       # It exposes fixed, validated modes only (--chaos/--coverage/... and
       # --systemd-privileges); no arbitrary Meson test can be requested.
       - name: Real systemd, logind, and machinectl
-        run: sudo /usr/local/bin/live-state-systemd.sh --chaos "$PWD/build-vm" "$PWD"
+        run: |
+          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD/build-vm" "$PWD")
+          sudo /usr/local/bin/live-state-systemd.sh --chaos --staging "$stage"
 
       # systemd-privileges needs root, systemd PID 1 and sessd.service, so it
       # runs only on this role (the rootful trusted-only jobs exit 77). It
@@ -1334,7 +1336,8 @@ jobs:
         shell: bash
         run: |
           set -eo pipefail
-          sudo /usr/local/bin/live-state-systemd.sh --systemd-privileges "$PWD/build-vm" "$PWD"
+          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD/build-vm" "$PWD")
+          sudo /usr/local/bin/live-state-systemd.sh --systemd-privileges --staging "$stage"
           python3 - <<'PY'
           import json
           import sys
@@ -1377,8 +1380,7 @@ jobs:
         run: |
           sudo systemctl stop sessd.service >/dev/null 2>&1 || true
           sudo userdel -r sessdtest >/dev/null 2>&1 || true
-          sudo chown -R "$(id -u):$(id -g)" "$PWD/build-vm" >/dev/null 2>&1 || true
-          rm -f /tmp/sessd-pam-su.* /tmp/netlink.out
+          rm -f /tmp/netlink.out
 
   sandbox-mac:
     name: Sandbox and MAC (systemd VM)
@@ -1434,18 +1436,18 @@ jobs:
           }
 
       # The VM runner's git user may only call this sudoers wrapper. The
-      # .sessd-sandbox-vm marker routes --packages to sandbox_mac_vm.sh, which
-      # runs systemd_sandbox_vm.sh and mac_test_vm.sh as root; no new sudo flag
-      # is invented here. Tee the combined output so the anti-SKIP gate below
-      # can parse the real "mac-test: ok (apparmor=1 selinux=0)" marker the
-      # standalone script prints - sandbox_mac_vm.sh builds under a temporary
-      # $WORK/source and cleans it up, so no meson testlog.json is produced.
+      # root-owned /etc/sessd/sandbox-vm.marker is staged by --stage, which
+      # routes --packages to sandbox_mac_vm.sh without any git-controlled
+      # marker or new sudo flag. Tee the combined output so the anti-SKIP gate
+      # below can parse the real "mac-test: ok (apparmor=1 selinux=0)" marker
+      # the standalone script prints - sandbox_mac_vm.sh builds under a
+      # temporary $WORK/source and cleans it up, so no meson testlog.json.
       - name: Sandbox and MAC tests (sudoers wrapper)
         shell: bash
         run: |
           set -eo pipefail
-          touch "$PWD/.sessd-sandbox-vm"
-          sudo /usr/local/bin/live-state-systemd.sh --packages "$PWD" "$PWD" 2>&1 | tee sandbox-mac.out
+          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD" /etc/sessd/sandbox-vm.marker)
+          sudo /usr/local/bin/live-state-systemd.sh --packages --staging "$stage" 2>&1 | tee sandbox-mac.out
 
       # The sandbox/MAC suite runs as standalone scripts under the sudoers
       # wrapper, not through `meson test`, and the build tree lives inside a
@@ -1721,7 +1723,8 @@ jobs:
         shell: bash
         run: |
           set -eo pipefail
-          sudo /usr/local/bin/live-state-systemd.sh --containerized "$PWD/build-vm" "$PWD" 2>&1 | tee containerized.out
+          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD/build-vm" "$PWD")
+          sudo /usr/local/bin/live-state-systemd.sh --containerized --staging "$stage" 2>&1 | tee containerized.out
 
       # Record the three observable contract properties and the pass flag. A
       # SKIP (script never reaching "all checks passed") is not a pass.

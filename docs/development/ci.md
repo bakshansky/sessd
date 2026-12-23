@@ -126,17 +126,57 @@ On `systemd-vm`, the git user may call exactly one passwordless-sudo command:
 /usr/local/bin/live-state-systemd.sh
 ```
 
-The workflows invoke it with `--chaos`, `--coverage`, `--systemd-privileges`,
-`--packages`, `--rpm`, `--arch`, `--alpine`, `--void`, `--gentoo`,
-`--slackware-build`, `--slackware-install`, `--aarch64-cross`, `--aarch64-abi`,
-`--aarch64-system`, and `--musl-build-test` (which takes `CHECKOUT_DIR OUT_DIR`,
-stages a root-owned link-free snapshot and runs a fixed root-owned entrypoint
-in `alpine:3.22` with `--cap-drop=ALL`, without workflow `sh -c` or a checkout
-bind mount). The wrapper - not
-a blanket sudo - is what keeps repository-controlled shell away from arbitrary
-root operations. The `Runner status` steps print the state of the GitHub runner
-service (unit `actions.runner.<org>.<name>.service`, see
+The workflows invoke it with 16 modes: `--chaos`, `--coverage`,
+`--systemd-privileges`, `--containerized`, `--packages`, `--rpm`, `--arch`,
+`--alpine`, `--void`, `--gentoo`, `--slackware-build`, `--slackware-install`,
+`--aarch64-cross`, `--aarch64-abi`, `--aarch64-system`, and `--musl-build-test`.
+Sudoers pins argv to `MODE --staging /opt/sessd/staging/<id>`: the root-only
+`--stage BUILD_DIR REPO_DIR [MARKER]` constructor snapshots an unprivileged
+checkout into a fresh `0700 root:root` directory under `/opt/sessd/staging`
+using `O_NOFOLLOW` fd copying (regular files with `st_nlink == 1`, no `.git`,
+symlinks, hardlinks or group/world-write), writes a SHA-256 `receipt.json`, and
+prints the stage path. Execution modes re-verify the receipt and staging
+invariants before dispatching with `BUILD=<stage>/build` and `ROOT=<stage>/src`;
+no `$PWD` or checkout path reaches root argv. `--musl-build-test` instead
+dispatches to a root-owned helper (`/opt/sessd/musl-build-test.sh`) that runs
+the fixed root-owned `/opt/sessd/musl-build-test-entrypoint.sh` in `alpine:3.22`
+with `--cap-drop=ALL` on `<stage>/src` and writes Meson logs to `<stage>/out`
+for the anti-SKIP gate (no workflow `sh -c`, no checkout bind mount). The
+wrapper - not a blanket sudo - is what keeps repository-controlled shell away
+from arbitrary root operations. The `Runner status` steps print the state of
+the GitHub runner service (unit `actions.runner.<org>.<name>.service`, see
 [`ops/runners/`](../../ops/runners/README.md)) as a diagnostic.
+
+### Residual trust boundary on the VM
+
+Staging closes the root podman invocation (`musl-build-test` no longer runs `sudo podman run ... sh -c`
+with `-v "$PWD"`) and the mechanical escape channels: TOCTOU between argv
+validation and execution, symlink and hardlink attacks on the staged tree,
+`.git` / `gitdir:` metadata and hooks, writable `:Z` checkout mounts, and
+`$PWD` in root argv. Those are real hardening wins, but **they are not a trust
+boundary**.
+
+The residual risk is architectural: root on `systemd-vm` still executes
+payload derived from `HEAD` of `main` (`meson test -C "$BUILD"` and
+`tests/integration/*.sh` - packaging recipes, `dpkg-buildpackage`, rootful
+`podman --privileged --systemd=always`, `apparmor_parser`, `qemu-system-aarch64`
+and `virtiofsd`). `/opt/sessd` is populated from the same git-controlled checkout
+during provisioning, so making files root-owned changes who owns the bytes,
+not who controls them. `environment: vm` has **no required reviewers**; the
+fork guards and `CI - fast summary` required check restrict which ref triggers
+a run, not which bytes root executes. A compromised write credential on `main`
+therefore still reaches UID 0 on the VM (and `trusted-only` runs its jobs as
+UID 0 without a sudoers wrapper at all). See
+[Security model: trust of the checkout on self-hosted runners](../security.md#trust-of-the-checkout-on-self-hosted-runners)
+for the attacker model and the trust boundary.
+
+Full closure of the trust boundary requires splitting the roles: an **unprivileged
+`systemd-vm`** for checkout, build and unprivileged tests, plus a **separate
+root-only runner** that accepts only a signed/pinned artifact (dist tarball +
+SHA-256/signature from a root-owned keyring) and executes only root-owned
+recipes provisioned from a pinned release tag. Until that split lands, treat
+the VM as part of the trusted computing base rather than a sandbox for
+untrusted code.
 
 ### Environments
 
@@ -406,7 +446,7 @@ runners and are therefore restricted to the self-hosted `trusted-only` and
 
 | Check | Workflow job | Runner | Why it needs a privileged runner |
 | :--- | :--- | :--- | :--- |
-| **sandbox / MAC** | `sandbox-mac` (`ci-slow.yml`) | `systemd-vm` | AppArmor/SELinux enforcement via `sessd_package_test.sh` with the `.sessd-sandbox-vm` marker; needs the VM's privileged wrapper and a booted LSM |
+| **sandbox / MAC** | `sandbox-mac` (`ci-slow.yml`) | `systemd-vm` | AppArmor/SELinux enforcement via `sessd_package_test.sh` with the root-owned `/etc/sessd/sandbox-vm.marker` staged into `/opt/sessd/staging/<id>`; needs the VM's privileged wrapper and a booted LSM |
 | **performance** | `performance` (`ci-slow.yml`) | `trusted-only` | 1M-session fixture (~768 MB) measuring query latency, startup, migration and RSS; must run without competing jobs |
 | **load** | `load-throughput` in `performance` | `trusted-only` | 1 writer + 10 readers with avg/p99 budgets; gated by `SESSD_LOAD_TEST=1` and root |
 | **pam-latency** | `pam-latency` (`ci-slow.yml`) | `trusted-only` | Real PAM-stack open/close series via `pam_rootful_alpine.sh`; needs an Alpine/musl rootful runner |

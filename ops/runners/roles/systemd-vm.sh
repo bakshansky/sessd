@@ -30,25 +30,31 @@ readonly READY_JSON="${READY_JSON:-/etc/sessd/systemd-vm-ready.json}"
 readonly SESSD_ROOT_DIR="${SESSD_ROOT_DIR:-/opt/sessd}"
 readonly WRAPPER="/usr/local/bin/live-state-systemd.sh"
 readonly REAL_WRAPPER="$SESSD_ROOT_DIR/tests/integration/live-state-systemd.sh"
-# Root-owned helper + fixed musl container entrypoint (no workflow shell code).
+# Root-owned musl staging helper + fixed container entrypoint (no workflow sh -c).
 readonly MUSL_STAGE_HELPER="$SESSD_ROOT_DIR/musl-build-test.sh"
 readonly MUSL_ENTRYPOINT="$SESSD_ROOT_DIR/musl-build-test-entrypoint.sh"
 
 readonly SUDOERS_FILE="/etc/sudoers.d/sessd-runner"
 readonly PODMAN_SUDOERS_FILE="/etc/sudoers.d/sessd-podman-pull"
-# NOTE: sudoers cannot restrict argv here. The workflow invokes:
-#   sudo /usr/local/bin/live-state-systemd.sh --chaos "$PWD/build-vm" "$PWD"
-# i.e. a variable-length argv (MODE BUILD_DIR REPO_DIR). Pinning arguments in
-# the sudoers rule would break every job, so the rule intentionally stays
-# command-scoped and the root-owned WRAPPER below validates EVERY argument
-# (mode + BUILD_DIR + REPO_DIR) before anything is executed. See install_wrapper.
-readonly SUDOERS_RULE="${RUNNER_USER} ALL=(root) NOPASSWD: ${WRAPPER}"
+# The staging bridge pins argv in sudoers: git may only pass one of the 16
+# supported modes plus `--staging /opt/sessd/staging/<id>` (never $PWD, never
+# _work checkout paths). The root-owned WRAPPER re-validates the staging tree
+# (0700 root:root, no symlinks/hardlinks/.git/g+w, SHA-256 receipt) before
+# exec'ing the real dispatcher. --stage is the separate root-only constructor
+# that snapshots an unprivileged checkout into /opt/sessd/staging/<id>.
+readonly STAGING_ROOT="${STAGING_ROOT:-/opt/sessd/staging}"
+readonly STAGE_CHECKOUT="$SESSD_ROOT_DIR/staging/stage_checkout.py"
+readonly STAGE_VALIDATE="$SESSD_ROOT_DIR/staging/stage_validate.py"
+readonly STAGE_MARKER="/etc/sessd/sandbox-vm.marker"
+readonly STAGE_ID_RE='[A-Za-z0-9._-]+'
+readonly MODE_RE='--chaos|--coverage|--systemd-privileges|--containerized|--packages|--rpm|--arch|--alpine|--void|--gentoo|--slackware-build|--slackware-install|--aarch64-cross|--aarch64-abi|--aarch64-system|--musl-build-test'
+readonly SUDOERS_RULE="${RUNNER_USER} ALL=(root) NOPASSWD: ${WRAPPER} ^(${MODE_RE}) --staging ${STAGING_ROOT}/${STAGE_ID_RE}$"
+readonly STAGE_CONSTRUCTOR_RULE="${RUNNER_USER} ALL=(root) NOPASSWD: ${WRAPPER} --stage"
 
-# Checkouts managed by the actions-runner live under this root. BUILD_DIR and
-# REPO_DIR coming from the git user MUST resolve beneath it (never /tmp, never
-# a world-writable directory) -- see the wrapper's _validate_dir(). The value is
-# baked into the generated wrapper at provisioning time, so a caller cannot
-# influence it via environment or argv.
+# Checkouts managed by the actions-runner live under this root. They are read
+# only by the root-only --stage constructor (never passed to root test code).
+# The value is baked in at provisioning time, so a caller cannot influence it
+# via environment or argv.
 readonly WORK_ROOT="${WORK_ROOT:-/opt/actions-runner/_work}"
 
 readonly QCOW2_DIR="/var/lib/sessd-aarch64"
@@ -278,31 +284,54 @@ install_repo_scripts() {
 		|| die "repository not found at $REPO_ROOT (live-state-systemd.sh missing)"
 
 	log "installing repository integration scripts into $SESSD_ROOT_DIR"
-	mkdir -p "$SESSD_ROOT_DIR/tests/integration"
+	mkdir -p "$SESSD_ROOT_DIR/tests/integration" "$SESSD_ROOT_DIR/staging"
 	local src
 	for src in "$REPO_ROOT"/tests/integration/*.sh; do
 		[ -f "$src" ] || continue
+		# Refuse to install a symlink or a hardlink: chown -R must never touch a
+		# target outside /opt/sessd (S1, S11).
+		[ ! -L "$src" ] || die "refusing symlinked integration script: $src"
+		[ "$(stat -c %h -- "$src")" -eq 1 ] \
+			|| die "refusing hardlinked integration script: $src"
 		install -m 0755 -o root -g root "$src" \
 			"$SESSD_ROOT_DIR/tests/integration/$(basename "$src")"
 	done
+	install -m 0750 -o root -g root "$SCRIPT_DIR/../staging/stage_checkout.py" \
+		"$STAGE_CHECKOUT"
+	install -m 0750 -o root -g root "$SCRIPT_DIR/../staging/stage_validate.py" \
+		"$STAGE_VALIDATE"
+	chown -Rh --no-dereference root:root "$SESSD_ROOT_DIR"
+	chmod 0755 "$SESSD_ROOT_DIR" "$SESSD_ROOT_DIR/tests" \
+		"$SESSD_ROOT_DIR/tests/integration" "$SESSD_ROOT_DIR/staging"
+	chmod 0750 "$STAGE_CHECKOUT" "$STAGE_VALIDATE"
+	# Root-owned musl staging helper + fixed musl container entrypoint, installed
+	# from this role rather than from the git-controlled checkout.
 	install -m 0755 -o root -g root "$SCRIPT_DIR/musl-build-test.sh" \
 		"$MUSL_STAGE_HELPER"
 	install -m 0755 -o root -g root "$SCRIPT_DIR/musl-build-test-entrypoint.sh" \
 		"$MUSL_ENTRYPOINT"
-	chown -R root:root "$SESSD_ROOT_DIR"
-	chmod 0755 "$SESSD_ROOT_DIR" "$SESSD_ROOT_DIR/tests" \
-		"$SESSD_ROOT_DIR/tests/integration"
+	# Root-only staging parent: git cannot readdir, create, rename or delete
+	# entries, so no TOCTOU on the staging tree is possible.
+	install -d -m 0700 -o root -g root "$STAGING_ROOT"
+	chmod 0700 "$STAGING_ROOT"
+	# Root-owned marker for sandbox-mac routing: git cannot create or
+	# modify it; only --stage may copy it into a verified staging snapshot.
+	install -d -m 0755 -o root -g root "$(dirname -- "$STAGE_MARKER")"
+	install -m 0644 -o root -g root /dev/null "$STAGE_MARKER"
 	[ -x "$REAL_WRAPPER" ] || die "$REAL_WRAPPER is missing or not executable"
 	[ -x "$MUSL_STAGE_HELPER" ] || die "$MUSL_STAGE_HELPER is missing or not executable"
 	[ -x "$MUSL_ENTRYPOINT" ] || die "$MUSL_ENTRYPOINT is missing or not executable"
 }
 
 # ---------------------------------------------------------------------------
-# 6. Install the sudoers wrapper.
+# 6. Install the sudoers wrapper (root-owned staging bridge).
 # ---------------------------------------------------------------------------
-# The sudoers rule is command-scoped (argv is variable), so this root-owned
-# wrapper is the only trust boundary: it validates MODE, BUILD_DIR and REPO_DIR
-# before any test code runs. Invalid input exits 2.
+# Sudoers pins argv to `MODE --staging /opt/sessd/staging/<id>` for all 16
+# modes. This root-owned wrapper additionally validates the staging tree
+# (receipt + SHA-256 + no symlinks/hardlinks/.git/g+w) before dispatch, and
+# provides the separate root-only `--stage` constructor that snapshots an
+# unprivileged checkout into a fresh 0700 root:root staging directory.
+# Invalid input exits 2.
 install_wrapper() {
 	log "writing $WRAPPER"
   cat > "$WRAPPER" <<WRAPPER_EOF
@@ -310,129 +339,117 @@ install_wrapper() {
 # SPDX-FileCopyrightText: 2026 Roman Bakshansky
 # SPDX-License-Identifier: MIT OR Apache-2.0
 #
-# Single passwordless-sudo entry point for the systemd-vm runner. The sudoers
-# rule pins only the command path, so this script validates the mode and every
-# path argument before exec'ing the real script under /opt/sessd (which owns all
-# test logic). Unknown modes and untrusted paths exit 2.
+# Single passwordless-sudo entry point for the systemd-vm runner.
+#   MODE --staging /opt/sessd/staging/<id>   (sudoers-pinned, all 16 modes)
+#   --stage BUILD_DIR REPO_DIR [MARKER]      (root-only staging constructor)
+# The constructor copies an unprivileged checkout into a fresh 0700 root:root
+# snapshot via fd-based O_NOFOLLOW copying; execution modes accept ONLY a
+# receipt-verified snapshot under /opt/sessd/staging. Never execs from \$PWD.
 set -euo pipefail
 
-readonly SESSD_ROOT_DIR="$SESSD_ROOT_DIR"
-readonly REAL_WRAPPER="\$SESSD_ROOT_DIR/tests/integration/live-state-systemd.sh"
-readonly MUSL_STAGE_HELPER="\$SESSD_ROOT_DIR/musl-build-test.sh"
-# Checkout roots are baked in at provisioning time; the caller cannot influence
-# them via environment or argv.
-readonly CHECKOUT_ROOT="$WORK_ROOT"
-readonly RUNNER_USER="$RUNNER_USER"
+readonly SESSD_ROOT_DIR="/opt/sessd"
+readonly REAL_WRAPPER="\$REAL_WRAPPER"
+readonly STAGING_ROOT="\$STAGING_ROOT"
+readonly STAGE_CHECKOUT="\$STAGE_CHECKOUT"
+readonly STAGE_VALIDATE="\$STAGE_VALIDATE"
+readonly STAGE_MARKER="\$STAGE_MARKER"
+readonly CHECKOUT_ROOT="\$CHECKOUT_ROOT"
+readonly RUNNER_USER="\$RUNNER_USER"
+readonly STAGE_ID_RE="\$STAGE_ID_RE"
+readonly MODE_RE="\$MODE_RE"
+readonly MUSL_STAGE_HELPER="\$MUSL_STAGE_HELPER"
 
 _usage() {
   cat <<'EOF'
-usage: sudo /usr/local/bin/live-state-systemd.sh MODE BUILD_DIR [REPO_DIR]
+usage: sudo /usr/local/bin/live-state-systemd.sh MODE --staging /opt/sessd/staging/<id>
+       sudo /usr/local/bin/live-state-systemd.sh --stage BUILD_DIR REPO_DIR [MARKER]
 allowed MODE values:
   --chaos        --coverage     --systemd-privileges
   --containerized --packages
   --rpm          --arch         --alpine        --void
   --gentoo       --slackware-build --slackware-install
   --aarch64-cross --aarch64-abi --aarch64-system
-  --musl-build-test  CHECKOUT_DIR OUT_DIR
+  --musl-build-test
 EOF
 }
 
 _err() { printf '[systemd-vm] %s\n' "\$*" >&2; }
 
-# canonicalize(): resolve a path without following attacker-controlled symlinks
-# past its final component. realpath -e is preferred; readlink -f is the
-# portable fallback.
-canonicalize() {
-  if command -v realpath >/dev/null 2>&1; then
-    realpath -e -- "\$1"
-  elif command -v readlink >/dev/null 2>&1; then
-    readlink -f -- "\$1"
-  else
-    return 1
-  fi
-}
-
-# _validate_dir(): a trusted build/repo path must
-#   (a) exist and canonicalize cleanly;
-#   (b) live under CHECKOUT_ROOT (issues checkout), never /tmp or elsewhere;
-#   (c) not be world-writable, and not be group-writable unless it is root-owned
-#       (the runner checkout is git-owned/0755; GitHub may also use 0775).
+# _validate_dir(): canonicalize a path under CHECKOUT_ROOT, refusing symlinks
+# on every component and group/world-writable final directories. Used only by
+# the root-only --stage constructor when reading unprivileged inputs.
 _validate_dir() {
   local label="\$1" raw="\$2" canon
-  if ! canon="\$(canonicalize "\$raw")"; then
+  case "\$raw" in
+    *..*|*"\$"*|*\\*|*';'*) _err "ERROR: unsafe characters in \$label"; return 1 ;;
+  esac
+  if ! canon="\$(realpath -e -- "\$raw")"; then
     _err "ERROR: \$label does not resolve to a real path: \$raw"
     return 1
   fi
   if [ "\$canon" != "\$CHECKOUT_ROOT" ] \\
      && [ "\${canon#\$CHECKOUT_ROOT/}" = "\$canon" ]; then
-    _err "ERROR: \$label escapes the trusted checkout root \${CHECKOUT_ROOT}: \$canon"
-    _err "refusing to run (exit 2)"
+    _err "ERROR: \$label escapes the checkout root \${CHECKOUT_ROOT}: \$canon"
     return 1
   fi
   local mode owner
   mode="\$(stat -c %a -- "\$canon" 2>/dev/null || printf '')"
   owner="\$(stat -c %U -- "\$canon" 2>/dev/null || printf '')"
   [ -n "\$mode" ] || { _err "ERROR: cannot stat \$label: \$canon"; return 1; }
-  # stat -c %a prints octal digits (e.g. 755); prefix 0 so bash parses as octal.
-  # bit 1 (2) = "other" write; bit 4 (16) = "group" write.
   local other_w group_w
   other_w="\$(( (0\$mode & 2) != 0 ))"
   group_w="\$(( (0\$mode & 16) != 0 ))"
   if [ "\$other_w" -eq 1 ] || { [ "\$group_w" -eq 1 ] && [ "\$owner" != root ]; }; then
-    _err "ERROR: \$label is world/group-writable and not root-owned: \$canon (mode \$mode, owner \$owner)"
-    _err "refusing to run (exit 2)"
+    _err "ERROR: \$label is world/group-writable and not root-owned: \$canon"
     return 1
   fi
   printf '%s\n' "\$canon"
 }
-
-# --musl-build-test is a separate root-owned staging+container entrypoint: it
-# takes exactly CHECKOUT_DIR OUT_DIR (no shell code, no checkout bind mount).
-# Validate the argv and both paths before exec'ing the root-owned helper.
-case "\${1:-}" in
-  --musl-build-test)
-  if [ "\$(id -u)" -ne 0 ]; then
-    _err "ERROR: this wrapper must run as root (invoke it via sudo)"
-    exit 2
-  fi
-  if [ "\$#" -ne 3 ]; then
-    _usage >&2
-    exit 2
-  fi
-  for candidate in "\$2" "\$3"; do
-    if [ -L "\$candidate" ]; then
-      _err "ERROR: refusing symlinked path: \$candidate"
-      exit 2
-    fi
-  done
-  checkout_canon="\$(_validate_dir CHECKOUT_DIR "\$2")" || exit 2
-  out_canon="\$(_validate_dir OUT_DIR "\$3")" || exit 2
-  [ -f "\$MUSL_STAGE_HELPER" ] && [ ! -L "\$MUSL_STAGE_HELPER" ] && [ -x "\$MUSL_STAGE_HELPER" ] || {
-    _err "ERROR: \$MUSL_STAGE_HELPER missing or not executable"
-    exit 2
-  }
-  exec "\$MUSL_STAGE_HELPER" "\$checkout_canon" "\$out_canon"
-  ;;
-esac
 
 # Validate mode and every path argument before exec'ing root code.
 if [ "\$(id -u)" -ne 0 ]; then
   _err "ERROR: this wrapper must run as root (invoke it via sudo)"
   exit 2
 fi
+# Never inherit caller-controlled staging environment.
+unset SESSD_STAGING_DIR TMPDIR BASH_ENV PYTHONPATH PYTHONSTARTUP IFS CDPATH
+umask 077
 
-# Accept exactly the workflow invocation: MODE BUILD_DIR [REPO_DIR] (2..3 args).
-# Extra argv is rejected rather than forwarded to the root script.
-if [ "\$#" -lt 2 ] || [ "\$#" -gt 3 ]; then
-  # Permit a lone -h/--help as a convenience only.
-  if [ "\$#" -eq 1 ] && { [ "\$1" = -h ] || [ "\$1" = --help ]; }; then
-    _usage
-    exit 0
+if [ "\$#" -eq 1 ] && { [ "\$1" = -h ] || [ "\$1" = --help ]; }; then
+  _usage
+  exit 0
+fi
+
+# Root-only staging constructor: snapshots an unprivileged checkout into a
+# fresh 0700 root:root stage and prints the stage path on stdout.
+if [ "\${1:-}" = --stage ]; then
+  if [ "\$#" -lt 3 ] || [ "\$#" -gt 4 ]; then
+    _usage >&2
+    exit 2
   fi
+  build_canon="\$(_validate_dir BUILD_DIR "\$2")" || exit 2
+  repo_canon="\$(_validate_dir REPO_DIR "\$3")" || exit 2
+  marker=""
+  if [ "\$#" -eq 4 ]; then
+    [ "\$4" = "\$STAGE_MARKER" ] || { _err "ERROR: marker must be \$STAGE_MARKER"; exit 2; }
+    [ -f "\$STAGE_MARKER" ] && [ ! -L "\$STAGE_MARKER" ] \\
+      || { _err "ERROR: marker missing or symlink: \$STAGE_MARKER"; exit 2; }
+    marker="\$STAGE_MARKER"
+  fi
+  stage_id="stage.\$\$.\$(date -u +%Y%m%dT%H%M%SZ)"
+  args=(--source "\$repo_canon" --build "\$build_canon" \\
+        --out "\$STAGING_ROOT" --id "\$stage_id")
+  if [ -n "\$marker" ]; then
+    args+=(--marker "\$marker")
+  fi
+  exec python3 -I "\$STAGE_CHECKOUT" "\${args[@]}"
+fi
+
+# Execution contract: exactly MODE --staging /opt/sessd/staging/<id>.
+if [ "\$#" -ne 3 ] || [ "\$2" != --staging ]; then
   _usage >&2
   exit 2
 fi
-
 mode="\$1"
 case "\$mode" in
   --chaos|--coverage|--systemd-privileges|--containerized|--packages|--rpm|--arch|--alpine|\
@@ -441,85 +458,63 @@ case "\$mode" in
     ;;
   *)
     _err "ERROR: unsupported mode: \${mode}"
-    _err "refusing to run (exit 2)"
     exit 2
     ;;
 esac
 
-build="\$2"
-repo="\${3:-\$CHECKOUT_ROOT}"
-
-# Reject symlinked checkout args (the workflow passes directories, not symlinks).
-for candidate in "\$build" "\$repo"; do
-  if [ -L "\$candidate" ]; then
-    _err "ERROR: refusing symlinked build/repo path: \$candidate"
+stage="\$3"
+case "\$stage" in
+  "\$STAGING_ROOT/"*)
+    stage_id="\${stage#\$STAGING_ROOT/}"
+    if [ -z "\$stage_id" ] || [ "\$stage_id" = . ] || [ "\$stage_id" = .. ] \\
+       || ! [[ "\$stage_id" =~ ^[A-Za-z0-9._-]+\$ ]]; then
+      _err "ERROR: invalid staging id: \$stage"
+      exit 2
+    fi
+    ;;
+  *)
+    _err "ERROR: staging path escapes \$STAGING_ROOT: \$stage"
     exit 2
-  fi
-done
-
-build_canon="\$(_validate_dir BUILD_DIR "\$build")" || exit 2
-repo_canon="\$(_validate_dir REPO_DIR "\$repo")" || exit 2
-
-# The real script runs scripts under "\$ROOT/tests/integration/". The checkout
-# is git-writable, so validate every script the mode can dispatch: regular file,
-# no symlink, not group/world-writable, owned by root or \$RUNNER_USER.
-_check_script() {
-  local script="\$1"
-  if [ ! -f "\$script" ] || [ -L "\$script" ]; then
-    _err "ERROR: integration script missing or is a symlink: \$script"
-    return 1
-  fi
-  local smode sowner
-  smode="\$(stat -c %a -- "\$script" 2>/dev/null || printf '')"
-  sowner="\$(stat -c %U -- "\$script" 2>/dev/null || printf '')"
-  if [ -z "\$smode" ] \\
-     || { [ "\$sowner" != root ] && [ "\$sowner" != "\$RUNNER_USER" ]; } \\
-     || [ "\$(( (0\$smode & 18) != 0 ))" -eq 1 ]; then
-    _err "ERROR: integration script must be owned by root or \$RUNNER_USER and not group/world-writable: \$script (mode \$smode, owner \$sowner)"
-    _err "refusing to run (exit 2)"
-    return 1
-  fi
-}
-
-# Which scripts the real wrapper will exec for each mode (see the case block in
-# tests/integration/live-state-systemd.sh). All are validated before dispatch.
-declare -a dispatch_scripts
-case "\$mode" in
-  --chaos)            dispatch_scripts=(live_state_systemd.sh) ;;
-  --coverage)         dispatch_scripts=(live_state_systemd.sh) ;;
-  --systemd-privileges) dispatch_scripts=(systemd_privileges.sh) ;;
-  --containerized)    dispatch_scripts=(sessd_containerized.sh) ;;
-  --packages)         dispatch_scripts=(sessd_package_test.sh) ;;
-  --rpm)              dispatch_scripts=(sessd_rpm_package_test.sh) ;;
-  --arch)             dispatch_scripts=(sessd_arch_package_test.sh) ;;
-  --alpine)           dispatch_scripts=(sessd_alpine_package_test.sh) ;;
-  --void)             dispatch_scripts=(sessd_void_package_test.sh) ;;
-  --gentoo)           dispatch_scripts=(sessd_gentoo_package_test.sh sessd_gentoo_systemd_package_test.sh) ;;
-  --slackware-build)  dispatch_scripts=(sessd_slackware_package_test.sh) ;;
-  --slackware-install) dispatch_scripts=(sessd_slackware_package_test.sh) ;;
-  --aarch64-cross)    dispatch_scripts=(aarch64_cross_test.sh) ;;
-  --aarch64-abi)      dispatch_scripts=(aarch64_abi_test.sh) ;;
-  --aarch64-system)   dispatch_scripts=(aarch64_qemu_system_test.sh) ;;
+    ;;
 esac
-# Also validate the real wrapper entrypoint itself.
-dispatch_scripts+=(live-state-systemd.sh)
-for script_name in "\${dispatch_scripts[@]}"; do
-  _check_script "\$repo_canon/tests/integration/\$script_name" || exit 2
+
+# Parent and stage must be 0700 root:root with no symlink components.
+for p in "\$STAGING_ROOT" "\$stage"; do
+  [ ! -L "\$p" ] || { _err "ERROR: symlinked staging path: \$p"; exit 2; }
+  ps="\$(stat -c '%u:%g:%a' -- "\$p" 2>/dev/null || printf '')"
+  [ "\$ps" = "0:0:700" ] || { _err "ERROR: staging path must be 0700 root:root: \$p (\$ps)"; exit 2; }
 done
+
+# Full fd-based re-verification of the snapshot and its SHA-256 receipt.
+python3 -I "\$STAGE_VALIDATE" "\$stage" || exit 2
 
 if [ ! -f "\$REAL_WRAPPER" ] || [ ! -x "\$REAL_WRAPPER" ]; then
   _err "ERROR: real script \$REAL_WRAPPER missing or not executable"
   exit 2
 fi
 
-# All arguments are validated; dispatch the canonical paths (the real script
-# does `shift` on MODE then BUILD=${1}/ROOT=${2}).
-exec "\$REAL_WRAPPER" "\$mode" "\$build_canon" "\$repo_canon"
+# --musl-build-test uses a dedicated root-owned staging helper instead of the
+# real dispatcher: it runs the fixed root-owned musl entrypoint with
+# --cap-drop=ALL on \$stage/src and writes Meson logs into \$stage/out. The
+# argv contract is still exactly MODE --staging /opt/sessd/staging/<id>.
+if [ "\$mode" = --musl-build-test ]; then
+  if [ ! -f "\$MUSL_STAGE_HELPER" ] || [ -L "\$MUSL_STAGE_HELPER" ] \\
+     || [ ! -x "\$MUSL_STAGE_HELPER" ]; then
+    _err "ERROR: musl helper \$MUSL_STAGE_HELPER missing or not executable"
+    exit 2
+  fi
+  exec "\$MUSL_STAGE_HELPER" "\$stage"
+fi
+
+# The real dispatcher receives ONLY staging paths (BUILD=\$stage/build,
+# ROOT=\$stage/src); no checkout path ever enters root argv.
+export SESSD_STAGING_DIR="\$stage"
+exec "\$REAL_WRAPPER" "\$mode" "\$stage/build" "\$stage/src"
 WRAPPER_EOF
 	chown root:root "$WRAPPER"
 	chmod 0755 "$WRAPPER"
 	bash -n "$WRAPPER" || die "$WRAPPER failed bash -n"
-	log "wrapper installed; argv validated against $WORK_ROOT; allowed modes: ${WRAPPER_FLAGS[*]}"
+	log "wrapper installed; argv pinned to $STAGING_ROOT; allowed modes: ${WRAPPER_FLAGS[*]}"
 }
 
 # ---------------------------------------------------------------------------
@@ -536,9 +531,15 @@ install_sudoers() {
   cat > "$SUDOERS_FILE" <<EOF
 # SPDX-FileCopyrightText: 2026 Roman Bakshansky
 # SPDX-License-Identifier: MIT OR Apache-2.0
-# systemd-vm: the only wrapper allowed passwordless sudo for git. The rule is
-# command-scoped; ${WRAPPER} validates mode, paths and owner/mode itself.
+# systemd-vm: the only wrapper allowed passwordless sudo for git. The rule pins
+# one of the 16 modes plus `--staging /opt/sessd/staging/<id>`; ${WRAPPER}
+# re-validates the 0700 root:root SHA-256 receipt staging tree before dispatch.
+Defaults env_reset
+Defaults secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Defaults use_pty
+Defaults!${WRAPPER} env_reset, secure_path="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", use_pty
 ${SUDOERS_RULE}
+${STAGE_CONSTRUCTOR_RULE}
 EOF
 	chown root:root "$SUDOERS_FILE"
 	chmod 0440 "$SUDOERS_FILE"
@@ -558,6 +559,7 @@ EOF
 		|| die "visudo rejected $PODMAN_SUDOERS_FILE"
 
 	log "sudoers validated: ${SUDOERS_RULE}"
+	log "staging constructor rule: ${STAGE_CONSTRUCTOR_RULE}"
 }
 
 # ---------------------------------------------------------------------------
@@ -683,20 +685,31 @@ emit_ready_json() {
   "disk_min_gb": 256,
   "sudoers_wrapper": "${WRAPPER}",
   "sudoers_rule": "${SUDOERS_RULE}",
+  "sudoers_stage_constructor_rule": "${STAGE_CONSTRUCTOR_RULE}",
   "argv_validated": true,
   "argv_validation": {
     "mode_whitelist": true,
+    "sudoers_argv_regex": "^(${MODE_RE}) --staging ${STAGING_ROOT}/${STAGE_ID_RE}$",
     "path_canonicalization": "realpath -e / readlink -f",
-    "trusted_root": "${WORK_ROOT}",
+    "trusted_root": "${STAGING_ROOT}",
+    "checkout_root": "${WORK_ROOT}",
     "reject_extra_argv": true,
     "reject_symlinks": true,
+    "reject_hardlinks": true,
+    "reject_git_metadata": true,
     "reject_world_or_group_writable": true,
+    "staging_root": "${STAGING_ROOT}",
+    "staging_parent_mode": "0700 root:root",
+    "staging_stage_mode": "0700 root:root",
+    "staging_receipt": "receipt.json (SHA-256 verified by ${STAGE_VALIDATE})",
+    "stage_constructor": "${WRAPPER} --stage BUILD_DIR REPO_DIR [MARKER]",
     "runner_script_owner": "root or ${RUNNER_USER}, non-symlink, not group/world-writable"
   },
   "sudoers_files": ["${SUDOERS_FILE}", "${PODMAN_SUDOERS_FILE}"],
   "wrapper_flags": ["--chaos", "--coverage", "--systemd-privileges", "--containerized", "--packages", "--rpm", "--arch", "--alpine", "--void", "--gentoo", "--slackware-build", "--slackware-install", "--aarch64-cross", "--aarch64-abi", "--aarch64-system", "--musl-build-test"],
-  "musl_build_test": {"entrypoint": "${MUSL_ENTRYPOINT}", "staging_root": "${SESSD_ROOT_DIR}/staging", "cap_drop": "ALL", "checkout_bind_mount": false},
   "real_wrapper": "${REAL_WRAPPER}",
+  "musl_build_test": {"helper": "${MUSL_STAGE_HELPER}", "entrypoint": "${MUSL_ENTRYPOINT}", "staging_root": "${STAGING_ROOT}", "cap_drop": "ALL", "checkout_bind_mount": false},
+  "staging_tools": ["${STAGE_CHECKOUT}", "${STAGE_VALIDATE}"],
   "provision_packages": ["qemu-system-aarch64", "qemu-user-static", "virtiofsd", "pahole", "gcc-aarch64-linux-gnu", "binfmt-support", "podman"],
   "podman_store": "/var/lib/containers",
   "images": {

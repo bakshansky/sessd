@@ -39,8 +39,11 @@ In scope:
 
 Out of scope:
 
-- a root attacker, who can read the database, attach to the daemon, or replace
-  the binary;
+- a root attacker on a production host where only the `sessd` daemon runs, who
+  can read the database, attach to the daemon, or replace the binary. **This
+  assumption does not hold on the self-hosted CI runners** that execute
+  repository-controlled code as root; see
+  [Trust of the checkout on self-hosted runners](#trust-of-the-checkout-on-self-hosted-runners).
 - remote network attackers: there is no TCP listener, TLS, or remote
   transport;
 - container escape and hostile-container scenarios;
@@ -211,6 +214,61 @@ If compromise is suspected:
 4. Rotate any credentials that appeared in the affected sessions; `sessd`
    itself holds none.
 5. Report the issue privately to the maintainer before public disclosure.
+
+## Trust of the checkout on self-hosted runners
+
+The daemon's security model depends on root being trusted on the production
+host. That premise is **not true on the self-hosted CI pool**: privileged jobs
+in `ci-slow.yml` and `distro.yml` run on `systemd-vm` (and `trusted-only` runs
+as UID 0 without a sudoers wrapper), and their payload comes from the checkout
+of `main` (`meson.build`, `tests/integration/*.sh`, packaging recipes and the
+`run:` blocks of the workflows themselves.
+
+The `vm` environment has **no required reviewers** and the only required
+branch-protection check is `CI - fast summary` on GitHub-hosted runners. The
+job-level fork guards keep fork PRs off the VM, but they only control *which
+ref* triggers a run, not *which bytes* root executes: a commit on `main` (push,
+nightly schedule, or `workflow_dispatch`) reaches root on the next VM job. A
+compromised maintainer token or admin bypass therefore defeats every daemon
+control above on that VM, including the capability mask, AppArmor/SELinux
+profile, Varlink authorization and the privacy of `history.db`.
+
+### The sudoers wrapper boundary (post-staging contract)
+
+The post-staging contract handed off to infra (see
+[`RUNNER-REQUIREMENTS.json`](../.github/workflows/RUNNER-REQUIREMENTS.json)
+and [sudoers wrapper](development/ci.md#sudoers-wrapper)) narrows the `git` to
+root boundary to:
+
+- a single root-owned entrypoint `/usr/local/bin/live-state-systemd.sh` with
+  an argv-pinned regex `MODE --staging /opt/sessd/staging/<id>` over 15 modes;
+  `env_reset`, `secure_path`, `use_pty`, `root:root 0440` drop-ins, `visudo -cf`;
+- a second pinned rule `sudo podman pull` limited to the exact 12 distro
+  images; `podman run`, `podman exec`, `sh -c`, `bash -c`, `pull *`,
+  `NOPASSWD: ALL` and `SETENV` are forbidden for `git`;
+- root-owned staging under `/opt/sessd/staging` (`0700 root:root`, fresh per
+  run), where root verifies ownership, `mode & 022 == 0`, absence of symlinks,
+  hardlinks and `.git`, and a SHA-256 receipt before launching anything;
+- root-owned scripts in `/opt/sessd` and root-owned cleanup of
+  `/etc/pam.d/su`, `sessdtest` and the staging directory.
+
+This closes the root podman invocation (`musl-build-test` no longer runs `sudo podman run ... sh -c`
+with `-v "$PWD"`) and the mechanical escape channels (TOCTOU, symlink/hardlink,
+`.git`/`gitdir:` hooks, writable `:Z` checkout mounts, `$PWD` in root argv).
+**It does not close the trust boundary.** Root still executes payload derived from `HEAD` of
+`main` (`meson test`, integration scripts, packaging recipes) inside staging,
+and `/opt/sessd` is provisioned from the same checkout: ownership of the bytes
+is not provenance of the bytes. The contract above is the *target* for infra;
+the currently provisioned `systemd-vm` role still uses the pre-staging argv
+shape.
+
+Full closure requires an unprivileged `systemd-vm` (checkout, build,
+unprivileged tests) plus a separate **root-only runner** that accepts only a
+signed/pinned artifact (dist tarball + SHA-256/signature from a root-owned
+keyring) and runs only root-owned recipes provisioned from a pinned release
+tag. Until then, a root compromise on the CI runner voids the daemon's
+assumptions on that host, and CI results from that VM must not be treated as
+evidence that the production host is protected against a root attacker.
 
 ## Current security boundaries
 
