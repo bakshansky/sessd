@@ -297,7 +297,7 @@ test_signal_races = executable(
 		'-Wl,--wrap=sessd_shadow_process_events',
 	],
 )
-test('signal-races', test_signal_races, suite: 'unit', should_fail: true)
+test('signal-races', test_signal_races, suite: 'unit')
 
 test_varlink_frame_sm = executable(
 	'test-varlink-frame-sm',

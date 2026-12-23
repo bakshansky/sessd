@@ -686,13 +686,13 @@ test_stale_inotify_fd(void)
 		int rc;
 
 		(void)close(pipe_a[1]);
-		(void)close(pipe_b[1]);
 		(void)close(ready[0]);
 		(void)close(notify[0]);
 		(void)close(gate[1]);
 		(void)close(report[0]);
 		g_shadow_fd_a = pipe_a[0];
 		g_shadow_fd_b = pipe_b[0];
+		g_shadow_write_b = pipe_b[1];
 		g_shadow_notify_fd = notify[1];
 		g_shadow_reads_a = 0;
 		g_shadow_reads_b = 0;
@@ -702,12 +702,6 @@ test_stale_inotify_fd(void)
 		ctx.shadow = (struct sessd_shadow *)&g_shadow_dummy;
 		ctx.reload = swap_reloader;
 		child_prepare_ready(ready[1]);
-		/* The event on fd A is already queued before SIGHUP is delivered. */
-		{
-			ssize_t written = write(pipe_a[1], "E", 1U);
-
-			(void)written;
-		}
 		(void)alarm(20);
 		rc = daemon_run(&ctx);
 		(void)snprintf(report_text, sizeof(report_text), "%d/%d/%d", g_shadow_reads_a,
@@ -865,6 +859,16 @@ test_fork_storm_detach(void)
 			pid_t reaped;
 
 			(void)close(report[0]);
+			/* Keep the report pipe above stderr: daemon_detach() relocates
+			 * stdio onto /dev/null, which would otherwise clobber it. */
+			if (report[1] <= STDERR_FILENO) {
+				int moved = fcntl(report[1], F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+
+				ASSERT_TRUE(moved >= 0);
+				(void)close(report[1]);
+				report[1] = moved;
+			}
+			before = count_open_fds();
 			rc = daemon_detach();
 			after = count_open_fds();
 			relocated = fd_is_devnull(STDIN_FILENO) && fd_is_devnull(STDOUT_FILENO) &&
