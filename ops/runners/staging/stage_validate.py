@@ -23,7 +23,7 @@ import os
 import stat
 import sys
 
-STAGING_PARENT = "/tmp/opencode/a56-stage-root"
+STAGING_PARENT = "/opt/sessd/staging"
 ID_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
 DENY_NAMES = frozenset({".git", ".gitmodules", ".gitattributes", ".gitignore", ".ssh", ".gnupg"})
 

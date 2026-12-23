@@ -348,16 +348,17 @@ install_wrapper() {
 set -euo pipefail
 
 readonly SESSD_ROOT_DIR="/opt/sessd"
-readonly REAL_WRAPPER="\$REAL_WRAPPER"
-readonly STAGING_ROOT="\$STAGING_ROOT"
-readonly STAGE_CHECKOUT="\$STAGE_CHECKOUT"
-readonly STAGE_VALIDATE="\$STAGE_VALIDATE"
-readonly STAGE_MARKER="\$STAGE_MARKER"
-readonly CHECKOUT_ROOT="\$CHECKOUT_ROOT"
-readonly RUNNER_USER="\$RUNNER_USER"
-readonly STAGE_ID_RE="\$STAGE_ID_RE"
-readonly MODE_RE="\$MODE_RE"
-readonly MUSL_STAGE_HELPER="\$MUSL_STAGE_HELPER"
+readonly REAL_WRAPPER="$REAL_WRAPPER"
+readonly STAGING_ROOT="$STAGING_ROOT"
+readonly STAGE_CHECKOUT="$STAGE_CHECKOUT"
+readonly STAGE_VALIDATE="$STAGE_VALIDATE"
+readonly STAGE_MARKER="$STAGE_MARKER"
+readonly WORK_ROOT="$WORK_ROOT"
+readonly CHECKOUT_ROOT="$WORK_ROOT"
+readonly RUNNER_USER="$RUNNER_USER"
+readonly STAGE_ID_RE="$STAGE_ID_RE"
+readonly MODE_RE="$MODE_RE"
+readonly MUSL_STAGE_HELPER="$MUSL_STAGE_HELPER"
 
 _usage() {
   cat <<'EOF'
@@ -387,8 +388,8 @@ _validate_dir() {
     _err "ERROR: \$label does not resolve to a real path: \$raw"
     return 1
   fi
-  if [ "\$canon" != "\$CHECKOUT_ROOT" ] \\
-     && [ "\${canon#\$CHECKOUT_ROOT/}" = "\$canon" ]; then
+  if [ "\$canon" != "$CHECKOUT_ROOT" ] \\
+     && [ "\${canon#$CHECKOUT_ROOT/}" = "\$canon" ]; then
     _err "ERROR: \$label escapes the checkout root \${CHECKOUT_ROOT}: \$canon"
     return 1
   fi
@@ -431,18 +432,18 @@ if [ "\${1:-}" = --stage ]; then
   repo_canon="\$(_validate_dir REPO_DIR "\$3")" || exit 2
   marker=""
   if [ "\$#" -eq 4 ]; then
-    [ "\$4" = "\$STAGE_MARKER" ] || { _err "ERROR: marker must be \$STAGE_MARKER"; exit 2; }
-    [ -f "\$STAGE_MARKER" ] && [ ! -L "\$STAGE_MARKER" ] \\
-      || { _err "ERROR: marker missing or symlink: \$STAGE_MARKER"; exit 2; }
-    marker="\$STAGE_MARKER"
+    [ "\$4" = "$STAGE_MARKER" ] || { _err "ERROR: marker must be $STAGE_MARKER"; exit 2; }
+    [ -f "$STAGE_MARKER" ] && [ ! -L "$STAGE_MARKER" ] \\
+      || { _err "ERROR: marker missing or symlink: $STAGE_MARKER"; exit 2; }
+    marker="$STAGE_MARKER"
   fi
   stage_id="stage.\$\$.\$(date -u +%Y%m%dT%H%M%SZ)"
   args=(--source "\$repo_canon" --build "\$build_canon" \\
-        --out "\$STAGING_ROOT" --id "\$stage_id")
+        --out "$STAGING_ROOT" --id "\$stage_id")
   if [ -n "\$marker" ]; then
     args+=(--marker "\$marker")
   fi
-  exec python3 -I "\$STAGE_CHECKOUT" "\${args[@]}"
+  exec python3 -I "$STAGE_CHECKOUT" "\${args[@]}"
 fi
 
 # Execution contract: exactly MODE --staging /opt/sessd/staging/<id>.
@@ -464,8 +465,8 @@ esac
 
 stage="\$3"
 case "\$stage" in
-  "\$STAGING_ROOT/"*)
-    stage_id="\${stage#\$STAGING_ROOT/}"
+  "$STAGING_ROOT/"*)
+    stage_id="\${stage#$STAGING_ROOT/}"
     if [ -z "\$stage_id" ] || [ "\$stage_id" = . ] || [ "\$stage_id" = .. ] \\
        || ! [[ "\$stage_id" =~ ^[A-Za-z0-9._-]+\$ ]]; then
       _err "ERROR: invalid staging id: \$stage"
@@ -473,23 +474,23 @@ case "\$stage" in
     fi
     ;;
   *)
-    _err "ERROR: staging path escapes \$STAGING_ROOT: \$stage"
+    _err "ERROR: staging path escapes $STAGING_ROOT: \$stage"
     exit 2
     ;;
 esac
 
 # Parent and stage must be 0700 root:root with no symlink components.
-for p in "\$STAGING_ROOT" "\$stage"; do
+for p in "$STAGING_ROOT" "\$stage"; do
   [ ! -L "\$p" ] || { _err "ERROR: symlinked staging path: \$p"; exit 2; }
   ps="\$(stat -c '%u:%g:%a' -- "\$p" 2>/dev/null || printf '')"
   [ "\$ps" = "0:0:700" ] || { _err "ERROR: staging path must be 0700 root:root: \$p (\$ps)"; exit 2; }
 done
 
 # Full fd-based re-verification of the snapshot and its SHA-256 receipt.
-python3 -I "\$STAGE_VALIDATE" "\$stage" || exit 2
+python3 -I "$STAGE_VALIDATE" "\$stage" || exit 2
 
-if [ ! -f "\$REAL_WRAPPER" ] || [ ! -x "\$REAL_WRAPPER" ]; then
-  _err "ERROR: real script \$REAL_WRAPPER missing or not executable"
+if [ ! -f "$REAL_WRAPPER" ] || [ ! -x "$REAL_WRAPPER" ]; then
+  _err "ERROR: real script $REAL_WRAPPER missing or not executable"
   exit 2
 fi
 
@@ -498,18 +499,18 @@ fi
 # --cap-drop=ALL on \$stage/src and writes Meson logs into \$stage/out. The
 # argv contract is still exactly MODE --staging /opt/sessd/staging/<id>.
 if [ "\$mode" = --musl-build-test ]; then
-  if [ ! -f "\$MUSL_STAGE_HELPER" ] || [ -L "\$MUSL_STAGE_HELPER" ] \\
-     || [ ! -x "\$MUSL_STAGE_HELPER" ]; then
-    _err "ERROR: musl helper \$MUSL_STAGE_HELPER missing or not executable"
+  if [ ! -f "$MUSL_STAGE_HELPER" ] || [ -L "$MUSL_STAGE_HELPER" ] \\
+     || [ ! -x "$MUSL_STAGE_HELPER" ]; then
+    _err "ERROR: musl helper $MUSL_STAGE_HELPER missing or not executable"
     exit 2
   fi
-  exec "\$MUSL_STAGE_HELPER" "\$stage"
+  exec "$MUSL_STAGE_HELPER" "\$stage"
 fi
 
 # The real dispatcher receives ONLY staging paths (BUILD=\$stage/build,
 # ROOT=\$stage/src); no checkout path ever enters root argv.
 export SESSD_STAGING_DIR="\$stage"
-exec "\$REAL_WRAPPER" "\$mode" "\$stage/build" "\$stage/src"
+exec "$REAL_WRAPPER" "\$mode" "\$stage/build" "\$stage/src"
 WRAPPER_EOF
 	chown root:root "$WRAPPER"
 	chmod 0755 "$WRAPPER"
