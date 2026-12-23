@@ -99,7 +99,7 @@ cleanup() {
 		echo "live-state-systemd: ERROR logind is not active after tests" >&2
 	fi
 	if id git >/dev/null 2>&1; then
-		chown -R git:git "$BUILD" >/dev/null 2>&1 || true
+		chown -Rh --no-dereference git:git "$BUILD" >/dev/null 2>&1 || true
 	fi
 	exit "$status"
 }

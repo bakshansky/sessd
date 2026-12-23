@@ -83,10 +83,10 @@ cat >"$TMP/build.sh" <<'BUILD'
 #!/bin/sh
 set -eu
 
-git config --global --add safe.directory '*'
 cd /work/source
 # Use the reproducible release tarball.
-git status --porcelain >/dev/null
+git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+	-c safe.directory=/work/source --no-optional-locks status --porcelain >/dev/null
 tools/dev/make-dist.sh /tmp/sessd-dist >/dev/null
 
 top=/work/rpmbuild

@@ -20,11 +20,13 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import errno
 import json
 import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -112,9 +114,41 @@ def read_text(path):
         return stream.read()
 
 
-def write_text(path, text):
+def open_nofollow(path, flags):
+    """Open a regular file without following symlinks in the final component."""
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    return os.open(path, flags | nofollow | os.O_CLOEXEC, 0o600)
+
+
+def write_text(path, text, *, nofollow=False, exclusive=False):
+    flags = os.O_WRONLY | os.O_CREAT | (os.O_EXCL if exclusive else os.O_TRUNC)
+    if nofollow:
+        fd = open_nofollow(path, flags)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            st = os.fstat(stream.fileno())
+            if not stat.S_ISREG(st.st_mode):
+                raise OSError(errno.ELOOP, "refusing non-regular file", path)
+            stream.write(text)
+        return
     with open(path, "w", encoding="utf-8") as stream:
         stream.write(text)
+
+
+def write_text_atomic(path, text):
+    """Write via a fresh O_EXCL|O_NOFOLLOW temp file and atomic rename."""
+    directory = os.path.dirname(os.path.abspath(path))
+    name = os.path.basename(path)
+    tmp = os.path.join(
+        directory, ".{}.{}.tmp".format(name, os.getpid())
+    )
+    try:
+        write_text(tmp, text, nofollow=True, exclusive=True)
+        os.replace(tmp, path)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
 
 
 def is_secret_env_key(key):
@@ -206,9 +240,9 @@ def cmd_redact(args):
     text, env_values = redact_env_values(text)
 
     if args.in_place:
-        write_text(args.file, text)
+        write_text(args.file, text, nofollow=True)
     elif args.output:
-        write_text(args.output, text)
+        write_text(args.output, text, nofollow=True)
     else:
         sys.stdout.write(text)
     eprint(
@@ -617,7 +651,7 @@ def cmd_bisect(args):
             code, output = git_capture(cleanup, None if cleanup[0] == "worktree" else worktree)
             chunks.append("$ git {} (cleanup, rc={})\n{}\n".format(" ".join(cleanup), code, output))
         shutil.rmtree(root, ignore_errors=True)
-        write_text(log_path, "\n".join(chunks))
+        write_text_atomic(log_path, "\n".join(chunks))
 
     eprint("bisect: log written to {}".format(log_path))
     print(
@@ -714,7 +748,9 @@ def cmd_flaky(args):
     }
     document["version"] = 1
     document["entries"] = entries
-    write_text(manifest, json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+    write_text_atomic(
+        manifest, json.dumps(document, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+    )
 
     tail = "\n".join(output.splitlines()[-20:])
     if tail:

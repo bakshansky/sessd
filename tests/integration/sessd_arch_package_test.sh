@@ -47,9 +47,9 @@ pacman -Syu --noconfirm --needed \
 	fakeroot >/tmp/pacman.log 2>&1
 useradd -m builder
 chown builder /work
-git config --global --add safe.directory '*'
+git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+	-c safe.directory=/repo --no-optional-locks status --porcelain >/dev/null
 cd /repo
-git status --porcelain >/dev/null
 tools/dev/make-dist.sh /tmp/dist >/dev/null
 cp /tmp/dist/sessd-0.1.0.tar.gz /work/
 cp /repo/packaging/arch/PKGBUILD /repo/packaging/arch/sessd.install \

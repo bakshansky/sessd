@@ -47,9 +47,9 @@ apk add alpine-sdk openrc meson git tar gzip sqlite-dev jansson-dev linux-pam-de
 adduser -D builder
 addgroup builder abuild
 chown builder /work
-git config --global --add safe.directory '*'
+git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+	-c safe.directory=/repo --no-optional-locks status --porcelain >/dev/null
 cd /repo
-git status --porcelain >/dev/null
 tools/dev/make-dist.sh /tmp/dist >/dev/null
 cp /tmp/dist/sessd-0.1.0.tar.gz /work/
 # The pre-install script creates the account before files are unpacked.
