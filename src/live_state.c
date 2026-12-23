@@ -111,8 +111,11 @@ copy_pam_session(struct sessd_live_session *target, const struct sessd_session_t
 static bool
 same_session(const struct sessd_live_session *pam, const char *user, const char *tty, pid_t pid)
 {
+	/* logind reports an unset Tty as ENODATA, which real_get_tty() maps to
+	 * "". Treat both NULL and "" as an unknown tty so a PAM row with the
+	 * same (user, pid) is still deduplicated; two known ttys must match. */
 	return pam->pid == pid && strcmp(pam->user, user) == 0 &&
-	       (tty == NULL || strcmp(pam->tty, tty) == 0);
+	       (tty == NULL || tty[0] == '\0' || pam->tty[0] == '\0' || strcmp(pam->tty, tty) == 0);
 }
 
 static int
@@ -516,7 +519,9 @@ sessd_live_state_handle_name_owner_changed(struct sessd_live_state *live, const 
 	if (new_owner == NULL || new_owner[0] == '\0') {
 		live->logind_healthy = false;
 		sessd_log_info("live-state: logind disappeared\n");
-	} else if (old_owner == NULL || old_owner[0] == '\0') {
+	} else if (old_owner == NULL || old_owner[0] == '\0' || strcmp(old_owner, new_owner) != 0) {
+		/* A direct owner switch means logind restarted under a new bus
+		 * name owner; report the new owner as appeared. */
 		live->logind_healthy = true;
 		sessd_log_info("live-state: logind appeared\n");
 	}

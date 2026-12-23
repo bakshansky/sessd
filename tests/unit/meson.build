@@ -315,7 +315,7 @@ test_live_state_dedup = executable(
 	link_with: [sessd_daemon, sessd_core],
 	dependencies: sessd_daemon_deps,
 )
-test('live-state-dedup', test_live_state_dedup, suite: 'unit', should_fail: true)
+test('live-state-dedup', test_live_state_dedup, suite: 'unit')
 
 test_wtmp_property = executable(
 	'test-wtmp-property',
