@@ -211,13 +211,18 @@ try:
                         or (st.st_mode & 0o7000):
                     sys.exit("ownership/mode violation: %s%s" % (prefix, name))
                 if stat.S_ISDIR(st.st_mode):
+                    # Keep the directory FD open on the stack; close it in
+                    # the outer finally once traversal finishes.
                     stack.append((cfd, prefix + name + "/"))
                     continue
                 if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
                     sys.exit("link/special violation: %s%s" % (prefix, name))
             finally:
-                os.close(cfd)
+                if not stat.S_ISDIR(st.st_mode):
+                    os.close(cfd)
 finally:
+    while stack:
+        os.close(stack.pop()[0])
     os.close(fd)
 PY
 then
@@ -268,8 +273,11 @@ try:
                 if expected.get(rel) != h.hexdigest():
                     sys.exit("recipe hash mismatch: %s" % rel)
             finally:
-                os.close(cfd)
+                if not stat.S_ISDIR(st.st_mode):
+                    os.close(cfd)
 finally:
+    while stack:
+        os.close(stack.pop()[0])
     os.close(fd)
 if seen != set(expected.keys()):
     sys.exit("recipe file set mismatch")
