@@ -233,6 +233,12 @@ read_capabilities(struct cap_state *out)
  * CAP_SETPCAP as long as the bit being dropped is in its bounding set. Errors
  * are fatal: leaving an extra bound capability would allow a PAM helper to
  * regain it later.
+ *
+ * An exception is EPERM when the kernel has already restricted CapBnd to
+ * SESSD_REQUIRED_CAPS (as systemd's CapabilityBoundingSet= does): dropping a
+ * bit that is not in the bounding set fails with EPERM, so the loop would
+ * otherwise crash-loop the service. Verify CapBnd from /proc/self/status
+ * before treating EPERM as benign; any wider bounding set stays fatal.
  */
 static int
 drop_extra_capabilities(void)
@@ -244,15 +250,28 @@ drop_extra_capabilities(void)
 			continue;
 		}
 		if (prctl(PR_CAPBSET_DROP, capability, 0UL, 0UL, 0UL) != 0) {
-			if (errno == EINVAL) {
+			int saved_errno = errno;
+
+			if (saved_errno == EINVAL) {
 				/* Capability not compiled into this kernel: nothing to
 				 * drop, and treating it as fatal would break older
 				 * kernels that never had the bit in the first place. */
 				continue;
 			}
+			if (saved_errno == EPERM) {
+				uint64_t bounding = 0;
+
+				/* Re-read CapBnd on EPERM: the bounding set shrinks as
+				 * bits are dropped, so a cached value could hide a
+				 * stray capability. */
+				if (read_capability_field("CapBnd:", &bounding) == 0 &&
+				    (bounding & ~SESSD_REQUIRED_CAPS) == 0U) {
+					continue;
+				}
+			}
 			sessd_log_fatal("sessd: cannot drop capability %u from bounding set: %s\n",
-			                capability, strerror(errno));
-			return -errno;
+			                capability, strerror(saved_errno));
+			return -saved_errno;
 		}
 	}
 	return 0;

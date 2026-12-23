@@ -58,7 +58,7 @@ EXTERNAL_WRAP_RE = re.compile(
 # libc / libpam, not in build/**/*.a, so nm_defined_symbols() cannot see them.
 # Each was verified with `nm -D` against the installed libraries:
 #   libc.so.6  -> lstat, lstat64, chmod, bind, strsignal, fopen, fopen64,
-#                 fclose, socket, fsync
+#                 fclose, socket, fsync, prctl
 #   libpam.so.0 -> pam_get_item, pam_syslog
 KNOWN_SYSTEM_SYMBOLS = frozenset(
     {
@@ -73,6 +73,7 @@ KNOWN_SYSTEM_SYMBOLS = frozenset(
         "fclose",
         "socket",
         "fsync",
+        "prctl",
         # libpam
         "pam_get_item",
         "pam_syslog",

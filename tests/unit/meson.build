@@ -118,7 +118,13 @@ test_main_helpers = executable(
 	include_directories: [sessd_source_inc, sessd_build_inc],
 	link_with: [sessd_daemon, sessd_core],
 	dependencies: sessd_daemon_deps,
-	link_args: ['-Wl,--wrap=read', '-Wl,--wrap=__read_chk', '-Wl,--wrap=close'],
+	link_args: [
+		'-Wl,--wrap=read',
+		'-Wl,--wrap=__read_chk',
+		'-Wl,--wrap=close',
+		'-Wl,--wrap=prctl',
+		'-Wl,--wrap=sessd_log_fatal',
+	],
 )
 
 test('main-helpers', test_main_helpers, suite: 'unit')
