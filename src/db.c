@@ -437,7 +437,11 @@ sessd_db_open(const char *path, struct sessd_db **out)
 			free(db);
 			return -ENAMETOOLONG;
 		}
-		db->lock_fd = open(lock_path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+		/* flock() does not require write access, so open the singleton lock
+		 * read-only: even if a future path check failed, the descriptor
+		 * could never write to the target. O_NOFOLLOW keeps a symlink at
+		 * the lock path from redirecting the open. */
+		db->lock_fd = open(lock_path, O_RDONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
 		if (db->lock_fd < 0) {
 			free(db);
 			return -EIO;

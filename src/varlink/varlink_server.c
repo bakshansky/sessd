@@ -538,24 +538,25 @@ listener_open(const char *path, int *out_fd)
 	if (fd < 0) {
 		return -errno;
 	}
+	/* Linux creates an AF_UNIX socket inode with mode 0777 & ~umask, and
+	 * fchmod() on the socket fd does not change its filesystem mode. Set
+	 * the umask to 0111 only across bind() so the socket is borne with mode
+	 * 0666 without any path-based chmod() that a path swap could redirect
+	 * onto an attacker's file. Restore the private umask immediately; the
+	 * database and other files must stay private. */
 	address.sun_family = AF_UNIX;
 	for (size_t index = 0; index <= strlen(path); ++index) {
 		address.sun_path[index] = path[index];
 	}
-	if (bind(fd, (const struct sockaddr *)&address, sizeof(address)) != 0) {
-		rc = -errno;
-		(void)close(fd);
-		return rc;
+	{
+		mode_t previous_umask = umask(0111);
+		int    bind_rc = bind(fd, (const struct sockaddr *)&address, sizeof(address));
+
+		rc = bind_rc == 0 ? 0 : -errno;
+		(void)umask(previous_umask);
 	}
-	/* fchmod() on an AF_UNIX socket fd does not change its filesystem mode
-	 * on Linux; chmod() on the path is required. This is safe here because
-	 * listener_open() already lstat()-ed and unlink()-ed the path and bound
-	 * this socket in a 0755 sessd-owned directory, so a non-owner cannot
-	 * swap the path between bind() and chmod(). */
-	if (chmod(path, 0666) != 0) {
-		rc = -errno;
+	if (rc != 0) {
 		(void)close(fd);
-		(void)unlink(path);
 		return rc;
 	}
 	if (listen(fd, (int)SESSD_MAX_CONNECTIONS) != 0) {

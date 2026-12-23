@@ -661,11 +661,11 @@ accept_dispatch(void *ctx, const struct sessd_spool_event *event)
 /* ------------------------------------------------------------------ tests */
 
 /**
- * test_listener_chmod_race() - swap the socket path for a symlink before chmod.
+ * test_listener_chmod_race() - swap the socket path for a symlink at bind time.
  *
- * listener_open() lstats the path, binds a socket, then chmods by name. The
- * wrapper replaces the freshly bound socket with symlink -> canary in that
- * window.
+ * listener_open() lstats and unlinks the path, then binds a socket with a
+ * temporarily relaxed umask. The wrapper replaces the freshly bound socket
+ * with symlink -> canary during bind to prove no by-name chmod is needed.
  */
 static int
 test_listener_chmod_race(void)
@@ -706,7 +706,7 @@ test_listener_chmod_race(void)
 		sessd_varlink_server_destroy(server);
 		server = NULL;
 	}
-	/* This is the invariant: a by-name chmod must not reach the canary. */
+	/* This is the invariant: a bound socket must never be chmodded by name. */
 	ASSERT_TRUE(canary_unchanged(canary, &before));
 	race_disarm();
 
@@ -719,10 +719,9 @@ test_listener_chmod_race(void)
 /**
  * test_lock_symlink() - a hostile .lock symlink must not capture the canary.
  *
- * sessd_db_open() opens `<db>.lock` with O_RDWR|O_CREAT and flocks it. When the
- * lock path is a symlink to a canary, the singleton lock lands on the canary;
- * a separate flock() of the canary then fails. The invariant is that the
- * canary stays flockable and is never opened writable.
+ * sessd_db_open() opens `<db>.lock` with O_RDONLY|O_CREAT|O_NOFOLLOW and
+ * flocks it. A hostile symlink at the lock path must not capture the canary:
+ * the canary stays flockable and is never opened writable.
  */
 static int
 test_lock_symlink(void)
@@ -894,10 +893,12 @@ test_config_symlink(void)
 	ASSERT_TRUE(strcmp(config.db_path, "/tmp/evil.db") != 0);
 	ASSERT_TRUE(strcmp(config.socket_path, "/tmp/evil.sock") != 0);
 
+	const char *valid_config = "[general]\nlog_level=warn\n";
+
 	ASSERT_EQ_INT(unlink(config_path), 0);
 	fd = open(config_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
 	ASSERT_TRUE(fd >= 0);
-	ASSERT_TRUE(write(fd, "[general]\nlog_level=warn\n", 22U) == 22);
+	ASSERT_TRUE(write(fd, valid_config, strlen(valid_config)) == (ssize_t)strlen(valid_config));
 	ASSERT_EQ_INT(close(fd), 0);
 	ASSERT_EQ_INT(sessd_config_load(config_path, &config), 0);
 	ASSERT_TRUE(config.loaded_file);

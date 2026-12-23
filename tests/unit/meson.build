@@ -276,7 +276,7 @@ test_toctou_paths = executable(
 		'-Wl,--wrap=link',
 	],
 )
-test('toctou-paths', test_toctou_paths, suite: 'unit', should_fail: true)
+test('toctou-paths', test_toctou_paths, suite: 'unit')
 
 test_signal_races = executable(
 	'test-signal-races',

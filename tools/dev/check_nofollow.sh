@@ -8,14 +8,10 @@
 #
 # Findings (FILE:LINE: message):
 #   * src/db.c: open(<lock path>, O_CREAT) without O_NOFOLLOW
-#   * src/varlink/varlink_server.c: chmod(path) after bind(path) without an
-#     unlink(path) guard (fchmod is ineffective on AF_UNIX sockets on Linux)
-#   * src/pam/spool.c / src/shadow.c: lstat(path) followed by chmod(path) on the
-#     same path (lstat->chmod race)
-#
-# Note: chmod() on a path after bind() is safe when the path was unlink()-ed
-# first inside a 0755 owner-controlled directory; the unsafe pattern is
-# lstat()->chmod() on a path an attacker can swap.
+#   * src/varlink/varlink_server.c: path-based chmod(path) after bind() or
+#     missing umask() around bind() (a path swap can redirect the chmod)
+#   * src/pam/spool.c / src/shadow.c / src/main.c: lstat(path) followed by
+#     chmod(path) on the same path (lstat->chmod race; use fd-based fchmod)
 
 set -euo pipefail
 
@@ -63,18 +59,39 @@ if [ -f "$db_file" ]; then
 	done
 fi
 
-# 2. varlink_server.c listener_open() calls chmod(path, 0666) after bind().
-# fchmod(fd, 0666) does not change the mode of an AF_UNIX socket on Linux,
-# so a path-based chmod is required. The call is safe because listener_open()
-# lstat()-s and unlink()-s the path first and binds inside a 0755 sessd-owned
-# directory: a non-owner cannot swap the path between bind() and chmod().
-# Verify that the unlink() guard is still present instead of flagging chmod().
+# 2. varlink_server.c listener_open() must set the socket mode via umask()
+# around bind(), never via a path-based chmod() after bind() (which a path
+# swap can redirect; fchmod on an AF_UNIX socket does not change its mode).
 vl_file=src/varlink/varlink_server.c
 if [ -f "$vl_file" ]; then
 	vl_text=$(cat "$vl_file")
-	if [[ $vl_text != *'if (unlink(path) != 0)'* ]]; then
+	if [[ $vl_text == *'chmod(path'* ]]; then
 		report "$vl_file" 0 \
-			"chmod(path) after bind() without a preceding unlink(path) guard"
+			"chmod(path) after bind() (set the socket mode with umask around bind())"
+	else
+		# Require a umask() call inside listener_open() before the real
+		# bind(fd, ...) call (ignore mentions of bind() in comments).
+		mapfile -t vl_lines < "$vl_file"
+		in_listener=0
+		umask_seen=0
+		for line in "${vl_lines[@]}"; do
+			if [[ $line == *'listener_open('* && $line != *'if'* ]]; then
+				in_listener=1
+				continue
+			fi
+			if [ "$in_listener" -eq 1 ]; then
+				if [[ $line == *'umask('* ]]; then
+					umask_seen=1
+				fi
+				if [[ $line == *'bind(fd,'* ]]; then
+					break
+				fi
+			fi
+		done
+		if [ "$umask_seen" -eq 0 ]; then
+			report "$vl_file" 0 \
+				"bind() without umask() to set the socket mode"
+		fi
 	fi
 fi
 

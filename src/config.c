@@ -4,10 +4,12 @@
 #include "sessd/config.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "sessd/common.h"
 #include "sessd/util_string.h"
@@ -373,6 +375,35 @@ parse_file(FILE *file, struct sessd_config *config)
 	return rc;
 }
 
+/**
+ * open_config() - open a config file without following a final symlink.
+ *
+ * fopen() follows symlinks, so an attacker who can replace the config path
+ * with a symlink could make the daemon parse a hostile db_path/socket_path.
+ * open(O_NOFOLLOW) plus fdopen() keeps the symlink check and the read on the
+ * same inode; O_CLOEXEC keeps the descriptor out of any child process.
+ */
+static FILE *
+open_config(const char *path)
+{
+	int   fd;
+	FILE *file;
+
+	fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0) {
+		return NULL;
+	}
+	file = fdopen(fd, "r");
+	if (file == NULL) {
+		int saved_errno = errno;
+
+		(void)close(fd);
+		errno = saved_errno;
+		return NULL;
+	}
+	return file;
+}
+
 int
 sessd_config_load(const char *path, struct sessd_config *out)
 {
@@ -394,9 +425,9 @@ sessd_config_load(const char *path, struct sessd_config *out)
 		return -ENAMETOOLONG;
 	}
 
-	file = fopen(path, "r");
+	file = open_config(path);
 	if (file == NULL) {
-		/* A failed fopen() is not required to set errno; never turn a
+		/* A failed open() is not required to set errno; never turn a
 		 * zero errno into a success return. */
 		out->error_code = CONFIG_ERR_IO;
 		return errno == 0 ? -EIO : -errno;

@@ -589,8 +589,8 @@ parse_cli_and_config(int argc, char **argv, struct main_state *state, int *exit_
 #endif
 
 	/* Apply the private umask in both foreground and daemonized modes. The
-	 * database, WAL, and SHM inherit it; the socket directory and socket are
-	 * chmodded to their public modes by the Varlink server. */
+	 * database, WAL, and SHM inherit it; the Varlink server temporarily relaxes
+	 * the umask when creating the socket directory and binding the socket. */
 	(void)umask((mode_t)SESSD_DAEMON_UMASK);
 
 	rc = sessd_config_load(state->cli.config_path, &state->config);
