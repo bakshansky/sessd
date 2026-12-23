@@ -271,7 +271,7 @@ Today the `trusted-only` runner service runs as UID 0, which is a second
 unrestricted root path besides `systemd-vm`. To avoid leaving that path open
 when external contributors arrive, the repository now carries an opt-in
 transition (see [`HANDOFF.md`](../HANDOFF.md) and
-[ci.md#opt-in-unprivileged-trusted-only](development/ci.md#opt-in-unprivileged-trusted-only-future-contract-)):
+[ci.md#opt-in-unprivileged-trusted-only](development/ci.md#opt-in-unprivileged-trusted-only-future-contract)):
 
 - `SESSD_TRUSTED_ONLY_UNPRIV=1` in
   [`ops/runners/runner-service.sh`](../ops/runners/runner-service.sh) selects
