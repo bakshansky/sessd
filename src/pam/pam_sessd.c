@@ -399,10 +399,12 @@ spool_event_write(struct sessd_spool *spool, const char *directory,
 		sessd_log_fatal("sessd-pam: spool quota exhausted; event %s was not persisted\n",
 		                event->event_id);
 	} else if (rc != 0) {
-		/* EIO/EACCES is not a quota error: the hook still succeed, but the
-		 * event may be gone. Log it so the admin can go find the spool fault. */
+		/* EIO/EACCES is not a quota error: the hook still succeeds, but the
+		 * event may be gone. Log it so the admin can go find the spool fault.
+		 * Only an event that is actually on disk may be removed on success. */
 		sessd_log_security(LOG_WARNING, "sessd-pam: cannot spool event %s: %s\n",
 		                   event->event_id, strerror(-rc));
+		return false;
 	}
 	return true;
 }
@@ -785,6 +787,22 @@ parse_args(int argc, const char **argv, struct sessd_pam_config *config)
 }
 
 static void
+log_ruser(pam_handle_t *pamh, const char *ruser)
+{
+	char sanitized[SESSD_MAX_USER_LEN];
+
+	if (ruser == NULL || ruser[0] == '\0') {
+		return;
+	}
+	/* PAM_RUSER is remote-originated: copying it into a bounded buffer and
+	 * replacing C0/DEL keeps a forged newline or escape sequence from forging
+	 * an extra syslog line. */
+	sessd_copy_truncate(sanitized, sizeof(sanitized), ruser);
+	sessd_sanitize_text(sanitized);
+	pam_syslog(pamh, LOG_INFO, "sessd-pam: PAM_RUSER=%s", sanitized);
+}
+
+static void
 gather_identity(pam_handle_t *pamh, struct sessd_pam_identity *identity, char *boot_id,
                 size_t boot_id_size, char *container, size_t container_size)
 {
@@ -812,9 +830,7 @@ gather_identity(pam_handle_t *pamh, struct sessd_pam_identity *identity, char *b
 		/* PAM_RUSER is remote-originated and not persisted in the spool
 		 * event (the daemon has no field for it). Log it anyway so an
 		 * investigator can still correlate the session with the remote user. */
-		if (identity->ruser != NULL && identity->ruser[0] != '\0') {
-			pam_syslog(pamh, LOG_INFO, "sessd-pam: PAM_RUSER=%s", identity->ruser);
-		}
+		log_ruser(pamh, identity->ruser);
 	}
 	identity->source_ip = looks_like_ip(identity->host) ? identity->host : "";
 	container[0] = '\0';

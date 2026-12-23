@@ -466,9 +466,7 @@ if pam_usable
 			'-Wl,--wrap=json_string',
 		],
 	)
-	test('pam-contract-property', test_pam_contract_property, suite: 'unit',
-		should_fail: true,
-	)
+	test('pam-contract-property', test_pam_contract_property, suite: 'unit')
 endif
 
 if shadow_enabled

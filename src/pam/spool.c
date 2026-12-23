@@ -1076,7 +1076,12 @@ sessd_spool_replay(struct sessd_spool *spool, sessd_spool_dispatch_fn dispatch, 
 		}
 		(void)write_state(spool, event_id, result);
 		stats.kept += 1U;
-		break;
+		if (result == SESSD_SPOOL_TRANSIENT_DOWN) {
+			/* Only an unreachable daemon stalls the pass: TRANSIENT_OTHER
+			 * keeps this event for a later pass but lets later events run. */
+			stats.truncated = true;
+			break;
+		}
 	}
 	free_names(names, count);
 	if (out != NULL) {

@@ -181,7 +181,9 @@ int sessd_spool_remove(struct sessd_spool *spool, const char *event_id);
  * sessd_spool_replay() - process *.json in UUIDv7 order.
  *
  * Success and permanent results remove the file. Transient results update the
- * \<event_id\>.state sidecar and stop the pass. Corrupt files are removed.
+ * \<event_id\>.state sidecar and keep the event; only TRANSIENT_DOWN stops the
+ * pass, while TRANSIENT_OTHER continues with later events. Corrupt files are
+ * removed.
  *
  * @param spool initialized spool.
  * @param dispatch callback that classifies one event.

@@ -20,9 +20,9 @@ here. Operational recovery is covered in
 
 `sessd` does not store passwords, password hashes, PAM conversation data, or
 environment variables. `PAM_RUSER` is remote-originated data. It is not persisted
-in session rows, but `pam_sessd.so` writes it verbatim to a `LOG_INFO` syslog
-line for correlation. A caller who controls the remote user field can place
-arbitrary text in that line. Keep the syslog target access-controlled.
+in session rows, but `pam_sessd.so` writes a bounded, sanitized copy (C0/DEL
+bytes replaced with `?`) to a `LOG_INFO` syslog line for correlation. Keep the
+syslog target access-controlled.
 
 ## Threat model
 
