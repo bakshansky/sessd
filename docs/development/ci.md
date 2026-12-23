@@ -17,7 +17,7 @@ The workflows under [`.github/workflows/`](../../.github/workflows/) are:
 | `distro.yml` - **Distro & package matrix** | manual package install/remove and musl build/test jobs on the distro families and host targets enumerated in the [`distro-manifest.json`](../../.github/workflows/distro.yml) written by `matrix-manifest`, plus a JSON manifest and image pre-pull stage |
 | `fuzz-nightly.yml` - **Fuzz (self-hosted)** | manual 8-hour libFuzzer run with a persistent, quarantine-aware corpus; the target list and per-target `max_len` come from the `fuzz-nightly.yml` matrix and `fuzz-targets.json` (see [Fuzzing](#fuzzing)) |
 | `docs.yml` - **Docs** | pull-request Doxygen build and public-header audit on a GitHub-hosted runner |
-| `release.yml` - **Release** | reproducible source tarball, self-containment verification, and `gh release create` on `v*` tags |
+| `release.yml` - **Release** | reproducible source tarball, self-containment verification, optional detached GPG signature (when `secrets.RELEASE_GPG_KEY` is configured), and `gh release create` on `v*` tags |
 
 Only `ci.yml` and `docs.yml` run for fork pull requests. Every workflow that can
 execute repository-controlled code on a self-hosted runner (`ci-slow.yml`,
@@ -82,7 +82,7 @@ Three self-hosted roles are used. All are Linux x64 and enrolled with labels
 
 The authoritative JSON form of this table is
 [`RUNNER-REQUIREMENTS.json`](../../.github/workflows/RUNNER-REQUIREMENTS.json)
-(schema version 1): it enumerates every role's labels, environment, jobs,
+(schema version 2): it enumerates every role's labels, environment, jobs,
 capabilities, `disk_min_gb`, `concurrency_group` and `sudoers_wrappers`, plus the
 images, fuzz targets with their `max_len`/corpus paths, the environments and the
 single required check. It also records that the `docs` job id exists in both
@@ -139,15 +139,10 @@ For the full rule see `sudoers_rules` in
 Root-owned cleanup of `sessd.service` and `sessdtest` runs inside the wrapper;
 the git user has no direct `sudo systemctl` or `sudo userdel` permission.
 
-The workflows invoke it with the fixed mode list published in
-[`RUNNER-REQUIREMENTS.json`](../../.github/workflows/RUNNER-REQUIREMENTS.json)
-under `roles.systemd-vm.sudoers_wrappers` / `sudoers_rules` (the authoritative
-mode whitelist is `MODE_RE` in
-[`ops/runners/roles/systemd-vm.sh`](../../ops/runners/roles/systemd-vm.sh)):
-`--chaos`, `--coverage`, `--systemd-privileges`, `--containerized`, `--packages`,
-`--rpm`, `--arch`, `--alpine`, `--void`, `--gentoo`, `--slackware-build`,
-`--slackware-install`, `--aarch64-cross`, `--aarch64-abi`, `--aarch64-system`,
-and `--musl-build-test`.
+The workflows invoke it with 16 modes: `--chaos`, `--coverage`,
+`--systemd-privileges`, `--containerized`, `--packages`, `--rpm`, `--arch`,
+`--alpine`, `--void`, `--gentoo`, `--slackware-build`, `--slackware-install`,
+`--aarch64-cross`, `--aarch64-abi`, `--aarch64-system`, and `--musl-build-test`.
 Sudoers pins argv to `MODE --staging /opt/sessd/staging/<id>`: the root-only
 `--stage BUILD_DIR REPO_DIR [MARKER]` constructor snapshots an unprivileged
 checkout into a fresh `0700 root:root` directory under `/opt/sessd/staging`
@@ -165,53 +160,18 @@ from arbitrary root operations. The `Runner status` steps print the state of
 the GitHub runner service (unit `actions.runner.<org>.<name>.service`, see
 [`ops/runners/`](../../ops/runners/README.md)) as a diagnostic.
 
-### Root path hardening and opt-in unprivileged modes
-
-The root-owned dispatcher no longer invokes Meson or Ninja. `meson test` runs
-`ninja -n build.ninja` and, when any input is newer, `meson --internal
-regenerate` - which reads and executes git-controlled `meson.build`
-(`run_command`, `cc.links`, `configure_file`) even for a single test and even
-with `--no-rebuild`. Staging copies files without preserving mtimes while
-`build.ninja` keeps absolute source paths, so regeneration used to trigger on
-every root invocation. Instead:
-
-- `--chaos` / `--coverage` call `live_state_systemd.sh` and `test-live-state`
-  directly, then `gcovr`;
-- `--systemd-privileges` calls `systemd_privileges.sh` directly with
-  `SESSD_SYSTEMD_TEST=1`; the workflow checks its `systemd-privileges: ok`
-  line instead of a Meson `testlog.json`;
-- `--packages` with the sandbox marker calls `sandbox_mac_vm.sh` with a
-  prebuilt `build-mac` tree (built by `git`), so root does not run
-  `meson setup`/`ninja`;
-- `musl-build-test-entrypoint.sh` passes `--no-rebuild` to `meson test`.
-
-On top of that, the role ships an **opt-in unprivileged path** that is off by
-default so the current 16-mode sudoers contract stays intact during infra
-rollout. Infra enables it only after provisioning `/etc/subuid`, `/etc/subgid`,
-rootless Podman (`vfs` or `fuse-overlayfs` plus `slirp4netns`), user namespaces
-(`unshare -Ur true`) and the root-owned `0644`
-`/etc/sessd/unprivileged-modes.enabled` marker, together with
-`SESSD_UNPRIVILEGED_MODES=1` in the workflow environment. When enabled, the
-modes listed under `roles.systemd-vm.unprivileged_modes` in
-[`RUNNER-REQUIREMENTS.json`](../../.github/workflows/RUNNER-REQUIREMENTS.json)
-run through `/usr/local/bin/sessd-vm-unprivileged.sh` as the `git` user with
-rootless Podman and userns, without sudo or staging. The host-root modes
-(`--chaos`, `--systemd-privileges`, and `--packages` with the root-owned
-`/etc/sessd/sandbox-vm.marker`) continue through the staged sudoers wrapper.
-
 ### Residual trust boundary on the VM
 
 Staging closes the root podman invocation (`musl-build-test` no longer runs `sudo podman run ... sh -c`
 with `-v "$PWD"`) and the mechanical escape channels: TOCTOU between argv
 validation and execution, symlink and hardlink attacks on the staged tree,
 `.git` / `gitdir:` metadata and hooks, writable `:Z` checkout mounts, and
-`$PWD` in root argv. Removing Meson/Ninja from the root path closes the
-`REGENERATE_BUILD` interpreter path. Those are real hardening wins, but
-**they are not a trust boundary**.
+`$PWD` in root argv. Those are real hardening wins, but **they are not a trust
+boundary**.
 
 The residual risk is architectural: root on `systemd-vm` still executes
-payload derived from `HEAD` of `main` in the remaining root-only modes
-(`tests/integration/*.sh` - packaging recipes, `dpkg-buildpackage`, rootful
+payload derived from `HEAD` of `main` (`meson test -C "$BUILD"` and
+`tests/integration/*.sh` - packaging recipes, `dpkg-buildpackage`, rootful
 `podman --privileged --systemd=always`, `apparmor_parser`, `qemu-system-aarch64`
 and `virtiofsd`). `/opt/sessd` is populated from the same git-controlled checkout
 during provisioning, so making files root-owned changes who owns the bytes,
@@ -223,24 +183,50 @@ UID 0 without a sudoers wrapper at all). See
 [Security model: trust of the checkout on self-hosted runners](../security.md#trust-of-the-checkout-on-self-hosted-runners)
 for the attacker model and the trust boundary.
 
-Full closure of the trust boundary requires splitting the roles: an **unprivileged
-`systemd-vm`** for checkout, build and unprivileged tests (the opt-in above is
-the first step), plus a **separate root-only runner** that accepts only a
-signed/pinned artifact (dist tarball + SHA-256/signature from a root-owned
-keyring) and executes only root-owned recipes provisioned from a pinned release
-tag. Until that split lands, treat the VM as part of the trusted computing base
+### Role split contract (E5)
+
+Full closure of the trust boundary requires four roles: an **unprivileged
+`systemd-vm`** for checkout, build and unprivileged tests, plus a **separate
+root-only runner** that accepts only a signed/pinned artifact and executes only
+root-owned recipes from a pinned `RECIPE_REF`. The 4th role is defined in
+[`RUNNER-REQUIREMENTS.json`](../../.github/workflows/RUNNER-REQUIREMENTS.json)
+(`schema_version: 2`, `artifact_contract`), but **no workflow job is wired to it
+yet**: the three existing roles and their manual-only triggers stay unchanged.
+
+The exact contract of the 4th role:
+
+| Item | Contract |
+| :--- | :--- |
+| Trust anchor | Offline maintainer GPG key outside the repository and CI host; only the public key is provisioned out of band into `/etc/sessd/keyring/release.gpg` (`0644 root:root`) and the policy into `/etc/sessd/keyring/keyring.json` (`0644 root:root`). No private key in GitHub Secrets, checkout, runner env or `/opt/sessd`. |
+| Allowlist | `keyring.json` pins `fingerprint`, `tag_regex`, `pinned_recipe_ref` and `pinned_artifacts` as `(tag, sha256, recipe_ref)` triples; a valid signature alone never authorizes an artifact or a recipe downgrade. |
+| Verifier | `tools/dev/verify-dist-artifact.py` (stdlib, ASCII): SHA-256 sidecar check, detached `gpgv` against the root-owned keyring, allowlist check, and tar member policy (no `..`, absolute paths, symlinks/hardlinks, special files, setuid/setgid, `.git`, non-root ownership). Fail-closed JSON verdict, exit 2 on any violation. |
+| Importer | `ops/runners/roles/root-only-artifact-import.sh` (root-owned, argv-pinned, no `sh -c`, no checkout): `--tag <vX.Y.Z> --sha256 <64-hex> --recipe-ref <hex-sha> --mode <MODE>`; canonical `v*` release assets only; unpacks into fresh `0700 root:root` `/var/lib/sessd/extracted/<sha256>/` with `--no-same-owner --no-same-permissions`; verifies root-owned recipes under `/opt/sessd/recipes/<RECIPE_REF>/` against `/etc/sessd/recipes-manifest.json` before dispatch. |
+| Modes | The 16 pinned `MODE` names select root-owned recipes; no `$PWD`, `_work`, `--stage`, `--staging`, sudoers rule or `sandbox.marker` routing reaches root. |
+| Release signing | `release.yml` generates `dist/*.sig` only when `secrets.RELEASE_GPG_KEY` is configured; while unset it logs an explicit notice and skips signing without breaking the current publish. |
+
+Because `.gitattributes` excludes `packaging/**` and `debian` from the dist
+tarball, the root-owned recipes carry the packaging trees from the pinned
+`RECIPE_REF`; tarball and recipe tree must be bound in the same allowlist.
+Until the split lands, treat the VM as part of the trusted computing base
 rather than a sandbox for untrusted code.
 
 ### Environments
 
-Four environments are used, none with required reviewers: `self-hosted` (the
-seven heavy `ci-slow.yml` jobs **and the `fuzz-nightly.yml` `fuzz` job**),
-`trusted-only` (`rootful`, `pam-rootful`, `performance`, `pam-latency`), `vm`
-(`live-systemd-vm`, `sandbox-mac`, `containerized-sessd` and the `distro.yml`
-VM jobs), and `release` (only the `publish` job in `release.yml`;
-`tarball` and `verify-tarball` declare none). They are labels used to scope
-self-hosted runner access and protected publishing, not an approval gate.
-Fork-PR safety comes from the job-level guard repeated on every privileged job:
+Four environments are declared today, with `privileged` reserved for the 4th
+role:
+[`RUNNER-REQUIREMENTS.json`](../../.github/workflows/RUNNER-REQUIREMENTS.json)
+lists `self-hosted` (the seven heavy `ci-slow.yml` jobs **and the
+`fuzz-nightly.yml` `fuzz` job**), `trusted-only` (`rootful`, `pam-rootful`,
+`performance`, `pam-latency`), `vm` (`live-systemd-vm`, `sandbox-mac`,
+`containerized-sessd` and the `distro.yml` VM jobs), and `release` (only the
+`publish` job in `release.yml`; `tarball` and `verify-tarball` declare none).
+`privileged` is reserved for the root-only role and is not yet used by any
+workflow job. None of the environments has required reviewers yet.
+When a second maintainer is available, enable `Required reviewers` on these
+environments with `Prevent self-review` ON and `Allow administrators to bypass`
+OFF, plus `v*` tag protection; with a single maintainer these settings would
+block all manual runs, so they are deferred. Fork-PR safety comes from the
+job-level guard repeated on every privileged job:
 
 ```yaml
 if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'

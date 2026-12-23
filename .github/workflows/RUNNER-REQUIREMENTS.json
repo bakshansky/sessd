@@ -1,6 +1,6 @@
 {
   "_spdx": "MIT OR Apache-2.0",
-  "schema_version": 1,
+  "schema_version": 2,
   "project": "sessd 0.1.0 GitHub Actions CI",
   "roles": {
     "sessd-heavy": {
@@ -72,12 +72,35 @@
         "meson/ninja build toolchain"
       ],
       "disk_min_gb": 256,
-      "concurrency_group": "sessd-vm",
-      "sudoers_wrappers": []
+      "concurrency_group": "root-only",
+      "sudoers_wrappers": [],
+      "artifact_contract": {
+        "role_being_introduced": true,
+        "checkout": false,
+        "runner_service_uid": 0,
+        "environment": "privileged",
+        "importer": "/usr/local/bin/sessd-artifact-import.sh",
+        "verifier": "tools/dev/verify-dist-artifact.py",
+        "keyring": "/etc/sessd/keyring/release.gpg",
+        "allowlist": "/etc/sessd/keyring/keyring.json",
+        "key_management": "offline maintainer GPG key outside the repository and CI host; public key provisioned out of band",
+        "tag_regex": "^v[0-9]+\\.[0-9]+\\.[0-9]+$",
+        "recipe_ref": "pinned in keyring.json",
+        "signature_scheme": "gpgv-release",
+        "result_path": "/var/lib/sessd/results",
+        "modes": [
+          "--chaos", "--coverage", "--systemd-privileges", "--containerized",
+          "--packages", "--rpm", "--arch", "--alpine", "--void", "--gentoo",
+          "--slackware-build", "--slackware-install", "--aarch64-cross",
+          "--aarch64-abi", "--aarch64-system", "--musl-build-test"
+        ],
+        "argv": "sessd-artifact-import.sh --tag <vX.Y.Z> --sha256 <64-hex> --recipe-ref <hex-sha> --mode <MODE>",
+        "note": "Target contract for the 4th role; not wired to any workflow job yet. Current trusted-only jobs remain on manual dispatch."
+      }
     },
     "systemd-vm": {
       "labels": ["self-hosted", "linux", "x64", "systemd-vm"],
-      "environment": "vm",
+      "environment": "privileged",
       "network": {
         "registries": ["ghcr.io", "docker.io"],
         "egress": true,
@@ -136,22 +159,30 @@
         "GRUB cmdline apparmor=1 security=apparmor (reboot required, host-level only)"
       ],
       "disk_min_gb": 256,
-      "concurrency_group": "sessd-vm",
+      "concurrency_group": "root-only-vm",
       "sudoers_wrappers": ["/usr/local/bin/live-state-systemd.sh"],
-      "unprivileged_modes": {
-        "opt_in_env": "SESSD_UNPRIVILEGED_MODES=1",
-        "opt_in_marker": "/etc/sessd/unprivileged-modes.enabled",
-        "helper": "/usr/local/bin/sessd-vm-unprivileged.sh",
-        "musl_helper": "/opt/sessd/musl-build-test-unprivileged.sh",
-        "default": "disabled; the staged 16-mode sudoers contract stays active until infra provisions rootless Podman and sets the marker",
-        "prerequisites": [
-          "/etc/subuid and /etc/subgid entries for the runner user",
-          "rootless Podman with vfs or fuse-overlayfs and slirp4netns",
-          "unshare -Ur true succeeds for the runner user",
-          "root-owned 0644 /etc/sessd/unprivileged-modes.enabled"
+      "artifact_contract": {
+        "role_being_introduced": true,
+        "checkout": false,
+        "runner_service_uid": 0,
+        "environment": "privileged",
+        "importer": "/usr/local/bin/sessd-artifact-import.sh",
+        "verifier": "tools/dev/verify-dist-artifact.py",
+        "keyring": "/etc/sessd/keyring/release.gpg",
+        "allowlist": "/etc/sessd/keyring/keyring.json",
+        "key_management": "offline maintainer GPG key outside the repository and CI host; public key provisioned out of band",
+        "tag_regex": "^v[0-9]+\\.[0-9]+\\.[0-9]+$",
+        "recipe_ref": "pinned in keyring.json",
+        "signature_scheme": "gpgv-release",
+        "result_path": "/var/lib/sessd/results",
+        "modes": [
+          "--chaos", "--coverage", "--systemd-privileges", "--containerized",
+          "--packages", "--rpm", "--arch", "--alpine", "--void", "--gentoo",
+          "--slackware-build", "--slackware-install", "--aarch64-cross",
+          "--aarch64-abi", "--aarch64-system", "--musl-build-test"
         ],
-        "root_only_modes": ["--chaos", "--systemd-privileges", "--packages with /etc/sessd/sandbox-vm.marker"],
-        "modes": ["--coverage", "--containerized", "--packages", "--rpm", "--arch", "--alpine", "--void", "--gentoo", "--slackware-build", "--slackware-install", "--aarch64-cross", "--aarch64-abi", "--aarch64-system", "--musl-build-test"]
+        "argv": "sessd-artifact-import.sh --tag <vX.Y.Z> --sha256 <64-hex> --recipe-ref <hex-sha> --mode <MODE>",
+        "note": "Target contract for the 4th role; not wired to any workflow job yet. Current VM jobs remain on manual dispatch."
       },
       "lsm": {
         "mode": "apparmor|selinux",
@@ -228,6 +259,7 @@
   "housekeeping": {
     "schedule": "host cron daily (no scheduled workflow runs)",
     "paths": ["/tmp/sessd-fuzz-*", "/tmp/opencode/sessd-*"],
+    "root_only_paths": ["/var/lib/sessd/inbox", "/var/lib/sessd/extracted", "/var/lib/sessd/results"],
     "retention_days": {"corpus": 14, "crash": 90, "quarantine": 7}
   },
   "runner_service": {
@@ -235,6 +267,7 @@
     "registration": "svc.sh install/start",
     "note": "legacy name retired; unit is actions.runner.<org>.<name>"
   },
+  "sudoers_rules_4th_role": [],
   "sudoers_rules": [
     "git ALL=(root) NOPASSWD: /usr/local/bin/live-state-systemd.sh ^(--chaos|--coverage|--systemd-privileges|--containerized|--packages|--rpm|--arch|--alpine|--void|--gentoo|--slackware-build|--slackware-install|--aarch64-cross|--aarch64-abi|--aarch64-system|--musl-build-test) --staging /opt/sessd/staging/[A-Za-z0-9._-]+$",
     "git ALL=(root) NOPASSWD: /usr/local/bin/live-state-systemd.sh --stage",
@@ -279,24 +312,40 @@
     {"target": "fuzz_container_identity", "max_len": 16384, "corpus_path": "/tmp/sessd-fuzz-fuzz_container_identity", "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_container_identity"}
   ],
   "required_checks": ["CI - fast summary"],
+  "governance": {
+    "reviewers_required": true,
+    "prevent_self_review": true,
+    "admin_bypass": false,
+    "environment_deployment_branches": {
+      "self-hosted": ["main"],
+      "trusted-only": ["main"],
+      "vm": ["main"],
+      "release": ["v*"]
+    },
+    "planned_environment": "privileged (reserved for the 4th root-only role; not yet declared in any workflow)",
+    "ruleset": "sessd-main-protection",
+    "tag_ruleset": "sessd-release-tags",
+    "codeowners_default_owner": "@bakshansky",
+    "activation": "enabled when a second maintainer is available; deferred while self-review would block all manual runs",
+    "note": "GitHub UI settings only; not enforceable from this repository."
+  },
   "notes": [
     "Job inventory (37 total): ci.yml 4 (gates, build-test, pam-docs-gate, summary); ci-slow.yml 14 (audit-enabled, sanitizers, tsan, valgrind, coverage, fuzz-smoke, docs, rootful, pam-rootful, performance, live-systemd-vm, sandbox-mac, pam-latency, containerized-sessd); distro.yml 14 (matrix-manifest, pre-pull-images, package-deb, package-rpm, package-arch, package-alpine, package-void, package-gentoo, package-slackware-build, package-slackware-install, aarch64-cross, aarch64-abi, aarch64-qemu, musl-build-test); docs.yml 1 (docs); fuzz-nightly.yml 1 (fuzz); release.yml 3 (tarball, verify-tarball, publish). The job id 'docs' occurs in both ci-slow.yml (sessd-heavy role) and docs.yml (github-hosted role) - they are different jobs. Triggers: all self-hosted workflows (ci-slow.yml, distro.yml, fuzz-nightly.yml) are manual workflow_dispatch only, with no push, pull_request or schedule trigger; GitHub-hosted ci.yml (push/PR/dispatch), docs.yml (PR/push main/dispatch) and release.yml (push v*/dispatch) are unchanged.",
     "apt_packages lists only packages that literally appear in apt-get install steps in the six workflows. Self-hosted roles are provisioned out of band: no ci-slow.yml job runs apt-get, and fuzz-smoke does not call apt-get (the job user cannot install packages). The sessd-heavy apt_packages are the conditional install in fuzz-nightly.yml (clang, then versioned libclang-rt-<major>-dev resolved from clang -dumpversion).",
     "Out-of-band toolchain for sessd-heavy (from docs/development/ci.md): Meson, Ninja, GCC, Clang with libFuzzer and ASan runtime, clang-tidy, gcovr, Valgrind, Doxygen, plus the SQLite/jansson/audit/PAM/systemd development headers and python3. The 8h fuzz job may install clang only if root or passwordless sudo -n is available.",
     "Out-of-band provisioning for trusted-only: rootful container (uid 0) with host PID/network namespace and CAP_NET_ADMIN, explicitly WITHOUT systemd PID 1 (needs_root=true, needs_systemd=false, sudoers_wrapper='' in the runner metadata emitted by the job). systemd-privileges always exits 77 here.",
     "Out-of-band provisioning for systemd-vm: private single-capacity systemd VM with systemd PID 1, logind and machinectl; needs_root=true, needs_systemd=true. The ONLY passwordless-sudo commands for the git user are /usr/local/bin/live-state-systemd.sh (invoked with --stage BUILD_DIR REPO_DIR [MARKER], or with one of the 16 modes plus --staging /opt/sessd/staging/<id>; --musl-build-test dispatches to the root-owned /opt/sessd/musl-build-test.sh helper and fixed /opt/sessd/musl-build-test-entrypoint.sh under alpine:3.22 with --cap-drop=ALL, writing Meson logs to <stage>/out for the anti-SKIP gate) and /usr/bin/podman pull pinned by argv regex to the exact 12 distro images (no oci-archive:, docker-archive: or pull *). Root-owned cleanup of sessd.service and sessdtest happens inside the wrapper; no direct sudo systemctl/userdel is granted. The staging parent is 0700 root:root; the root-owned wrapper re-verifies every staged file via fd-based O_NOFOLLOW copy, st_nlink==1, no .git/symlinks/hardlinks/g+w and a SHA-256 receipt.json before dispatch. Infra must deploy the argv-pinned --staging rule and the 12-image podman pull rule from sudoers_rules.",
-    "Root-path hardening (active now, no infra change): root-owned tests/integration/live-state-systemd.sh no longer calls `meson test` or `ninja` in --chaos/--coverage/--systemd-privileges, so Meson's REGENERATE_BUILD cannot parse git-controlled meson.build as UID 0; it calls the root-owned live_state_systemd.sh, test-live-state, systemd_privileges.sh and sandbox_mac_vm.sh directly, consuming an unprivileged build tree. sandbox-mac builds pam-harness as git before staging, and musl-build-test-entrypoint.sh passes --no-rebuild to meson test.",
-    "Opt-in unprivileged path (infra rollout, off by default): setting SESSD_UNPRIVILEGED_MODES=1 plus provisioning /etc/sessd/unprivileged-modes.enabled (root:root 0644), /etc/subuid + /etc/subgid, rootless Podman and user namespaces routes the 14 modes in roles.systemd-vm.unprivileged_modes.modes through /usr/local/bin/sessd-vm-unprivileged.sh as the git user without sudo or staging. The host-root modes (--chaos, --systemd-privileges, --packages with /etc/sessd/sandbox-vm.marker) keep using the staged sudoers wrapper. Existing 16-mode sudoers rules and --stage/--staging remain unchanged during rollout; rootless Podman capability validation on the VM is still an infra prerequisite before enabling.",
     "The 12 distro images are pre-pulled by pre-pull-images into root's podman store via 'sudo podman pull' (3 retries); runner provisioning pins 'sudo podman pull' to those exact 12 images via an argv regex. The 13th image is a qemu-system-aarch64 guest qcow2 at /var/lib/sessd-aarch64/debian-13-genericcloud-arm64.qcow2, NOT a podman image. aarch64-cross and aarch64-abi have no container image (host cross toolchain + qemu-user-static, and host toolchain + pahole). gentoo/stage3:systemd is booted additionally by --gentoo and is not in the 12-image pull list.",
     "Concurrency: ci-slow.yml and distro.yml share the exact group 'sessd-vm' with cancel-in-progress=false; distro.yml uses a linear needs chain to serialize VM jobs. sessd-heavy ci-slow jobs are also in the 'sessd-vm' group, while fuzz-nightly.yml uses group 'fuzz' (cancel-in-progress=false, max-parallel=2). github-hosted uses 'fast-${{ github.ref }}' (cancel-in-progress=true), release.yml uses 'release-${{ github.ref }}' (false), docs.yml uses group 'docs-${{ github.ref }}' (cancel-in-progress=true).",
     "Disk: provision >=256 GB free for VM and heavy runners. The 8h fuzz job hard-fails when /tmp has <200 GB free (11 grown corpora + artifacts). Self-hosted runners keep /tmp across jobs; a host cron must prune /tmp/sessd-fuzz-*, stale workspaces and old artifacts (no scheduled workflow runs exist).",
     "Fuzz cage: ulimit -c 0 plus best-effort 'systemd-run --scope -p MemoryMax=4G -p CPUQuota=200%' (root or passwordless sudo -n), falling back to plain timeout. Fuzz runs use -max_total_time=28800, -fork=2, -reload=0, timeout 30000 backstop and a 510-minute job timeout; UBSAN_OPTIONS and LSAN_OPTIONS make reports fatal.",
     "The fuzz target list and all max_len values come from the fuzz-nightly.yml matrix.include. The same 11 targets run in the ci-slow.yml fuzz-smoke loop with the same per-target max_len.",
     "No self-hosted job requires clang-format/docker/podman at the container level: fuzz_container_identity only inspects filesystem markers, and the podman images belong to the systemd-vm role.",
-    "Environments 'self-hosted', 'trusted-only' and 'vm' have no required reviewers; they only scope protected runner access. The environment 'release' is used only by release.yml publish. All self-hosted workflows are manual workflow_dispatch only (dispatch on main); the repeated job-level guard 'github.event_name == workflow_dispatch && github.ref == refs/heads/main' is defense in depth against fork PRs.",
+    "Environments 'self-hosted', 'trusted-only' and 'vm' have no required reviewers today; see governance for the reviewer/no-admin-bypass policy activated when a second maintainer is available. The environment 'privileged' is reserved for the 4th root-only role (signed/pinned artifact only, no checkout), and 'release' is used only by release.yml publish. All self-hosted workflows are manual workflow_dispatch only (dispatch on main); the repeated job-level guard 'github.event_name == workflow_dispatch && github.ref == refs/heads/main' is defense in depth against fork PRs.",
     "Branch protection: 'CI - fast summary' (the summary job in ci.yml) is the required check; gates, build-test and pam-docs-gate are not required independently.",
     "tarball and verify-tarball in release.yml declare no environment; publish declares environment 'release' with contents: write. fuzz-nightly.yml requests actions: read for gh run list/gh run download corpus restore; all other workflows use contents: read except publish (contents: write). No workflow requests id-token: write.",
     "sandbox-mac parses sandbox-mac.out directly (the Mac policy probe output the job produces), NOT the meson testlog; provisioning must ensure sandbox-mac.out is produced and readable by the check steps. LSM enforcement is required (AppArmor enforcing OR SELinux Enforcing, mutually exclusive) with securityfs mounted at /sys/kernel/security.",
-    "LSM/GRUB kernel cmdline (apparmor=1 security=apparmor) is host-level only and requires a reboot: it CANNOT be set from the systemd-vm role/provisioning script. Apply it in GRUB on the host and verify with 'aa-status --enabled' or 'getenforce'. The containerized-sessd job's --pid=host/--network=host needs CAP_NET_ADMIN (NOT CAP_SYS_ADMIN) and, under SELinux Enforcing, spc_t or label=disable."
+    "LSM/GRUB kernel cmdline (apparmor=1 security=apparmor) is host-level only and requires a reboot: it CANNOT be set from the systemd-vm role/provisioning script. Apply it in GRUB on the host and verify with 'aa-status --enabled' or 'getenforce'. The containerized-sessd job's --pid=host/--network=host needs CAP_NET_ADMIN (NOT CAP_SYS_ADMIN) and, under SELinux Enforcing, spc_t or label=disable.",
+    "E5 role split (schema_version 2): the 4th role is a root-only runner consuming only a signed/pinned dist tarball plus root-owned recipes from a pinned RECIPE_REF; the trust anchor is an offline GPG key outside the repository and CI host, with its public key provisioned into /etc/sessd/keyring/release.gpg and the (tag, sha256, recipe_ref) allowlist in /etc/sessd/keyring/keyring.json. tools/dev/verify-dist-artifact.py enforces the SHA-256 sidecar, gpgv against the root-owned keyring, the allowlist and the tar member policy; ops/runners/roles/root-only-artifact-import.sh enforces argv pinning, 0700 root:root extraction and recipe tree hashes. No workflow job is wired to the 4th role yet; the three existing roles and their manual-only triggers are unchanged."
   ]
 }

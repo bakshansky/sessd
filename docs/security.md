@@ -244,9 +244,7 @@ and [sudoers wrapper](development/ci.md#sudoers-wrapper)) narrows the `git` to
 root boundary to:
 
 - a single root-owned entrypoint `/usr/local/bin/live-state-systemd.sh` with
-  an argv-pinned regex `MODE --staging /opt/sessd/staging/<id>` over the mode
-  whitelist published in
-  [`RUNNER-REQUIREMENTS.json`](../.github/workflows/RUNNER-REQUIREMENTS.json);
+  an argv-pinned regex `MODE --staging /opt/sessd/staging/<id>` over 15 modes;
   `env_reset`, `secure_path`, `use_pty`, `root:root 0440` drop-ins, `visudo -cf`;
 - a second pinned rule `sudo podman pull` limited to the exact 12 distro
   images; `podman run`, `podman exec`, `sh -c`, `bash -c`, `pull *`,
@@ -260,40 +258,66 @@ root boundary to:
 This closes the root podman invocation (`musl-build-test` no longer runs `sudo podman run ... sh -c`
 with `-v "$PWD"`) and the mechanical escape channels (TOCTOU, symlink/hardlink,
 `.git`/`gitdir:` hooks, writable `:Z` checkout mounts, `$PWD` in root argv).
-The root dispatcher also no longer invokes `meson test` or `ninja`: Meson's
-`REGENERATE_BUILD` cannot parse git-controlled `meson.build` as UID 0, and the
-sandbox-mac build tree is produced by the unprivileged `git` user before
-staging. **It does not close the trust boundary.** Root still executes payload
-derived from `HEAD` of `main` (integration scripts, packaging recipes) inside
-staging, and `/opt/sessd` is provisioned from the same checkout: ownership of
-the bytes is not provenance of the bytes. The contract above is the *target*
-for infra; the currently provisioned `systemd-vm` role still uses the
-pre-staging argv shape.
+**It does not close the trust boundary.** Root still executes payload derived from `HEAD` of
+`main` (`meson test`, integration scripts, packaging recipes) inside staging,
+and `/opt/sessd` is provisioned from the same checkout: ownership of the bytes
+is not provenance of the bytes. The contract above is the *target* for infra;
+the currently provisioned `systemd-vm` role still uses the pre-staging argv
+shape.
 
-### Opt-in unprivileged mode contract
-
-The role ships a root-owned opt-in dispatcher,
-`/usr/local/bin/sessd-vm-unprivileged.sh`, which is **inactive by default** so
-the existing staged sudoers contract keeps working during infra rollout. It
-activates only when infra sets both `SESSD_UNPRIVILEGED_MODES=1` and a
-root-owned `0644` `/etc/sessd/unprivileged-modes.enabled` marker after
-provisioning `/etc/subuid`, `/etc/subgid`, rootless Podman (`vfs` or
-`fuse-overlayfs` plus `slirp4netns`) and user namespaces for the `git` user.
-The exact mode lists and prerequisites are in
-[`RUNNER-REQUIREMENTS.json`](../.github/workflows/RUNNER-REQUIREMENTS.json)
-under `roles.systemd-vm.unprivileged_modes`. Modes that do not need host UID 0
-then run as `git` with rootless Podman/userns without sudo or staging.
-`--chaos`, `--systemd-privileges`, and `--packages` with the root-owned
-`/etc/sessd/sandbox-vm.marker` remain host-root and continue through the
-staged sudoers wrapper.
+### E5: root-only artifact contract (target architecture)
 
 Full closure requires an unprivileged `systemd-vm` (checkout, build,
 unprivileged tests) plus a separate **root-only runner** that accepts only a
-signed/pinned artifact (dist tarball + SHA-256/signature from a root-owned
-keyring) and runs only root-owned recipes provisioned from a pinned release
-tag. Until then, a root compromise on the CI runner voids the daemon's
-assumptions on that host, and CI results from that VM must not be treated as
-evidence that the production host is protected against a root attacker.
+signed/pinned artifact and runs only root-owned recipes. The contract is
+defined in
+[`RUNNER-REQUIREMENTS.json`](../.github/workflows/RUNNER-REQUIREMENTS.json)
+(`schema_version: 2`, `artifact_contract`) and implemented as tools; no
+workflow job is wired to the 4th role yet.
+
+- **External trust anchor:** the signing key is an offline maintainer GPG key
+  outside the repository and CI host (never in GitHub Secrets, checkout, or
+  runner env). Only the public key is provisioned out of band into
+  `/etc/sessd/keyring/release.gpg` (`0644 root:root`), together with
+  `/etc/sessd/keyring/keyring.json` (`0644 root:root`) pinning the fingerprint,
+  `tag_regex`, `pinned_recipe_ref` and the `(tag, sha256, recipe_ref)` allowlist.
+  A signature proves provenance only when the key lives outside the trust
+  domain being defended; a signature made by the same `main` write credential
+  is self-attestation.
+- **Verification:** `tools/dev/verify-dist-artifact.py` checks the SHA-256
+  sidecar, `gpgv` against the root-owned keyring, the allowlist, and tar
+  member policy (no `..`, absolute paths, symlinks/hardlinks, device/FIFO,
+  setuid/setgid, `.git`, non-root ownership). It fails closed with a JSON
+  verdict and exit 2; `release.yml` emits `.sig` only when
+  `secrets.RELEASE_GPG_KEY` is configured and otherwise skips signing with an
+  explicit notice.
+- **Import and recipes:** `ops/runners/roles/root-only-artifact-import.sh` is
+  root-owned, argv-pinned (`--tag`, `--sha256`, `--recipe-ref`, `--mode`), uses
+  no `sh -c` or `sudoers`, fetches only canonical `v*` release assets, unpacks
+  into `0700 root:root` `/var/lib/sessd/extracted/<sha256>/` and verifies the
+  root-owned recipes under `/opt/sessd/recipes/<RECIPE_REF>/` against
+  `/etc/sessd/recipes-manifest.json`. Because `packaging/**` is export-ignored
+  from the tarball, the recipes carry the packaging trees; tarball and recipes
+  are bound together in the allowlist.
+- **Required reviewers / tag protection:** when a second maintainer is
+  available, enable `Required reviewers` with `Prevent self-review` ON and
+  `Allow administrators to bypass` OFF on the `release` environment (and the
+  existing three), plus `v*` tag protection with an empty bypass list; enable
+  the same on `privileged` when the 4th role is wired to workflow jobs.
+  Deferred while a single maintainer would block all manual runs.
+
+**Remaining trust:** root still executes code inside the verified tarball
+(`meson.build` is a Python DSL, `meson test` executes shell tests) and the
+root-owned recipes. The signature binds those bytes to the offline key and
+the pinned allowlist; it does not make them safe, so the key holder and the
+recipe reviewers remain trusted. Other paths outside the tarball signature
+still matter: unprivileged `trusted-only` UID 0 jobs today, mutable third-party
+container images and caches, secondary artifacts (fuzz corpora, `.txz`
+packages), host LSM/GRUB/PAM/account state, and GitHub UI settings that cannot
+be enforced from this repository. Until the split lands, a root compromise on
+the CI runner voids the daemon's assumptions on that host, and CI results from
+that VM must not be treated as evidence that the production host is protected
+against a root attacker.
 
 ## Current security boundaries
 

@@ -13,7 +13,8 @@ name: Release
 # Default to least privilege: only the `publish` job escalates to
 # `contents: write` for `gh release create`. OIDC (`id-token: write`) is
 # intentionally not requested: this workflow publishes the source tarball
-# only and does not talk to any OIDC-protected registry.
+# (and, when configured, an offline GPG detached signature) only and does
+# not talk to any OIDC-protected registry.
 permissions:
   contents: read
 
@@ -143,6 +144,50 @@ jobs:
           echo "Wrote dist/release-manifest.json"
           test "$fail" -eq 0
 
+      - name: Sign tarball with offline release key (optional)
+        # RELEASE_GPG_KEY is an offline maintainer key that must never live in
+        # the checkout or on a runner host. It is not configured yet: skip with
+        # an explicit message so the current publish flow keeps working. When
+        # the secret is configured, the armored detached signature becomes a
+        # release asset and the root-owned gpgv keyring verifies it out of band.
+        env:
+          RELEASE_GPG_KEY: ${{ secrets.RELEASE_GPG_KEY }}
+          RELEASE_GPG_PASSPHRASE: ${{ secrets.RELEASE_GPG_PASSPHRASE }}
+          SIGNING_FPR: ${{ vars.RELEASE_GPG_FINGERPRINT }}
+        run: |
+          set -euo pipefail
+          if [ -z "${RELEASE_GPG_KEY}" ]; then
+            echo "::notice::RELEASE_GPG_KEY is not configured; skipping detached GPG signature (unsigned publish)"
+            exit 0
+          fi
+          VERSION=$(bash tools/dev/version.sh get product)
+          TARBALL="dist/sessd-${VERSION}.tar.gz"
+          GNUPGHOME=$(mktemp -d)
+          chmod 700 "$GNUPGHOME"
+          trap 'rm -rf -- "$GNUPGHOME"' EXIT
+          export GNUPGHOME
+          printf '%s\n' "$RELEASE_GPG_KEY" | gpg --batch --quiet --import
+          if [ -n "${SIGNING_FPR}" ]; then
+            key_opt=(-u "${SIGNING_FPR}")
+          else
+            key_opt=()
+          fi
+          if [ -n "${RELEASE_GPG_PASSPHRASE}" ]; then
+            gpg --batch --yes --pinentry-mode loopback \
+              --passphrase "$RELEASE_GPG_PASSPHRASE" \
+              "${key_opt[@]}" --detach-sign --armor \
+              --output "${TARBALL}.sig" "$TARBALL"
+          else
+            gpg --batch --yes "${key_opt[@]}" \
+              --detach-sign --armor \
+              --output "${TARBALL}.sig" "$TARBALL"
+          fi
+          # Export the imported public key into a dedicated gpgv keyring and
+          # trust it there only, so no ownertrust state is needed in GNUPGHOME.
+          gpg --batch --yes --export > "$GNUPGHOME/release.gpg"
+          gpgv --keyring "$GNUPGHOME/release.gpg" "${TARBALL}.sig" "$TARBALL"
+          echo "Signed ${TARBALL} -> ${TARBALL}.sig"
+
       - name: Upload tarball artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -150,6 +195,7 @@ jobs:
           path: |
             dist/*.tar.gz
             dist/*.sha256sum
+            dist/*.sig
             dist/*.json
           if-no-files-found: error
           retention-days: 7
@@ -184,6 +230,19 @@ jobs:
             cd dist
             sha256sum -c *.sha256sum
           )
+          python3 - <<'PY'
+          import glob, sys, tarfile
+          paths = glob.glob("dist/*.tar.gz")
+          if len(paths) != 1:
+              sys.exit("expected exactly one tarball")
+          with tarfile.open(paths[0], "r:gz") as archive:
+              for m in archive.getmembers():
+                  p = m.name
+                  if p.startswith("/") or ".." in p.split("/") or m.issym() or m.islnk() \
+                          or not (m.isfile() or m.isdir()) or m.mode & 0o7000 \
+                          or m.uid != 0 or m.gid != 0:
+                      sys.exit("unsafe tar member: %s" % p)
+          PY
           mkdir -p src
           tar -xzf dist/*.tar.gz -C src --strip-components=1
 
@@ -366,6 +425,10 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -eo pipefail
+          # .sig is published only when RELEASE_GPG_KEY was configured; nullglob
+          # avoids passing a literal unmatched pattern to gh release create.
+          shopt -s nullglob
+          sigs=(dist/*.sig)
           gh release create "$TAG" \
-            dist/*.tar.gz dist/*.sha256sum dist/*.json \
+            dist/*.tar.gz dist/*.sha256sum dist/*.json "${sigs[@]}" \
             --verify-tag --generate-notes
