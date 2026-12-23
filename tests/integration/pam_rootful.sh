@@ -294,25 +294,57 @@ wait "$SU_PID" || fail "su failed"
 wait_closed sessdtest su || fail "su session not closed"
 echo "pam-rootful: su ok"
 
+# Drive a real login(1) and wait for the shell prompt at the start of a line.
+# A bare {\$|#} matches '#' in the kernel version line of the login banner or
+# '$' in MOTD before the shell starts, so "exit" got sent to login's password
+# or banner phase and the spawned login was left hanging across retries.
+# Require the fixture-stable "<user>@<host>:<cwd>$ " prompt: a line containing
+# no '$' or '#' before the final prompt sigil and a trailing space.
 login_ok=0
 attempt=1
 while [ "$attempt" -le 3 ]; do
-	expect -c '
+	if expect -c '
 set timeout 20
 spawn login
-expect "login:"
+expect {
+	"login:" {}
+	timeout { puts stderr "login: timed out waiting for login:"; exit 1 }
+}
 send "sessdtest\r"
-expect "Password:"
+expect {
+	"Password:" {}
+	timeout { puts stderr "login: timed out waiting for Password:"; exit 1 }
+}
 send "testpass\r"
-expect -re {\$|#}
+expect {
+	-re {(^|\r\n)[^\r\n$#]*[$#] $} {}
+	timeout { puts stderr "login: timed out waiting for shell prompt"; exit 1 }
+}
 send "exit\r"
-expect eof
-' >"$TMP/login.out" 2>"$TMP/login.err" || true
-	if wait_closed sessdtest login; then
-		login_ok=1
-		break
+expect {
+	eof {}
+	timeout { puts stderr "login: timed out waiting for eof"; exit 1 }
+}
+catch wait result
+set status [lindex $result 3]
+if {$status != 0} {
+	puts stderr "login: spawned process exited with $status"
+	exit 1
+}
+exit 0
+' >"$TMP/login.out" 2>"$TMP/login.err"; then
+		if wait_closed sessdtest login; then
+			login_ok=1
+			break
+		fi
 	fi
-	echo "pam-rootful: login attempt $attempt did not leave a session, retrying" >&2
+	# A failed/timed-out expect can leave login (and its child shell) alive;
+	# reap it before retrying so it cannot record a late logout on the next
+	# attempt or produce a false wait_closed.
+	for pid in $(pgrep -f "^login( |$)" 2>/dev/null || true); do
+		kill "$pid" 2>/dev/null || true
+	done
+	echo "pam-rootful: login attempt $attempt did not complete a session, retrying" >&2
 	sleep 1
 	attempt=$((attempt + 1))
 done
