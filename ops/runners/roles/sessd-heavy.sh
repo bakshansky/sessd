@@ -98,18 +98,18 @@ install_packages() {
 
 # ---------------------------------------------------------------------------
 # 2. Shared /tmp workspace. fuzz-smoke isolates corpora by GITHUB_RUN_ID under
-#    /tmp/sessd-fuzz-*; the opencode scratch tree lives under /tmp/opencode.
+#    /tmp/sessd-fuzz-*; the sessd scratch tree lives under /tmp/sessd-scratch.
 #    Sticky bit keeps co-tenant runners from clobbering each other's files.
 # ---------------------------------------------------------------------------
 prepare_tmp() {
-	log "preparing /tmp/opencode (mode 1777)"
-	mkdir -p /tmp/opencode
-	chmod 1777 /tmp/opencode
+	log "preparing /tmp/sessd-scratch (mode 1777)"
+	mkdir -p /tmp/sessd-scratch
+	chmod 1777 /tmp/sessd-scratch
 	if id "$RUNNER_USER" >/dev/null 2>&1; then
-		chown "$RUNNER_USER":"$RUNNER_USER" /tmp/opencode
-		log "/tmp/opencode owned by ${RUNNER_USER}"
+		chown "$RUNNER_USER":"$RUNNER_USER" /tmp/sessd-scratch
+		log "/tmp/sessd-scratch owned by ${RUNNER_USER}"
 	else
-		warn "runner user '${RUNNER_USER}' does not exist yet; /tmp/opencode left world-writable"
+		warn "runner user '${RUNNER_USER}' does not exist yet; /tmp/sessd-scratch left world-writable"
 	fi
 }
 
@@ -137,7 +137,7 @@ check_cgroup_v2() {
 
 # ---------------------------------------------------------------------------
 # 4. Housekeeping. Self-hosted runners keep /tmp across jobs; prune stale
-#    fuzz corpora and opencode scratch daily. -prune + -maxdepth 0 keeps the
+#    fuzz corpora and sessd scratch daily. -prune + -maxdepth 0 keeps the
 #    find strictly at the top level (never descends into a live corpus).
 # ---------------------------------------------------------------------------
 install_housekeeping() {
@@ -154,7 +154,7 @@ install_housekeeping() {
 # (corpus 14d, crash 90d, quarantine 7d). The nightly uploads grown corpora
 # and crash artifacts to Actions before this runs, so a 7d local prune does
 # not lose data; raise the mtime below if long local replay is desired.
-find /tmp/sessd-fuzz-* /tmp/opencode/sessd-* \
+find /tmp/sessd-fuzz-* /tmp/sessd-scratch/sessd-* \
   -maxdepth 0 -prune -mtime +7 -exec rm -rf -- {} + 2>/dev/null || true
 EOF
 	chmod 0755 "$HOUSEKEEPING_FILE"

@@ -428,10 +428,10 @@ def check_stage_validate(report):
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             literals.append(node.value)
-    if any("/tmp/opencode" in value for value in literals):
-        report.fail(tag, "leftover /tmp/opencode development path")
+    if any(value.startswith("/tmp/") for value in literals):
+        report.fail(tag, "temporary path in staging validator")
     else:
-        report.ok(tag, "no /tmp/opencode path")
+        report.ok(tag, "no temporary path in staging validator")
 
     parent = None
     for node in tree.body:

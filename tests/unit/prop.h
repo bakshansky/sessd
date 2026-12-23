@@ -49,7 +49,7 @@
 #include "harness.h"
 
 #define PROP_DIFF_SIZE ((size_t)1024)
-#define PROP_CORPUS_DIR "/tmp/opencode"
+#define PROP_CORPUS_DIR "/tmp/sessd-scratch"
 
 /** prop_rng - xorshift64* state; zero seeds are mapped to a fixed constant. */
 struct prop_rng {
@@ -938,7 +938,7 @@ prop_corpus_path(uint64_t seed, prop_xf_t xf, char *path, size_t size)
 }
 
 /**
- * prop_corpus_save() - persist a trace as JSON under /tmp/opencode.
+ * prop_corpus_save() - persist a trace as JSON under /tmp/sessd-scratch.
  *
  * Returns 0 or a negative errno.
  */

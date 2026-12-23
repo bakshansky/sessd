@@ -2200,7 +2200,7 @@ test_parse_cgroup(void)
 {
 	ASSERT_TRUE(cgroup_matches("0::/\n", ""));
 	ASSERT_TRUE(cgroup_matches("0::/user.slice/user-1000.slice/user@1000.service/app.slice/"
-	                           "app-ai.opencode.desktop-40684.scope\n",
+	                           "app-example.sessd-utility.desktop-40684.scope\n",
 	                           ""));
 	ASSERT_TRUE(cgroup_matches("1:name=systemd:/\n", ""));
 	ASSERT_TRUE(cgroup_matches("12:pids:/\n1:name=systemd:/\n", ""));

@@ -272,7 +272,7 @@
     "schedule": "host cron daily (no scheduled workflow runs)",
     "paths": [
       "/tmp/sessd-fuzz-*",
-      "/tmp/opencode/sessd-*"
+      "/tmp/sessd-scratch/sessd-*"
     ],
     "retention_days": {
       "corpus": 14,

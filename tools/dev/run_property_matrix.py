@@ -20,7 +20,7 @@ Each seed is run twice and the two runs must be byte-equal.
 A failing seed is delta-debug shrunk to a minimal reproducer.
 
 Artifacts (fixtures, per-run outputs, shrunk repro, JSON report) are written
-only under /tmp/opencode, never inside the repository.
+only under /tmp/sessd-scratch, never inside the repository.
 
 Note: the fixture generator lives here as a plain stdlib rewrite of the
 layout in tests/helpers/wtmp_check.py. If a gen_legacy.py in tools/dev exposes
@@ -48,7 +48,7 @@ import uuid
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 BUILD = os.path.join(ROOT, "build")
-ARTIFACT_ROOT = os.path.join("/tmp", "opencode", "sessd-property-matrix")
+ARTIFACT_ROOT = os.path.join("/tmp", "sessd-scratch", "sessd-property-matrix")
 
 HELPERS = os.path.join(ROOT, "tests", "helpers")
 
@@ -1079,7 +1079,7 @@ def main():
     parser.add_argument("--verbose", action="store_true",
                         help="print per-seed progress to stderr")
     parser.add_argument("--report", default=None,
-                        help="report path (default under /tmp/opencode)")
+                        help="report path (default under /tmp/sessd-scratch)")
     args = parser.parse_args()
 
     if args.seeds < 1:

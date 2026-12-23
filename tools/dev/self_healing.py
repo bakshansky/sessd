@@ -37,7 +37,7 @@ SUMMARY_LIMIT = 120
 MAX_ANNOTATIONS = 10
 BISECT_TIMEOUT = 3600
 QUARANTINE_TTL_DAYS = 7
-QUARANTINE_DIR = "/tmp/opencode"
+QUARANTINE_DIR = "/tmp/sessd-scratch"
 QUARANTINE_NAME = "sessd-quarantine.json"
 MAX_EVIDENCE = 12
 
@@ -789,7 +789,7 @@ def build_parser():
     triage = sub.add_parser("triage", help="classify a failing test run")
     triage.add_argument("testlog", help="Meson testlog.json")
     triage.add_argument("suite", help="suite log (testlog.txt or captured output)")
-    triage.add_argument("--manifest", help="quarantine manifest (default: /tmp/opencode)")
+    triage.add_argument("--manifest", help="quarantine manifest (default: /tmp/sessd-scratch)")
     triage.set_defaults(func=cmd_triage)
 
     annotate = sub.add_parser("annotate", help="emit GitHub workflow annotations")
@@ -805,7 +805,7 @@ def build_parser():
     flaky = sub.add_parser("flaky", help="repeat a test 3x and maintain quarantine")
     flaky.add_argument("test", help="Meson test name")
     flaky.add_argument("--build-dir", help="Meson build directory (default: ./build)")
-    flaky.add_argument("--manifest", help="quarantine manifest (default: /tmp/opencode)")
+    flaky.add_argument("--manifest", help="quarantine manifest (default: /tmp/sessd-scratch)")
     flaky.add_argument("--timeout", type=int, default=BISECT_TIMEOUT, help="seconds (default: 3600)")
     flaky.set_defaults(func=cmd_flaky)
 

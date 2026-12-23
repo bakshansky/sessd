@@ -6,7 +6,7 @@
 Reads ``tools/dev/mutations.json`` (a list of single find->replace mutants),
 and for every mutant:
 
-  1. makes a throwaway copy of the current working tree under /tmp/opencode
+  1. makes a throwaway copy of the current working tree under /tmp/sessd-scratch
      (a copy, not a git worktree: fixes may still be uncommitted);
   2. applies exactly one find->replace to one file in that copy;
   3. runs ``meson setup`` + ``ninja`` (fresh build dir inside the copy);
@@ -25,7 +25,7 @@ CLI
   --no-baseline       skip the "baseline is green" pre-flight
   --keep-sandboxes    do not delete sandboxes (debugging)
   --root PATH         repository root (default: parent of tools/dev)
-  --sandbox-root PATH parent dir for sandboxes (default: /tmp/opencode)
+  --sandbox-root PATH parent dir for sandboxes (default: /tmp/sessd-scratch)
 
 Exit codes
   0  all requested mutants killed and P0 gate satisfied
@@ -50,7 +50,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 REGISTRY_NAME = "mutations.json"
-DEFAULT_SANDBOX_ROOT = "/tmp/opencode"
+DEFAULT_SANDBOX_ROOT = "/tmp/sessd-scratch"
 IGNORE_NAMES = {
     ".git",
     "build",
