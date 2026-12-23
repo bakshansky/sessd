@@ -145,6 +145,10 @@ podman_images_regex() {
 	printf '%s' "$out"
 }
 
+json_string() {
+	python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"
+}
+
 json_array() {
 	local first=1 item
 	for item in "$@"; do
@@ -807,14 +811,14 @@ emit_ready_json() {
   "unprivileged_flag_file": "${UNPRIVILEGED_FLAG_FILE}",
   "unprivileged_modes": [$(json_array "${UNPRIVILEGED_MODES[@]}")],
   "root_only_modes": [$(json_array "${ROOT_ONLY_MODES[@]}")],
-  "sudoers_rule": "${SUDOERS_RULE}",
-  "sudoers_stage_constructor_rule": "${STAGE_CONSTRUCTOR_RULE}",
-  "sudoers_podman_pull_rule": "${RUNNER_USER} ALL=(root) NOPASSWD: ${podman_bin} pull \"^($(podman_images_regex))$\"",
+  "sudoers_rule": $(json_string "${SUDOERS_RULE}"),
+  "sudoers_stage_constructor_rule": $(json_string "${STAGE_CONSTRUCTOR_RULE}"),
+  "sudoers_podman_pull_rule": $(json_string "${RUNNER_USER} ALL=(root) NOPASSWD: ${podman_bin} pull \"^($(podman_images_regex))$\""),
   "sudoers_podman_pull_images": ["${PODMAN_IMAGES[0]}", "${PODMAN_IMAGES[1]}", "${PODMAN_IMAGES[2]}", "${PODMAN_IMAGES[3]}", "${PODMAN_IMAGES[4]}", "${PODMAN_IMAGES[5]}", "${PODMAN_IMAGES[6]}", "${PODMAN_IMAGES[7]}", "${PODMAN_IMAGES[8]}", "${PODMAN_IMAGES[9]}", "${PODMAN_IMAGES[10]}", "${PODMAN_IMAGES[11]}"],
   "argv_validated": true,
   "argv_validation": {
     "mode_whitelist": true,
-    "sudoers_argv_regex": "^(${MODE_RE}) --staging ${STAGING_ROOT}/${STAGE_ID_RE}$",
+    "sudoers_argv_regex": $(json_string "^(${MODE_RE}) --staging ${STAGING_ROOT}/${STAGE_ID_RE}$"),
     "path_canonicalization": "realpath -e / readlink -f",
     "trusted_root": "${STAGING_ROOT}",
     "checkout_root": "${WORK_ROOT}",
@@ -826,8 +830,8 @@ emit_ready_json() {
     "staging_root": "${STAGING_ROOT}",
     "staging_parent_mode": "0700 root:root",
     "staging_stage_mode": "0700 root:root",
-    "staging_receipt": "receipt.json (SHA-256 verified by ${STAGE_VALIDATE})",
-    "stage_constructor": "${WRAPPER} --stage BUILD_DIR REPO_DIR [MARKER]",
+    "staging_receipt": $(json_string "receipt.json (SHA-256 verified by ${STAGE_VALIDATE})"),
+    "stage_constructor": $(json_string "${WRAPPER} --stage BUILD_DIR REPO_DIR [MARKER]"),
     "runner_script_owner": "root or ${RUNNER_USER}, non-symlink, not group/world-writable"
   },
   "sudoers_files": ["${SUDOERS_FILE}", "${PODMAN_SUDOERS_FILE}"],
@@ -838,7 +842,7 @@ emit_ready_json() {
   "provision_packages": ["qemu-system-aarch64", "qemu-user-static", "virtiofsd", "pahole", "gcc-aarch64-linux-gnu", "binfmt-support", "podman"],
   "podman_store": "/var/lib/containers",
   "images": {
-    "podman_pulled": ["debian:13", "debian:12", "ubuntu:24.04", "ubuntu:22.04", "fedora:42", "rockylinux:10", "opensuse/tumbleweed", "archlinux:base-devel", "alpine:3.22", "ghcr.io/void-linux/void-glibc", "gentoo/stage3", "docker.io/vbatts/slackware:15.0"],
+    "podman_pulled": [$(json_array "${PODMAN_IMAGES[@]}")],
     "pull_ok": ${images_ok},
     "gentoo_systemd": {"image": "gentoo/stage3:systemd", "pulled": false, "booted_by": "--gentoo"},
     "aarch64_qcow2": {"path": "${QCOW2_IMAGE}", "kind": "qemu-system-aarch64 guest image (not podman)", "present": $([ -f "$QCOW2_IMAGE" ] && printf 'true' || printf 'false')}
