@@ -687,25 +687,18 @@ jobs:
         with:
           persist-credentials: false
 
-      # podman is available on the systemd-vm runner (images are pre-pulled
-      # with `sudo podman pull` in pre-pull-images; alpine:3.22 is in the
-      # image list), so a real musl build+test run is expected. Any build/test
-      # failure on musl fails this job.
+      # The argv-validated sudoers wrapper stages a root-owned, link-free
+      # snapshot and runs a fixed, root-owned entrypoint under alpine:3.22
+      # with --cap-drop=ALL. No workflow shell code and no bind mount of the
+      # git-controlled checkout is handed to root/podman. Any build/test
+      # failure on musl, or any unexpected SKIP/ERROR, fails this job.
       - name: Build and test under musl (Alpine 3.22)
         id: musl
         run: |
           set +e
           image=alpine:3.22
-          sudo podman run --rm -v "$PWD:/src:ro" "$image" sh -c '
-            set -e
-            apk add --no-cache meson ninja gcc musl-dev linux-headers sqlite-dev jansson-dev audit-dev linux-pam-dev libcap bash
-            cp -a /src /tmp/sessd-src
-            cd /tmp/sessd-src
-            rm -rf build build-verify build-fuzz build-cov
-            meson setup build -Dtests=true
-            ninja -C build
-            meson test -C build --print-errorlogs
-          '
+          mkdir -p musl-out
+          sudo /usr/local/bin/live-state-systemd.sh --musl-build-test "$PWD" "$PWD/musl-out"
           tests_rc=$?
           if [ "$tests_rc" -eq 0 ]; then ok=true; else ok=false; fi
           cat > musl-result.json <<JSON
@@ -713,6 +706,66 @@ jobs:
           JSON
           cat musl-result.json
           exit "$tests_rc"
+
+      # Meson reports exit 77 as SKIP and still exits 0, so reject unexpected
+      # SKIPs and ERRORs from the raw Meson log. Only the two env-gated tests
+      # declared for musl-build-test in tests/skip-manifest.json may SKIP.
+      - name: Anti-SKIP gate (musl)
+        shell: bash
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          manifest = json.loads(Path("tests/skip-manifest.json").read_text(encoding="utf-8"))
+          allowed_skips = {
+              f"sessd:integration / {name}"
+              for name, spec in manifest.get("tests", {}).items()
+              if "musl-build-test" in spec.get("expected_skip_jobs", [])
+          }
+          log = Path("musl-out/testlog.json")
+          if not log.is_file():
+              print("ERROR: musl Meson testlog.json missing (no real test run)", file=sys.stderr)
+              sys.exit(1)
+          bad = []
+          ok = 0
+          skipped = 0
+          for line in log.read_text(encoding="utf-8").splitlines():
+              line = line.strip()
+              if not line:
+                  continue
+              try:
+                  entry = json.loads(line)
+              except json.JSONDecodeError:
+                  continue
+              result = entry.get("result")
+              name = entry.get("name", "")
+              if result == "OK":
+                  ok += 1
+              elif result == "SKIP":
+                  skipped += 1
+                  if name not in allowed_skips:
+                      bad.append(f"{name} (SKIP)")
+              elif result == "ERROR":
+                  bad.append(f"{name} (ERROR)")
+          for name in bad:
+              print(f"::error::musl test did not run: {name}", file=sys.stderr)
+          print(f"musl anti-SKIP gate: ok={ok} skipped={skipped} unexpected={len(bad)}")
+          sys.exit(1 if bad or ok == 0 else 0)
+          PY
+
+      - name: Upload musl testlog
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: musl-testlog
+          path: |
+            musl-out/testlog.json
+            musl-out/testlog.txt
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Upload musl result
         if: always()

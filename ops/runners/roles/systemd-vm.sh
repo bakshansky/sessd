@@ -30,6 +30,9 @@ readonly READY_JSON="${READY_JSON:-/etc/sessd/systemd-vm-ready.json}"
 readonly SESSD_ROOT_DIR="${SESSD_ROOT_DIR:-/opt/sessd}"
 readonly WRAPPER="/usr/local/bin/live-state-systemd.sh"
 readonly REAL_WRAPPER="$SESSD_ROOT_DIR/tests/integration/live-state-systemd.sh"
+# Root-owned helper + fixed musl container entrypoint (no workflow shell code).
+readonly MUSL_STAGE_HELPER="$SESSD_ROOT_DIR/musl-build-test.sh"
+readonly MUSL_ENTRYPOINT="$SESSD_ROOT_DIR/musl-build-test-entrypoint.sh"
 
 readonly SUDOERS_FILE="/etc/sudoers.d/sessd-runner"
 readonly PODMAN_SUDOERS_FILE="/etc/sudoers.d/sessd-podman-pull"
@@ -92,6 +95,7 @@ readonly WRAPPER_FLAGS=(
   --aarch64-cross
   --aarch64-abi
   --aarch64-system
+  --musl-build-test
 )
 
 log()  { printf '[systemd-vm] %s\n' "$*"; }
@@ -281,10 +285,16 @@ install_repo_scripts() {
     install -m 0755 -o root -g root "$src" \
       "$SESSD_ROOT_DIR/tests/integration/$(basename "$src")"
   done
+  install -m 0755 -o root -g root "$SCRIPT_DIR/musl-build-test.sh" \
+    "$MUSL_STAGE_HELPER"
+  install -m 0755 -o root -g root "$SCRIPT_DIR/musl-build-test-entrypoint.sh" \
+    "$MUSL_ENTRYPOINT"
   chown -R root:root "$SESSD_ROOT_DIR"
   chmod 0755 "$SESSD_ROOT_DIR" "$SESSD_ROOT_DIR/tests" \
     "$SESSD_ROOT_DIR/tests/integration"
   [ -x "$REAL_WRAPPER" ] || die "$REAL_WRAPPER is missing or not executable"
+  [ -x "$MUSL_STAGE_HELPER" ] || die "$MUSL_STAGE_HELPER is missing or not executable"
+  [ -x "$MUSL_ENTRYPOINT" ] || die "$MUSL_ENTRYPOINT is missing or not executable"
 }
 
 # ---------------------------------------------------------------------------
@@ -308,6 +318,7 @@ set -euo pipefail
 
 readonly SESSD_ROOT_DIR="$SESSD_ROOT_DIR"
 readonly REAL_WRAPPER="\$SESSD_ROOT_DIR/tests/integration/live-state-systemd.sh"
+readonly MUSL_STAGE_HELPER="\$SESSD_ROOT_DIR/musl-build-test.sh"
 # Checkout roots are baked in at provisioning time; the caller cannot influence
 # them via environment or argv.
 readonly CHECKOUT_ROOT="$WORK_ROOT"
@@ -322,6 +333,7 @@ allowed MODE values:
   --rpm          --arch         --alpine        --void
   --gentoo       --slackware-build --slackware-install
   --aarch64-cross --aarch64-abi --aarch64-system
+  --musl-build-test  CHECKOUT_DIR OUT_DIR
 EOF
 }
 
@@ -374,6 +386,35 @@ _validate_dir() {
   printf '%s\n' "\$canon"
 }
 
+# --musl-build-test is a separate root-owned staging+container entrypoint: it
+# takes exactly CHECKOUT_DIR OUT_DIR (no shell code, no checkout bind mount).
+# Validate the argv and both paths before exec'ing the root-owned helper.
+case "\${1:-}" in
+  --musl-build-test)
+  if [ "\$(id -u)" -ne 0 ]; then
+    _err "ERROR: this wrapper must run as root (invoke it via sudo)"
+    exit 2
+  fi
+  if [ "\$#" -ne 3 ]; then
+    _usage >&2
+    exit 2
+  fi
+  for candidate in "\$2" "\$3"; do
+    if [ -L "\$candidate" ]; then
+      _err "ERROR: refusing symlinked path: \$candidate"
+      exit 2
+    fi
+  done
+  checkout_canon="\$(_validate_dir CHECKOUT_DIR "\$2")" || exit 2
+  out_canon="\$(_validate_dir OUT_DIR "\$3")" || exit 2
+  [ -f "\$MUSL_STAGE_HELPER" ] && [ ! -L "\$MUSL_STAGE_HELPER" ] && [ -x "\$MUSL_STAGE_HELPER" ] || {
+    _err "ERROR: \$MUSL_STAGE_HELPER missing or not executable"
+    exit 2
+  }
+  exec "\$MUSL_STAGE_HELPER" "\$checkout_canon" "\$out_canon"
+  ;;
+esac
+
 # Validate mode and every path argument before exec'ing root code.
 if [ "\$(id -u)" -ne 0 ]; then
   _err "ERROR: this wrapper must run as root (invoke it via sudo)"
@@ -396,7 +437,7 @@ mode="\$1"
 case "\$mode" in
   --chaos|--coverage|--systemd-privileges|--containerized|--packages|--rpm|--arch|--alpine|\
   --void|--gentoo|--slackware-build|--slackware-install|\
-  --aarch64-cross|--aarch64-abi|--aarch64-system)
+  --aarch64-cross|--aarch64-abi|--aarch64-system|--musl-build-test)
     ;;
   *)
     _err "ERROR: unsupported mode: \${mode}"
@@ -653,7 +694,8 @@ emit_ready_json() {
     "runner_script_owner": "root or ${RUNNER_USER}, non-symlink, not group/world-writable"
   },
   "sudoers_files": ["${SUDOERS_FILE}", "${PODMAN_SUDOERS_FILE}"],
-  "wrapper_flags": ["--chaos", "--coverage", "--systemd-privileges", "--containerized", "--packages", "--rpm", "--arch", "--alpine", "--void", "--gentoo", "--slackware-build", "--slackware-install", "--aarch64-cross", "--aarch64-abi", "--aarch64-system"],
+  "wrapper_flags": ["--chaos", "--coverage", "--systemd-privileges", "--containerized", "--packages", "--rpm", "--arch", "--alpine", "--void", "--gentoo", "--slackware-build", "--slackware-install", "--aarch64-cross", "--aarch64-abi", "--aarch64-system", "--musl-build-test"],
+  "musl_build_test": {"entrypoint": "${MUSL_ENTRYPOINT}", "staging_root": "${SESSD_ROOT_DIR}/staging", "cap_drop": "ALL", "checkout_bind_mount": false},
   "real_wrapper": "${REAL_WRAPPER}",
   "provision_packages": ["qemu-system-aarch64", "qemu-user-static", "virtiofsd", "pahole", "gcc-aarch64-linux-gnu", "binfmt-support", "podman"],
   "podman_store": "/var/lib/containers",

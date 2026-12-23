@@ -129,7 +129,10 @@ On `systemd-vm`, the git user may call exactly one passwordless-sudo command:
 The workflows invoke it with `--chaos`, `--coverage`, `--systemd-privileges`,
 `--packages`, `--rpm`, `--arch`, `--alpine`, `--void`, `--gentoo`,
 `--slackware-build`, `--slackware-install`, `--aarch64-cross`, `--aarch64-abi`,
-and `--aarch64-system`. The wrapper - not
+`--aarch64-system`, and `--musl-build-test` (which takes `CHECKOUT_DIR OUT_DIR`,
+stages a root-owned link-free snapshot and runs a fixed root-owned entrypoint
+in `alpine:3.22` with `--cap-drop=ALL`, without workflow `sh -c` or a checkout
+bind mount). The wrapper - not
 a blanket sudo - is what keeps repository-controlled shell away from arbitrary
 root operations. The `Runner status` steps print the state of the GitHub runner
 service (unit `actions.runner.<org>.<name>.service`, see
