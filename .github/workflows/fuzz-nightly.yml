@@ -38,7 +38,7 @@ jobs:
       LSAN_OPTIONS: "exitcode=1:print_suppressions=0"
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 2
       matrix:
         target: [fuzz_wtmp, fuzz_spool, fuzz_config, fuzz_varlink,
                  fuzz_pid_monitor, fuzz_framing, fuzz_cli_args, fuzz_uuid,
@@ -286,27 +286,26 @@ jobs:
           # runner disk; libFuzzer already writes minimized inputs itself.
           ulimit -c 0
 
-          # Best-effort resource cage: prefer a systemd scope with hard memory
-          # and CPU ceilings so a runaway harness cannot starve co-tenants on
-          # this shared self-hosted runner. Fall back to plain `timeout` when
-          # the systemd-run wrapper is not reachable (root or passwordless sudo).
+          # Best-effort resource cage: prefer a rootless systemd user scope with
+          # hard memory and CPU ceilings so a runaway harness cannot starve
+          # co-tenants on this shared self-hosted runner. Fall back to plain
+          # `timeout` when systemd-run is not reachable. Requires linger and a
+          # delegating cgroup on the host (delegate.conf).
+          # XDG_RUNTIME_DIR must point at the user's runtime dir, and
+          # DBUS_SESSION_BUS_ADDRESS must not leak into the harness.
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          unset DBUS_SESSION_BUS_ADDRESS
           scope=()
           if command -v systemd-run >/dev/null 2>&1; then
-            if [ "$(id -u)" -eq 0 ]; then
-              # ulimit -c 0 (above) already disables core dumps; LimitCORE is
-              # not a valid scope property and makes systemd-run fail outright.
-              scope=(systemd-run --scope -p MemoryMax=6G -p CPUQuota=200% --)
-            elif command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
-              scope=(sudo -n systemd-run --scope -p MemoryMax=6G -p CPUQuota=200% --)
-            fi
+            scope=(systemd-run --user --scope -p MemoryMax=2800M -p CPUQuota=200% --)
           fi
 
           timeout --signal=INT --kill-after=60s 30000 \
             ${scope[@]+"${scope[@]}"} \
             ./build-fuzz/tests/fuzz/"$target" \
-              -max_total_time=28800 -fork=2 -reload=0 -timeout=10 \
+              -max_total_time=28800 -fork=1 -reload=0 -timeout=10 \
               -ignore_ooms=0 -ignore_timeouts=0 \
-              -rss_limit_mb=2048 -max_len="$max_len" -error_exitcode=1 \
+              -rss_limit_mb=1280 -max_len="$max_len" -error_exitcode=1 \
               -artifact_prefix="$artifacts/" -close_fd_mask=3 \
               -print_final_stats=1 "$corpus"
 
