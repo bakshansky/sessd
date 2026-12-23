@@ -144,7 +144,12 @@ def verify_gpg_signature(tarball: Path, sig: Path, keyring: Path,
         expected = policy.get("fingerprint")
         if not isinstance(expected, str) or not expected:
             raise VerifyError("keyring.json has no fingerprint")
-        if expected.upper().lstrip("0X") != fpr.lstrip("0X"):
+        norm = expected.upper()
+        if norm.startswith("0X"):
+            norm = norm[2:]
+        if not re.fullmatch(r"[0-9A-F]{40,}", norm):
+            raise VerifyError("keyring.json fingerprint is not valid hex")
+        if norm != fpr:
             raise VerifyError("signing fingerprint %s is not pinned in keyring.json" % fpr)
         return fpr
     return fpr
@@ -166,6 +171,11 @@ def verify_allowlist(keyring_json: Path, tag: str, sha256: str, recipe_ref: str)
     tag_re = policy.get("tag_regex", DEFAULT_TAG_RE)
     if not isinstance(tag_re, str):
         raise VerifyError("keyring.json tag_regex must be a string")
+    if len(tag_re) > 128 or len(tag) > 64:
+        raise VerifyError("keyring.json tag_regex or tag is too long")
+    # Reject nested quantifiers that enable catastrophic backtracking.
+    if re.search(r"\([^)]*[+*][^)]*\)\s*[+*]", tag_re):
+        raise VerifyError("keyring.json tag_regex contains nested quantifiers")
     try:
         compiled = re.compile(tag_re)
     except re.error as exc:

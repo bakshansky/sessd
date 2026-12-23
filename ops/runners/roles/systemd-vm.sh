@@ -145,6 +145,15 @@ podman_images_regex() {
 	printf '%s' "$out"
 }
 
+json_array() {
+	local first=1 item
+	for item in "$@"; do
+		[ "$first" -eq 0 ] && printf ','
+		first=0
+		printf '"%s"' "$item"
+	done
+}
+
 # Exactly the modes the repository wrapper implements AND the workflows use.
 # Only fixed, validated modes are exposed; no arbitrary Meson mode.
 readonly WRAPPER_FLAGS=(
@@ -775,7 +784,8 @@ EOF
 # ---------------------------------------------------------------------------
 emit_ready_json() {
 	mkdir -p "$(dirname -- "$READY_JSON")"
-	local binfmt_method images_ok
+	local binfmt_method images_ok podman_bin
+	podman_bin="$(command -v podman || printf '/usr/bin/podman')"
 	binfmt_method="$(cat /etc/sessd-binfmt-method 2>/dev/null || printf 'unknown')"
 	images_ok="$(cat /etc/sessd-images-pull-ok 2>/dev/null || printf '0')"
 
@@ -795,8 +805,8 @@ emit_ready_json() {
   "unprivileged_modes_enabled": $(unprivileged_enabled && printf 'true' || printf 'false'),
   "unprivileged_helper": "${UNPRIVILEGED_HELPER}",
   "unprivileged_flag_file": "${UNPRIVILEGED_FLAG_FILE}",
-  "unprivileged_modes": ["$(IFS='", "'; printf '%s' "${UNPRIVILEGED_MODES[*]}")"],
-  "root_only_modes": ["$(IFS='", "'; printf '%s' "${ROOT_ONLY_MODES[*]}")"],
+  "unprivileged_modes": [$(json_array "${UNPRIVILEGED_MODES[@]}")],
+  "root_only_modes": [$(json_array "${ROOT_ONLY_MODES[@]}")],
   "sudoers_rule": "${SUDOERS_RULE}",
   "sudoers_stage_constructor_rule": "${STAGE_CONSTRUCTOR_RULE}",
   "sudoers_podman_pull_rule": "${RUNNER_USER} ALL=(root) NOPASSWD: ${podman_bin} pull \"^($(podman_images_regex))$\"",

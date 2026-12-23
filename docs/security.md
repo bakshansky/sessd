@@ -244,7 +244,7 @@ and [sudoers wrapper](development/ci.md#sudoers-wrapper)) narrows the `git` to
 root boundary to:
 
 - a single root-owned entrypoint `/usr/local/bin/live-state-systemd.sh` with
-  an argv-pinned regex `MODE --staging /opt/sessd/staging/<id>` over 15 modes;
+  an argv-pinned regex `MODE --staging /opt/sessd/staging/<id>` over the wrapper mode whitelist;
   `env_reset`, `secure_path`, `use_pty`, `root:root 0440` drop-ins, `visudo -cf`;
 - a second pinned rule `sudo podman pull` limited to the exact 12 distro
   images; `podman run`, `podman exec`, `sh -c`, `bash -c`, `pull *`,
@@ -270,8 +270,8 @@ shape.
 Today the `trusted-only` runner service runs as UID 0, which is a second
 unrestricted root path besides `systemd-vm`. To avoid leaving that path open
 when external contributors arrive, the repository now carries an opt-in
-transition (see [`HANDOFF.md`](../HANDOFF.md) and
-[ci.md#opt-in-unprivileged-trusted-only](development/ci.md#opt-in-unprivileged-trusted-only-future-contract)):
+transition (see
+[ci.md#opt-in-unprivileged-trusted-only-future-contract](development/ci.md#opt-in-unprivileged-trusted-only-future-contract)):
 
 - `SESSD_TRUSTED_ONLY_UNPRIV=1` in
   [`ops/runners/runner-service.sh`](../ops/runners/runner-service.sh) selects

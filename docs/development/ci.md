@@ -167,8 +167,8 @@ SHA-256 stage validator as `systemd-vm`
 path or shell code enters root argv; it dispatches only four fixed root-owned
 recipes installed under `/opt/sessd/trusted-only` from a pinned release tag,
 and writes Meson logs to `<stage>/out` for the workflow anti-SKIP gates. No
-`sh -c`, no `SETENV`, no `NOPASSWD: ALL`. See
-[`HANDOFF.md`](../../HANDOFF.md) for the rollout order.
+`sh -c`, no `SETENV`, no `NOPASSWD: ALL`. Rollout prerequisites are
+listed in the runner requirements manifest.
 
 The workflows invoke the `systemd-vm` wrapper with 16 modes: `--chaos`,
 `--coverage`, `--systemd-privileges`, `--containerized`, `--packages`, `--rpm`,

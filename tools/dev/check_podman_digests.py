@@ -253,12 +253,17 @@ def inspect_digest(reference: str) -> str:
     except (OSError, subprocess.SubprocessError) as exc:
         raise RuntimeError(f"podman inspect failed for {reference}: {exc}") from exc
     digest = proc.stdout.strip().splitlines()[0] if proc.stdout.strip() else ""
-    if proc.returncode != 0 or not DIGEST_RE.fullmatch("@" + digest):
+    # podman inspect returns "sha256:<hex>" (or "@sha256:<hex>" on some
+    # versions); normalize to the bare 64-hex digest expected by callers.
+    normalized = digest.lstrip("@")
+    if normalized.startswith("sha256:"):
+        normalized = normalized[len("sha256:"):]
+    if proc.returncode != 0 or not re.fullmatch(r"[0-9a-f]{64}", normalized):
         raise RuntimeError(
             f"podman inspect --format '{{{{.Digest}}}}' {reference} returned "
             f"{digest!r}: {proc.stderr.strip()}"
         )
-    return digest
+    return normalized
 
 
 def load_digest_file(path: Path) -> dict[str, str]:

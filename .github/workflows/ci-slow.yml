@@ -1377,44 +1377,19 @@ jobs:
       # systemd-privileges needs root, systemd PID 1 and sessd.service, so it
       # runs only on this role (the rootful trusted-only jobs exit 77). It
       # goes through the dedicated, validated --systemd-privileges wrapper
-      # mode; SESSD_SYSTEMD_TEST=1 comes from -Dsystemd=enabled. Meson reports
-      # exit 77 as SKIP and still exits 0, so the anti-SKIP gate below requires
-      # result == OK.
+      # mode, which invokes the root-owned systemd_privileges.sh directly (no
+      # `meson test` under root, so no Meson regeneration). The anti-SKIP gate
+      # requires the real success marker printed by that script.
       - name: systemd-privileges (must not skip)
         shell: bash
         run: |
           set -eo pipefail
           stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD/build-vm" "$PWD")
-          sudo /usr/local/bin/live-state-systemd.sh --systemd-privileges --staging "$stage"
-          python3 - <<'PY'
-          import json
-          import sys
-
-          log = "build-vm/meson-logs/testlog.json"
-          results = []
-          try:
-              with open(log, encoding="utf-8") as stream:
-                  for line in stream:
-                      line = line.strip()
-                      if not line:
-                          continue
-                      entry = json.loads(line)
-                      name = entry.get("name", "")
-                      if name == "systemd-privileges" or name.endswith(":systemd-privileges"):
-                          results.append(entry.get("result"))
-          except OSError as error:
-              print("ERROR: cannot read %s: %s" % (log, error), file=sys.stderr)
-              sys.exit(1)
-
-          if not results:
-              print("ERROR: systemd-privileges missing from %s" % log, file=sys.stderr)
-              sys.exit(1)
-          if any(result != "OK" for result in results):
-              print("ERROR: systemd-privileges result=%s (SKIP is not PASS)"
-                    % results, file=sys.stderr)
-              sys.exit(1)
-          print("systemd-privileges executed: %d result(s), all OK" % len(results))
-          PY
+          sudo /usr/local/bin/live-state-systemd.sh --systemd-privileges --staging "$stage" 2>&1 | tee systemd-privileges.out
+          grep -qx 'systemd-privileges: ok' systemd-privileges.out || {
+            echo "ERROR: systemd-privileges did not report ok (SKIP is not PASS)" >&2
+            exit 1
+          }
 
       - name: Runner status
         if: always()
@@ -1486,14 +1461,17 @@ jobs:
       # root-owned /etc/sessd/sandbox-vm.marker is staged by --stage, which
       # routes --packages to sandbox_mac_vm.sh without any git-controlled
       # marker or new sudo flag. Tee the combined output so the anti-SKIP gate
-      # below can parse the real "mac-test: ok (apparmor=1 selinux=0)" marker
-      # the standalone script prints - sandbox_mac_vm.sh builds under a
-      # temporary $WORK/source and cleans it up, so no meson testlog.json.
+      # below can parse the real "mac-test: ok (apparmor=1 selinux=0)" marker.
+      # Build pam-harness as git so root never invokes Meson/Ninja on
+      # checkout files; --stage snapshots the prebuilt build tree.
       - name: Sandbox and MAC tests (sudoers wrapper)
         shell: bash
         run: |
           set -eo pipefail
-          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD" /etc/sessd/sandbox-vm.marker)
+          rm -rf build-mac
+          meson setup build-mac -Dtests=true -Dpam=enabled
+          ninja -C build-mac tests/integration/pam-harness
+          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD/build-mac" "$PWD" /etc/sessd/sandbox-vm.marker)
           sudo /usr/local/bin/live-state-systemd.sh --packages --staging "$stage" 2>&1 | tee sandbox-mac.out
 
       # The sandbox/MAC suite runs as standalone scripts under the sudoers

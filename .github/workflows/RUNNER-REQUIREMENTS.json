@@ -4,10 +4,18 @@
   "project": "sessd 0.1.0 GitHub Actions CI",
   "roles": {
     "sessd-heavy": {
-      "labels": ["self-hosted", "linux", "x64", "sessd-heavy"],
+      "labels": [
+        "self-hosted",
+        "linux",
+        "x64",
+        "sessd-heavy"
+      ],
       "environment": "self-hosted",
       "network": {
-        "registries": ["ghcr.io", "docker.io"],
+        "registries": [
+          "ghcr.io",
+          "docker.io"
+        ],
         "egress": true,
         "podman_store": "/var/lib/containers",
         "notes": "No container images are used by this role (no podman images in the fuzz/sanitizer jobs); podman_store is unused. Egress is required for apt/gh artifact and corpus access; registries are listed for provisioning completeness."
@@ -22,7 +30,10 @@
         "docs",
         "fuzz"
       ],
-      "apt_packages": ["clang", "libclang-rt-<major>-dev"],
+      "apt_packages": [
+        "clang",
+        "libclang-rt-<major>-dev"
+      ],
       "capabilities": [
         "clang",
         "clang ASan runtime (libclang_rt.asan.a)",
@@ -46,10 +57,18 @@
       "sudoers_wrappers": []
     },
     "trusted-only": {
-      "labels": ["self-hosted", "linux", "x64", "trusted-only"],
+      "labels": [
+        "self-hosted",
+        "linux",
+        "x64",
+        "trusted-only"
+      ],
       "environment": "trusted-only",
       "network": {
-        "registries": ["ghcr.io", "docker.io"],
+        "registries": [
+          "ghcr.io",
+          "docker.io"
+        ],
         "egress": true,
         "podman_store": "/var/lib/containers",
         "notes": "Rootful container with host PID/network namespace; no podman images or systemd PID 1 on this role, podman_store is unused. Egress needed for apt/toolchain access; registries listed for provisioning completeness."
@@ -79,16 +98,29 @@
         "default": "root-owned runner service; no second sudoers root path until infra rolls out",
         "entrypoint": "ops/runners/roles/trusted-only-root.sh",
         "deployed_path": "/usr/local/bin/trusted-only-root.sh",
-        "modes": ["--rootful", "--pam-rootful", "--performance", "--pam-latency"],
+        "modes": [
+          "--rootful",
+          "--pam-rootful",
+          "--performance",
+          "--pam-latency"
+        ],
         "staging": "/opt/sessd/staging/<id>",
         "note": "When enabled, the runner service runs as RUNNER_USER and root recipes are exclusively dispatched via the argv-pinned root-owned entrypoint over a validated 0700 root:root staged tree. Default remains root, so current infra is unchanged until rollout."
       }
     },
     "systemd-vm": {
-      "labels": ["self-hosted", "linux", "x64", "systemd-vm"],
+      "labels": [
+        "self-hosted",
+        "linux",
+        "x64",
+        "systemd-vm"
+      ],
       "environment": "vm",
       "network": {
-        "registries": ["ghcr.io", "docker.io"],
+        "registries": [
+          "ghcr.io",
+          "docker.io"
+        ],
         "egress": true,
         "podman_store": "/var/lib/containers",
         "notes": "Root podman store: the 12 distro images are pulled with 'sudo podman pull' into /var/lib/containers (3 retries); ghcr.io serves void-linux/void-glibc and docker.io serves vbatts/slackware:15.0. Egress to registries and apt mirrors is mandatory."
@@ -146,13 +178,18 @@
       ],
       "disk_min_gb": 256,
       "concurrency_group": "sessd-vm",
-      "sudoers_wrappers": ["/usr/local/bin/live-state-systemd.sh"],
+      "sudoers_wrappers": [
+        "/usr/local/bin/live-state-systemd.sh"
+      ],
       "lsm": {
         "mode": "apparmor|selinux",
         "kernel_cmdline": "apparmor=1 security=apparmor",
         "securityfs_required": true,
         "mutual_exclusion": true,
-        "verify": ["aa-status --enabled", "getenforce"],
+        "verify": [
+          "aa-status --enabled",
+          "getenforce"
+        ],
         "note": "GRUB+reboot, cannot be set from role script"
       },
       "containerized": {
@@ -175,7 +212,11 @@
         "verify-tarball",
         "publish"
       ],
-      "runs_on": ["ubuntu-latest", "ubuntu-24.04", "ubuntu-22.04"],
+      "runs_on": [
+        "ubuntu-latest",
+        "ubuntu-24.04",
+        "ubuntu-22.04"
+      ],
       "environment": "github-hosted",
       "apt_packages": [
         "clang-format",
@@ -205,7 +246,9 @@
   },
   "binfmt_misc": {
     "enabled": true,
-    "arches": ["aarch64"],
+    "arches": [
+      "aarch64"
+    ],
     "registration": "qemu-user-static"
   },
   "cgroup_v2": {
@@ -216,13 +259,26 @@
   "proxy": {
     "http_proxy": null,
     "https_proxy": null,
-    "no_proxy": ["localhost", "127.0.0.1", "::1", "ghcr.io", "docker.io"],
+    "no_proxy": [
+      "localhost",
+      "127.0.0.1",
+      "::1",
+      "ghcr.io",
+      "docker.io"
+    ],
     "note": "gh/podman/apt use the proxy if set"
   },
   "housekeeping": {
     "schedule": "host cron daily (no scheduled workflow runs)",
-    "paths": ["/tmp/sessd-fuzz-*", "/tmp/opencode/sessd-*"],
-    "retention_days": {"corpus": 14, "crash": 90, "quarantine": 7}
+    "paths": [
+      "/tmp/sessd-fuzz-*",
+      "/tmp/opencode/sessd-*"
+    ],
+    "retention_days": {
+      "corpus": 14,
+      "crash": 90,
+      "quarantine": 7
+    }
   },
   "runner_service": {
     "name": "actions.runner.<org>.<name>",
@@ -232,8 +288,7 @@
   "sudoers_rules": [
     "git ALL=(root) NOPASSWD: /usr/local/bin/live-state-systemd.sh ^(--chaos|--coverage|--systemd-privileges|--containerized|--packages|--rpm|--arch|--alpine|--void|--gentoo|--slackware-build|--slackware-install|--aarch64-cross|--aarch64-abi|--aarch64-system|--musl-build-test) --staging /opt/sessd/staging/[A-Za-z0-9._-]+$",
     "git ALL=(root) NOPASSWD: /usr/local/bin/live-state-systemd.sh --stage",
-    "git ALL=(root) NOPASSWD: /usr/bin/podman pull \"^(debian\\:13|debian\\:12|ubuntu\\:24[.]04|ubuntu\\:22[.]04|fedora\\:42|rockylinux\\:10|opensuse/tumbleweed|archlinux\\:base-devel|alpine\\:3[.]22|ghcr[.]io/void-linux/void-glibc|gentoo/stage3|docker[.]io/vbatts/slackware\\:15[.]0)$\"",
-    "FUTURE (only when SESSD_TRUSTED_ONLY_UNPRIV=1 is rolled out): git ALL=(root) NOPASSWD: /usr/local/bin/trusted-only-root.sh ^(--rootful|--pam-rootful|--performance|--pam-latency) --staging /opt/sessd/staging/[A-Za-z0-9._-]+$"
+    "git ALL=(root) NOPASSWD: /usr/bin/podman pull \"^(debian\\:13|debian\\:12|ubuntu\\:24[.]04|ubuntu\\:22[.]04|fedora\\:42|rockylinux\\:10|opensuse/tumbleweed|archlinux\\:base-devel|alpine\\:3[.]22|ghcr[.]io/void-linux/void-glibc|gentoo/stage3|docker[.]io/vbatts/slackware\\:15[.]0)$\""
   ],
   "registry_mirrors": {
     "mirrors": [],
@@ -255,25 +310,91 @@
     "alpine:3.22",
     "ghcr.io/void-linux/void-glibc",
     "gentoo/stage3",
-    {"image": "gentoo/stage3:systemd", "pulled": false, "booted_by": "--gentoo"},
+    {
+      "image": "gentoo/stage3:systemd",
+      "pulled": false,
+      "booted_by": "--gentoo"
+    },
     "docker.io/vbatts/slackware:15.0",
     "/var/lib/sessd-aarch64/debian-13-genericcloud-arm64.qcow2"
   ],
-  "environments": ["self-hosted", "trusted-only", "vm", "release"],
-  "fuzz_targets": [
-    {"target": "fuzz_wtmp", "max_len": 1048576, "corpus_path": "/tmp/sessd-fuzz-fuzz_wtmp", "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_wtmp"},
-    {"target": "fuzz_spool", "max_len": 1048576, "corpus_path": "/tmp/sessd-fuzz-fuzz_spool", "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_spool"},
-    {"target": "fuzz_config", "max_len": 1048576, "corpus_path": "/tmp/sessd-fuzz-fuzz_config", "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_config"},
-    {"target": "fuzz_varlink", "max_len": 65536, "corpus_path": "/tmp/sessd-fuzz-fuzz_varlink", "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_varlink"},
-    {"target": "fuzz_pid_monitor", "max_len": 4096, "corpus_path": "/tmp/sessd-fuzz-fuzz_pid_monitor", "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_pid_monitor"},
-    {"target": "fuzz_framing", "max_len": 65536, "corpus_path": "/tmp/sessd-fuzz-fuzz_framing", "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_framing"},
-    {"target": "fuzz_cli_args", "max_len": 8192, "corpus_path": "/tmp/sessd-fuzz-fuzz_cli_args", "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_cli_args"},
-    {"target": "fuzz_uuid", "max_len": 64, "corpus_path": "/tmp/sessd-fuzz-fuzz_uuid", "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_uuid"},
-    {"target": "fuzz_spool_replay", "max_len": 4096, "corpus_path": "/tmp/sessd-fuzz-fuzz_spool_replay", "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_spool_replay"},
-    {"target": "fuzz_pam", "max_len": 16384, "corpus_path": "/tmp/sessd-fuzz-fuzz_pam", "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_pam"},
-    {"target": "fuzz_container_identity", "max_len": 16384, "corpus_path": "/tmp/sessd-fuzz-fuzz_container_identity", "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_container_identity"}
+  "environments": [
+    "self-hosted",
+    "trusted-only",
+    "vm",
+    "release"
   ],
-  "required_checks": ["CI - fast summary"],
+  "fuzz_targets": [
+    {
+      "target": "fuzz_wtmp",
+      "max_len": 1048576,
+      "corpus_path": "/tmp/sessd-fuzz-fuzz_wtmp",
+      "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_wtmp"
+    },
+    {
+      "target": "fuzz_spool",
+      "max_len": 1048576,
+      "corpus_path": "/tmp/sessd-fuzz-fuzz_spool",
+      "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_spool"
+    },
+    {
+      "target": "fuzz_config",
+      "max_len": 1048576,
+      "corpus_path": "/tmp/sessd-fuzz-fuzz_config",
+      "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_config"
+    },
+    {
+      "target": "fuzz_varlink",
+      "max_len": 65536,
+      "corpus_path": "/tmp/sessd-fuzz-fuzz_varlink",
+      "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_varlink"
+    },
+    {
+      "target": "fuzz_pid_monitor",
+      "max_len": 4096,
+      "corpus_path": "/tmp/sessd-fuzz-fuzz_pid_monitor",
+      "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_pid_monitor"
+    },
+    {
+      "target": "fuzz_framing",
+      "max_len": 65536,
+      "corpus_path": "/tmp/sessd-fuzz-fuzz_framing",
+      "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_framing"
+    },
+    {
+      "target": "fuzz_cli_args",
+      "max_len": 8192,
+      "corpus_path": "/tmp/sessd-fuzz-fuzz_cli_args",
+      "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_cli_args"
+    },
+    {
+      "target": "fuzz_uuid",
+      "max_len": 64,
+      "corpus_path": "/tmp/sessd-fuzz-fuzz_uuid",
+      "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_uuid"
+    },
+    {
+      "target": "fuzz_spool_replay",
+      "max_len": 4096,
+      "corpus_path": "/tmp/sessd-fuzz-fuzz_spool_replay",
+      "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_spool_replay"
+    },
+    {
+      "target": "fuzz_pam",
+      "max_len": 16384,
+      "corpus_path": "/tmp/sessd-fuzz-fuzz_pam",
+      "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_pam"
+    },
+    {
+      "target": "fuzz_container_identity",
+      "max_len": 16384,
+      "corpus_path": "/tmp/sessd-fuzz-fuzz_container_identity",
+      "quarantine_path": "/tmp/sessd-fuzz-quarantine/fuzz_container_identity"
+    }
+  ],
+  "required_checks": [
+    "CI - fast summary"
+  ],
   "notes": [
     "Job inventory (37 total): ci.yml 4 (gates, build-test, pam-docs-gate, summary); ci-slow.yml 14 (audit-enabled, sanitizers, tsan, valgrind, coverage, fuzz-smoke, docs, rootful, pam-rootful, performance, live-systemd-vm, sandbox-mac, pam-latency, containerized-sessd); distro.yml 14 (matrix-manifest, pre-pull-images, package-deb, package-rpm, package-arch, package-alpine, package-void, package-gentoo, package-slackware-build, package-slackware-install, aarch64-cross, aarch64-abi, aarch64-qemu, musl-build-test); docs.yml 1 (docs); fuzz-nightly.yml 1 (fuzz); release.yml 3 (tarball, verify-tarball, publish). The job id 'docs' occurs in both ci-slow.yml (sessd-heavy role) and docs.yml (github-hosted role) - they are different jobs. Triggers: all self-hosted workflows (ci-slow.yml, distro.yml, fuzz-nightly.yml) are manual workflow_dispatch only, with no push, pull_request or schedule trigger; GitHub-hosted ci.yml (push/PR/dispatch), docs.yml (PR/push main/dispatch) and release.yml (push v*/dispatch) are unchanged.",
     "apt_packages lists only packages that literally appear in apt-get install steps in the six workflows. Self-hosted roles are provisioned out of band: no ci-slow.yml job runs apt-get, and fuzz-smoke does not call apt-get (the job user cannot install packages). The sessd-heavy apt_packages are the conditional install in fuzz-nightly.yml (clang, then versioned libclang-rt-<major>-dev resolved from clang -dumpversion).",
@@ -291,5 +412,10 @@
     "tarball and verify-tarball in release.yml declare no environment; publish declares environment 'release' with contents: write. fuzz-nightly.yml requests actions: read for gh run list/gh run download corpus restore; all other workflows use contents: read except publish (contents: write). No workflow requests id-token: write.",
     "sandbox-mac parses sandbox-mac.out directly (the Mac policy probe output the job produces), NOT the meson testlog; provisioning must ensure sandbox-mac.out is produced and readable by the check steps. LSM enforcement is required (AppArmor enforcing OR SELinux Enforcing, mutually exclusive) with securityfs mounted at /sys/kernel/security.",
     "LSM/GRUB kernel cmdline (apparmor=1 security=apparmor) is host-level only and requires a reboot: it CANNOT be set from the systemd-vm role/provisioning script. Apply it in GRUB on the host and verify with 'aa-status --enabled' or 'getenforce'. The containerized-sessd job's --pid=host/--network=host needs CAP_NET_ADMIN (NOT CAP_SYS_ADMIN) and, under SELinux Enforcing, spc_t or label=disable."
-  ]
+  ],
+  "future_sudoers_rules": {
+    "trusted_only_unpriv": [
+      "git ALL=(root) NOPASSWD: /usr/local/bin/trusted-only-root.sh ^(--rootful|--pam-rootful|--performance|--pam-latency) --staging /opt/sessd/staging/[A-Za-z0-9._-]+$"
+    ]
+  }
 }
