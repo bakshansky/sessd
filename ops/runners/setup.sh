@@ -51,73 +51,73 @@ EOF
 }
 
 die() {
-  local msg="$*"
-  printf '[setup] ERROR: %s\n' "$msg" >&2
-  exit 1
+	local msg="$*"
+	printf '[setup] ERROR: %s\n' "$msg" >&2
+	exit 1
 }
 
 # ---------------------------------------------------------------------------
 # Argument parsing (before the root check so --help works for anyone).
 # ---------------------------------------------------------------------------
 while [ "$#" -gt 0 ]; do
-  case "$1" in
-    --role)
-      [ "$#" -ge 2 ] || die "--role requires a value"
-      ROLE="$2"
-      shift 2
-      ;;
-    --role=*)
-      ROLE="${1#--role=}"
-      shift
-      ;;
-    --register)
-      REGISTER=1
-      shift
-      ;;
-    --repo)
-      [ "$#" -ge 2 ] || die "--repo requires a value"
-      REPO="$2"
-      shift 2
-      ;;
-    --repo=*)
-      REPO="${1#--repo=}"
-      shift
-      ;;
-    -h|--help)
-      usage
-      exit 0
-      ;;
-    *)
-      die "unknown argument: $1 (try --help)"
-      ;;
-  esac
+	case "$1" in
+		--role)
+			[ "$#" -ge 2 ] || die "--role requires a value"
+			ROLE="$2"
+			shift 2
+			;;
+		--role=*)
+			ROLE="${1#--role=}"
+			shift
+			;;
+		--register)
+			REGISTER=1
+			shift
+			;;
+		--repo)
+			[ "$#" -ge 2 ] || die "--repo requires a value"
+			REPO="$2"
+			shift 2
+			;;
+		--repo=*)
+			REPO="${1#--repo=}"
+			shift
+			;;
+		-h|--help)
+			usage
+			exit 0
+			;;
+		*)
+			die "unknown argument: $1 (try --help)"
+			;;
+	esac
 done
 
 [ -n "$ROLE" ] || { usage >&2; die "--role is required"; }
 
 if [ "$(id -u)" -ne 0 ]; then
-  die "must run as root (try: sudo $0 --role $ROLE ...)"
+	die "must run as root (try: sudo $0 --role $ROLE ...)"
 fi
 
 fail() {
-  printf '[setup] ERROR: %s\n' "$*" >&2
-  exit 1
+	printf '[setup] ERROR: %s\n' "$*" >&2
+	exit 1
 }
 
 run_step() {
-  local name="$1"
-  shift
-  printf '[setup] ==> %s\n' "$name"
-  "$@" || fail "step '$name' failed with exit code $?"
+	local name="$1"
+	shift
+	printf '[setup] ==> %s\n' "$name"
+	"$@" || fail "step '$name' failed with exit code $?"
 }
 
 require_file() {
-  local file="$1" step="$2"
-  [ -f "$file" ] || fail "$step" "missing required script: $file"
+	local file="$1" step="$2"
+	[ -f "$file" ] || fail "$step" "missing required script: $file"
 }
 
 skip_step() {
-  printf '[setup] -- %s (skipped: %s)\n' "$1" "$2"
+	printf '[setup] -- %s (skipped: %s)\n' "$1" "$2"
 }
 
 # ---------------------------------------------------------------------------
@@ -143,16 +143,16 @@ if not isinstance(labels, list) or not labels or not all(isinstance(x, str) and 
 print(",".join(labels))
 PY
 )"; then
-  fail "validate-role" "role '$ROLE' is not a valid self-hosted role in $MANIFEST"
+	fail "validate-role" "role '$ROLE' is not a valid self-hosted role in $MANIFEST"
 fi
 
 # ---------------------------------------------------------------------------
 # 2. Pass-through environment and --register preconditions.
 # ---------------------------------------------------------------------------
 if [ -n "$REPO" ]; then
-  case "$REPO" in
-    */*/*|*/|/*) fail "validate-repo" "invalid --repo value: '$REPO' (expected owner/repo)" ;;
-  esac
+	case "$REPO" in
+		*/*/*|*/|/*) fail "validate-repo" "invalid --repo value: '$REPO' (expected owner/repo)" ;;
+	esac
 fi
 export GH_REPO="$REPO"
 export RUNNER_TOKEN="${RUNNER_TOKEN:-}"
@@ -172,7 +172,7 @@ Then re-run, e.g.:
 The token is passed through to child scripts only and is never stored in
 this script.
 EOF
-  fail "check-token" "RUNNER_TOKEN is empty but --register was requested"
+	fail "check-token" "RUNNER_TOKEN is empty but --register was requested"
 fi
 
 # runner-service.sh exposes `install [ROLE]` as its CLI subcommand; some
@@ -180,17 +180,17 @@ fi
 # first and only fall back when the command is unknown, so real failures are
 # never swallowed.
 install_service_step() {
-  local svc="$1" role="$2" out rc
-  if out="$(bash "$svc" install "$role" 2>&1)"; then
-    printf '%s\n' "$out"
-    return 0
-  else
-    rc=$?
-  fi
-  case "$out" in
-    *"unknown command"*) bash "$svc" install_service ;;
-    *) printf '%s\n' "$out" >&2; return "$rc" ;;
-  esac
+	local svc="$1" role="$2" out rc
+	if out="$(bash "$svc" install "$role" 2>&1)"; then
+		printf '%s\n' "$out"
+		return 0
+	else
+		rc=$?
+	fi
+	case "$out" in
+		*"unknown command"*) bash "$svc" install_service ;;
+		*) printf '%s\n' "$out" >&2; return "$rc" ;;
+	esac
 }
 
 # ---------------------------------------------------------------------------
@@ -207,12 +207,12 @@ require_file "$ROLE_SCRIPT" "role-$ROLE"
 run_step "role-$ROLE" bash "$ROLE_SCRIPT"
 
 if [ "$REGISTER" -eq 1 ]; then
-  require_file "$RUNNER_SERVICE" "runner-service-register"
-  run_step runner-service-register bash "$RUNNER_SERVICE" register "$ROLE" "$LABELS"
-  run_step runner-service-install install_service_step "$RUNNER_SERVICE" "$ROLE"
+	require_file "$RUNNER_SERVICE" "runner-service-register"
+	run_step runner-service-register bash "$RUNNER_SERVICE" register "$ROLE" "$LABELS"
+	run_step runner-service-install install_service_step "$RUNNER_SERVICE" "$ROLE"
 else
-  skip_step runner-service-register "no --register"
-  skip_step runner-service-install "no --register"
+	skip_step runner-service-register "no --register"
+	skip_step runner-service-install "no --register"
 fi
 
 # ---------------------------------------------------------------------------
@@ -222,15 +222,15 @@ readonly VERIFY_CONTRACT="$SCRIPT_DIR/verify-contract.sh"
 readonly CHECK_PROVISIONING="$SCRIPT_DIR/check-provisioning.py"
 
 if [ -f "$VERIFY_CONTRACT" ]; then
-  run_step verify-contract python3 "$VERIFY_CONTRACT" "$ROLE"
+	run_step verify-contract python3 "$VERIFY_CONTRACT" "$ROLE"
 else
-  skip_step verify-contract "script not present: $VERIFY_CONTRACT"
+	skip_step verify-contract "script not present: $VERIFY_CONTRACT"
 fi
 
 if [ -f "$CHECK_PROVISIONING" ]; then
-  run_step check-provisioning python3 "$CHECK_PROVISIONING"
+	run_step check-provisioning python3 "$CHECK_PROVISIONING"
 else
-  skip_step check-provisioning "script not present: $CHECK_PROVISIONING"
+	skip_step check-provisioning "script not present: $CHECK_PROVISIONING"
 fi
 
 printf '[setup] OK: role %s provisioned\n' "$ROLE"

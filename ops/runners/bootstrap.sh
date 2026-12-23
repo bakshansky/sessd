@@ -25,8 +25,8 @@ APT_DEPS=(curl jq git ca-certificates podman)
 log() { printf '[bootstrap] %s\n' "$*"; }
 
 if [[ "$(id -u)" -ne 0 ]]; then
-  echo "ERROR: this bootstrap must run as root (sudo bash ops/runners/bootstrap.sh)" >&2
-  exit 1
+	echo "ERROR: this bootstrap must run as root (sudo bash ops/runners/bootstrap.sh)" >&2
+	exit 1
 fi
 
 log "installing base packages: ${APT_DEPS[*]}"
@@ -36,7 +36,7 @@ apt-get install -y --no-install-recommends "${APT_DEPS[@]}"
 
 log "ensuring dedicated unprivileged runner user '${RUNNER_USER}'"
 if ! id -u "${RUNNER_USER}" >/dev/null 2>&1; then
-  useradd --create-home --shell /bin/bash --user-group "${RUNNER_USER}"
+	useradd --create-home --shell /bin/bash --user-group "${RUNNER_USER}"
 fi
 # Deliberately NO blanket sudo for 'git'. Least privilege: the only permitted
 # passwordless command is provisioned per role (systemd-vm sudoers wrapper).
@@ -68,7 +68,7 @@ sysctl -p "${SYSCTL_CONF}" >/dev/null
 # (full command sequence is in ops/runners/README.md)
 # ---------------------------------------------------------------------------
 if [[ -n "${RUNNER_TOKEN:-}" ]]; then
-  log "NOTE: RUNNER_TOKEN is set; this bootstrap does not consume it."
+	log "NOTE: RUNNER_TOKEN is set; this bootstrap does not consume it."
 fi
 log "SKIP registration: register manually as described in ops/runners/README.md."
 

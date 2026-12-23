@@ -15,21 +15,21 @@ set -euo pipefail
 # Prints a JSON report on stdout; exit 0 = all checks passed, exit 1 = discrepancy.
 
 usage() {
-  sed -n '1,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+	sed -n '1,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 if [[ $# -lt 1 || "$1" == "-h" || "$1" == "--help" ]]; then
-  usage
-  exit 1
+	usage
+	exit 1
 fi
 
 ROLE="$1"; shift
 case "$ROLE" in
-  sessd-heavy|trusted-only|systemd-vm) ;;
-  *)
-    echo "ERROR: unknown role '$ROLE' (expected sessd-heavy|trusted-only|systemd-vm)" >&2
-    exit 1
-    ;;
+	sessd-heavy|trusted-only|systemd-vm) ;;
+	*)
+		echo "ERROR: unknown role '$ROLE' (expected sessd-heavy|trusted-only|systemd-vm)" >&2
+		exit 1
+		;;
 esac
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -37,12 +37,12 @@ ROOT=""
 WORKFLOWS_DIR=""
 YAML_CHECK=0
 while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --root) ROOT="$2"; shift 2 ;;
-    --workflows-dir) WORKFLOWS_DIR="$2"; shift 2 ;;
-    --yaml-check) YAML_CHECK=1; shift ;;
-    *) echo "ERROR: unknown argument '$1'" >&2; exit 1 ;;
-  esac
+	case "$1" in
+		--root) ROOT="$2"; shift 2 ;;
+		--workflows-dir) WORKFLOWS_DIR="$2"; shift 2 ;;
+		--yaml-check) YAML_CHECK=1; shift ;;
+		*) echo "ERROR: unknown argument '$1'" >&2; exit 1 ;;
+	esac
 done
 export ROLE SCRIPT_DIR ROOT WORKFLOWS_DIR YAML_CHECK
 

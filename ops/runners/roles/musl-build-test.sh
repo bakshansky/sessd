@@ -17,13 +17,13 @@ readonly ENTRYPOINT="$SESSD_ROOT_DIR/musl-build-test-entrypoint.sh"
 readonly REPO_ROOT="${REPO_ROOT:-/opt/actions-runner/_work}"
 
 if [ "$(id -u)" -ne 0 ]; then
-  printf '[musl-build-test] ERROR: must run as root\n' >&2
-  exit 2
+	printf '[musl-build-test] ERROR: must run as root\n' >&2
+	exit 2
 fi
 
 if [ "$#" -ne 2 ]; then
-  printf 'usage: %s CHECKOUT_DIR OUT_DIR\n' "$0" >&2
-  exit 2
+	printf 'usage: %s CHECKOUT_DIR OUT_DIR\n' "$0" >&2
+	exit 2
 fi
 
 checkout="$1"
@@ -33,18 +33,18 @@ out_dir="$2"
 # hardlink or group/world-writable component can redirect the root copy.
 checkout="$(realpath -e -- "$checkout")"
 if [ "${checkout#"$REPO_ROOT"/}" = "$checkout" ]; then
-  printf '[musl-build-test] ERROR: checkout escapes %s: %s\n' "$REPO_ROOT" "$checkout" >&2
-  exit 2
+	printf '[musl-build-test] ERROR: checkout escapes %s: %s\n' "$REPO_ROOT" "$checkout" >&2
+	exit 2
 fi
 if [ -L "$checkout" ]; then
-  printf '[musl-build-test] ERROR: symlinked checkout: %s\n' "$checkout" >&2
-  exit 2
+	printf '[musl-build-test] ERROR: symlinked checkout: %s\n' "$checkout" >&2
+	exit 2
 fi
 for component in "$STAGING_ROOT" "$out_dir"; do
-  if [ -L "$component" ]; then
-    printf '[musl-build-test] ERROR: symlinked path: %s\n' "$component" >&2
-    exit 2
-  fi
+	if [ -L "$component" ]; then
+		printf '[musl-build-test] ERROR: symlinked path: %s\n' "$component" >&2
+		exit 2
+	fi
 done
 out_dir="$(realpath -e -- "$out_dir")"
 
@@ -64,43 +64,43 @@ chmod 0700 "$stage" "$stage/out"
 chmod 0755 "$stage/src"
 
 tar -C "$checkout" \
-  --exclude=.git --exclude='build*' --exclude='__pycache__' \
-  -cf - . \
-  | tar -C "$stage/src" --no-dereference --no-same-owner --no-same-permissions -xf -
+	--exclude=.git --exclude='build*' --exclude='__pycache__' \
+	-cf - . \
+	| tar -C "$stage/src" --no-dereference --no-same-owner --no-same-permissions -xf -
 
 # Verify the snapshot is root-owned, link-free and mode-clean before mounting.
 if [ -n "$(find "$stage" -type l -print -quit)" ] \
-   || [ -n "$(find "$stage" ! -uid 0 -o ! -gid 0 -print -quit)" ] \
-   || [ -n "$(find "$stage" -perm /022 -print -quit)" ] \
-   || [ -n "$(find "$stage" -type f -links +1 -print -quit)" ] \
-   || [ -e "$stage/src/.git" ]; then
-  printf '[musl-build-test] ERROR: unsafe staged snapshot\n' >&2
-  exit 2
+	|| [ -n "$(find "$stage" ! -uid 0 -o ! -gid 0 -print -quit)" ] \
+	|| [ -n "$(find "$stage" -perm /022 -print -quit)" ] \
+	|| [ -n "$(find "$stage" -type f -links +1 -print -quit)" ] \
+	|| [ -e "$stage/src/.git" ]; then
+	printf '[musl-build-test] ERROR: unsafe staged snapshot\n' >&2
+	exit 2
 fi
 find "$stage/src" -type d -exec chmod 0755 {} +
 find "$stage/src" -type f -exec chmod 0644 {} +
 
 # The entrypoint is root-owned, fixed at provisioning time, never from git.
 [ -f "$ENTRYPOINT" ] && [ ! -L "$ENTRYPOINT" ] && [ -x "$ENTRYPOINT" ] \
-  || { printf '[musl-build-test] ERROR: entrypoint missing: %s\n' "$ENTRYPOINT" >&2; exit 2; }
+	|| { printf '[musl-build-test] ERROR: entrypoint missing: %s\n' "$ENTRYPOINT" >&2; exit 2; }
 
 rc=0
 podman run --rm \
-  --cap-drop=ALL \
-  --security-opt=no-new-privileges \
-  --tmpfs /tmp:rw,nosuid,size=2g \
-  -v "$stage/src:/src:ro" \
-  -v "$stage/out:/out:rw" \
-  -v "$ENTRYPOINT:/usr/local/bin/sessd-musl-build.sh:ro" \
-  --entrypoint /usr/local/bin/sessd-musl-build.sh \
-  alpine:3.22 \
-  || rc=$?
+	--cap-drop=ALL \
+	--security-opt=no-new-privileges \
+	--tmpfs /tmp:rw,nosuid,size=2g \
+	-v "$stage/src:/src:ro" \
+	-v "$stage/out:/out:rw" \
+	-v "$ENTRYPOINT:/usr/local/bin/sessd-musl-build.sh:ro" \
+	--entrypoint /usr/local/bin/sessd-musl-build.sh \
+	alpine:3.22 \
+	|| rc=$?
 
 # Copy the Meson logs out for the anti-SKIP gate and artifact upload.
 for log in testlog.json testlog.txt; do
-  if [ -f "$stage/out/$log" ]; then
-    cat "$stage/out/$log" > "$out_dir/$log"
-  fi
+	if [ -f "$stage/out/$log" ]; then
+		cat "$stage/out/$log" > "$out_dir/$log"
+	fi
 done
 
 exit "$rc"

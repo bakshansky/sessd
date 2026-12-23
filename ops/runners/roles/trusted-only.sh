@@ -48,11 +48,11 @@ log "running as uid 0"
 # libcap2-bin (capsh). Last line: real PAM services (sshd, login, cron, su)
 # and helpers (sshpass, expect) exercised by pam_rootful.sh.
 APT_PACKAGES=(
-  build-essential meson ninja-build python3 pkg-config
-  libsqlite3-dev libjansson-dev libaudit-dev libsystemd-dev
-  libpam0g-dev libpam-modules libpam-runtime
-  iproute2 util-linux libcap2-bin strace
-  openssh-server sshpass expect cron login passwd
+	build-essential meson ninja-build python3 pkg-config
+	libsqlite3-dev libjansson-dev libaudit-dev libsystemd-dev
+	libpam0g-dev libpam-modules libpam-runtime
+	iproute2 util-linux libcap2-bin strace
+	openssh-server sshpass expect cron login passwd
 )
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
@@ -64,10 +64,10 @@ log "installed packages: ${APT_PACKAGES[*]}"
 # All four trusted-only jobs declare needs_root=true, needs_systemd=false and
 # sudoers_wrapper="" in runner-meta.json: the job process runs as uid 0.
 if ! id "$RUNNER_USER" >/dev/null 2>&1; then
-  useradd -m -s /bin/bash "$RUNNER_USER"
-  log "created runner user $RUNNER_USER"
+	useradd -m -s /bin/bash "$RUNNER_USER"
+	log "created runner user $RUNNER_USER"
 else
-  log "runner user $RUNNER_USER already present"
+	log "runner user $RUNNER_USER already present"
 fi
 
 # Two supported ways to run the service -- pick exactly ONE:
@@ -99,23 +99,23 @@ log "privilege model: runner runs as root (option A); no sudoers rule added"
 [ -d "$PAM_DIR" ] || die "$PAM_DIR is missing (PAM runtime not installed?)"
 chmod u+w "$PAM_DIR"
 if ! id "$TEST_USER" >/dev/null 2>&1; then
-  useradd -m -s /bin/bash "$TEST_USER"
-  log "created test user $TEST_USER"
+	useradd -m -s /bin/bash "$TEST_USER"
+	log "created test user $TEST_USER"
 else
-  log "test user $TEST_USER already present"
+	log "test user $TEST_USER already present"
 fi
 if [ -f "$PAM_SU" ] && [ ! -f "$PAM_SU_BACKUP" ]; then
-  cp -a "$PAM_SU" "$PAM_SU_BACKUP"
-  log "backed up $PAM_SU -> $PAM_SU_BACKUP"
+	cp -a "$PAM_SU" "$PAM_SU_BACKUP"
+	log "backed up $PAM_SU -> $PAM_SU_BACKUP"
 elif [ -f "$PAM_SU_BACKUP" ]; then
-  log "existing su backup kept: $PAM_SU_BACKUP"
+	log "existing su backup kept: $PAM_SU_BACKUP"
 else
-  warn "$PAM_SU does not exist; pam-rootful will need it installed"
+	warn "$PAM_SU does not exist; pam-rootful will need it installed"
 fi
 
 PAM_READY=false
 if [ -d "$PAM_DIR" ] && [ -f "$PAM_SU_BACKUP" ] && id "$TEST_USER" >/dev/null 2>&1; then
-  PAM_READY=true
+	PAM_READY=true
 fi
 
 # --- 4. CAP_NET_ADMIN -----------------------------------------------------
@@ -124,16 +124,16 @@ fi
 # "cap_net_admin"; grep case-insensitively so both print styles are accepted.
 CAP_NET_ADMIN=false
 if command -v capsh >/dev/null 2>&1; then
-  CAP_OUTPUT=$(capsh --print 2>/dev/null || true)
-  # here-string avoids SIGPIPE under pipefail when grep -q exits early.
-  if grep -qi 'cap_net_admin' <<<"$CAP_OUTPUT"; then
-    CAP_NET_ADMIN=true
-    log "capsh reports cap_net_admin present"
-  else
-    warn "cap_net_admin not visible to capsh; netlink test will SKIP/fail"
-  fi
+	CAP_OUTPUT=$(capsh --print 2>/dev/null || true)
+	# here-string avoids SIGPIPE under pipefail when grep -q exits early.
+	if grep -qi 'cap_net_admin' <<<"$CAP_OUTPUT"; then
+		CAP_NET_ADMIN=true
+		log "capsh reports cap_net_admin present"
+	else
+		warn "cap_net_admin not visible to capsh; netlink test will SKIP/fail"
+	fi
 else
-  warn "capsh not available (libcap2-bin should provide it); CAP_NET_ADMIN unverified"
+	warn "capsh not available (libcap2-bin should provide it); CAP_NET_ADMIN unverified"
 fi
 
 # --- 5. registration --------------------------------------------------------
@@ -143,22 +143,22 @@ fi
 # here. For option (A) above, install/start the service as root; for option (B)
 # configure the single sudoers helper instead.
 if [ -n "${RUNNER_TOKEN:-}" ]; then
-  log "RUNNER_TOKEN is set; register the runner manually"
-  log "  labels: $RUNNER_LABELS"
-  log "  environment: $RUNNER_ENV"
-  # Example for an actions runner installed under root:
-  #   ./config.sh --url "$RUNNER_URL" --token "$RUNNER_TOKEN" \
-  #     --name "$RUNNER_NAME" --labels "$RUNNER_LABELS" \
-  #     --work "$RUNNER_WORKDIR" --unattended --replace
-  #   ./svc.sh install root && ./svc.sh start
+	log "RUNNER_TOKEN is set; register the runner manually"
+	log "  labels: $RUNNER_LABELS"
+	log "  environment: $RUNNER_ENV"
+	# Example for an actions runner installed under root:
+	#   ./config.sh --url "$RUNNER_URL" --token "$RUNNER_TOKEN" \
+	#     --name "$RUNNER_NAME" --labels "$RUNNER_LABELS" \
+	#     --work "$RUNNER_WORKDIR" --unattended --replace
+	#   ./svc.sh install root && ./svc.sh start
 else
-  log "RUNNER_TOKEN not set: registration skipped"
+	log "RUNNER_TOKEN not set: registration skipped"
 fi
 
 # --- 6. readiness -----------------------------------------------------------
 OK=false
 if [ "$UID0" = true ] && [ "$CAP_NET_ADMIN" = true ] && [ "$PAM_READY" = true ]; then
-  OK=true
+	OK=true
 fi
 mkdir -p "$(dirname "$READY_JSON")"
 ROLE="$ROLE" UID0="$UID0" CAP_NET_ADMIN="$CAP_NET_ADMIN" \
@@ -184,6 +184,6 @@ PY
 log "wrote $READY_JSON"
 
 if [ "$OK" != true ]; then
-  die "trusted-only role is not ready; see $READY_JSON (uid0=$UID0 cap_net_admin=$CAP_NET_ADMIN pam_ready=$PAM_READY)"
+	die "trusted-only role is not ready; see $READY_JSON (uid0=$UID0 cap_net_admin=$CAP_NET_ADMIN pam_ready=$PAM_READY)"
 fi
 log "trusted-only role ready"
