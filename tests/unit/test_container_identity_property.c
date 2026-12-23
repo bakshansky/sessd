@@ -19,9 +19,8 @@
  *     pid == 0 and pid_start_ticks == 0".
  *   - fixed vectors pin the parser's current decision for polluted prefixes
  *     and case handling.
- *   - two contract tests encode the documented contract (innermost valid ID
- *     wins, no garbage lookahead, lxc.payload names validated) and therefore
- *     expose parser defects.
+ *   - three contract tests encode the documented contract (innermost valid ID
+ *     wins, no garbage lookahead, lxc.payload names validated).
  */
 
 #include "harness.h"
@@ -151,8 +150,7 @@ enum template_kind {
 	TPL_NESTED_LIBPOD,
 	TPL_NESTED_CRID_DOCKER,
 	TPL_NESTED_LXC_PAYLOAD,
-	/* The next two exercise the documented contract, where the current
-	 * parser disagrees: they are contract-only. */
+	/* The next two exercise the documented contract. */
 	TPL_LIBPOD_GARBAGE_TAIL,
 	TPL_LXC_PAYLOAD_CTRL,
 	/* Polluted prefixes: pin whatever the parser decides. */
@@ -643,8 +641,7 @@ test_characterization_mountinfo(void)
 }
 
 /* Contract tests. These encode the documented contract from the public header
- * ("innermost match wins") and reject invalid IDs. On the current code they
- * FAIL, exposing the parser defect. */
+ * ("innermost match wins") and reject invalid IDs. */
 
 static int
 test_contract_innermost_wins(void)
@@ -779,11 +776,13 @@ test_negative_control_mutant_detected(void)
 	ASSERT_EQ_INT(sessd_pam_parse_cgroup(input, parser_out, sizeof(parser_out)), 0);
 	last_segment_mutant(input, mutant_out, sizeof(mutant_out));
 
-	/* The expected result is the 64-hex ID, not the garbage tail. */
+	/* The expected result is the 64-hex ID, not the garbage tail. The
+	 * mutant must be caught as wrong and the parser must agree with the
+	 * contract. */
 	ASSERT_TRUE(strcmp(mutant_out, "garbage") == 0);
 	ASSERT_TRUE(oracle_expects(input, HEX_A, mutant_out) != 0);
-	ASSERT_TRUE(oracle_expects(input, HEX_A, parser_out) != 0);
-	ASSERT_TRUE(strcmp(parser_out, mutant_out) == 0);
+	ASSERT_TRUE(oracle_expects(input, HEX_A, parser_out) == 0);
+	ASSERT_TRUE(strcmp(parser_out, HEX_A) == 0);
 	return 0;
 }
 

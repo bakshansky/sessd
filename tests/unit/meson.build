@@ -332,7 +332,7 @@ test_container_identity_property = executable(
 	link_with: sessd_core,
 	dependencies: audit_link_deps,
 )
-test('container-identity-property', test_container_identity_property, suite: 'unit', should_fail: true)
+test('container-identity-property', test_container_identity_property, suite: 'unit')
 
 test_cleanup_property = executable(
 	'test-cleanup-property',

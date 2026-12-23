@@ -62,6 +62,21 @@ has_scope_suffix(const char *segment, size_t length)
 	       memcmp(segment + length - suffix_length, suffix, suffix_length) == 0;
 }
 
+static bool
+segment_is_printable_name(const char *name, size_t length)
+{
+	for (size_t index = 0; index < length; ++index) {
+		unsigned char value = (unsigned char)name[index];
+
+		/* Reject C0/DEL controls and non-ASCII bytes: container identifiers
+		 * must be printable ASCII, not ANSI escapes or arbitrary binary. */
+		if (value < 0x20U || value >= 0x7fU) {
+			return false;
+		}
+	}
+	return true;
+}
+
 static void
 candidate_set(struct id_candidate *candidate, const char *data, size_t length, size_t out_size)
 {
@@ -109,7 +124,8 @@ consider_segment(const char *segment, size_t length, struct id_candidate *candid
 	consider_scope_prefix(segment, length, "cri-containerd-", 15U, true, candidate, out_size);
 	/* systemd-nspawn names are not hex IDs, so this one skips the hex check. */
 	consider_scope_prefix(segment, length, "machine-", 8U, false, candidate, out_size);
-	if (length > lxc_payload_length && memcmp(segment, lxc_payload, lxc_payload_length) == 0) {
+	if (length > lxc_payload_length && memcmp(segment, lxc_payload, lxc_payload_length) == 0 &&
+	    segment_is_printable_name(segment + lxc_payload_length, length - lxc_payload_length)) {
 		candidate_set(candidate, segment + lxc_payload_length, length - lxc_payload_length,
 		              out_size);
 	}
@@ -157,14 +173,19 @@ scan_cgroup_path(const char *path, const char *end, struct id_candidate *candida
 			const char *lookahead = cursor;
 			const char *next = NULL;
 			size_t      next_length = 0;
+			bool        is_docker = segment_equals(segment, length, "docker");
 
-			/* A bare "docker" cgroup segment can be followed by a control
-			 * group name that is not an ID, so for Docker we only take the
-			 * next segment when it looks like a real 64-hex container ID.
-			 * libpod/lxc do not need this guard. */
+			/* A bare "docker" segment can be followed by a non-ID control
+			 * group name; a libpod/lxc segment can carry a printable name,
+			 * but only when no candidate has been established yet. A valid
+			 * 64-hex ID must never be clobbered by lookahead junk. */
+			bool has_hex_id = candidate->data != NULL &&
+			                  segment_is_hex_id(candidate->data, candidate->length);
+
 			if (next_segment(&lookahead, end, &next, &next_length) &&
-			    (!segment_equals(segment, length, "docker") ||
-			     segment_is_hex_id(next, next_length))) {
+			    (segment_is_hex_id(next, next_length) ||
+			     (!has_hex_id && candidate->data == NULL && !is_docker &&
+			      segment_is_printable_name(next, next_length)))) {
 				candidate_set(candidate, next, next_length, out_size);
 			}
 		}
