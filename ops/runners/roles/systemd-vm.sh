@@ -65,9 +65,17 @@ readonly QCOW2_IMAGE="$QCOW2_DIR/debian-13-genericcloud-arm64.qcow2"
 # actions.runner.* pattern.
 readonly RUNNER_SERVICE="${RUNNER_SERVICE:-actions.runner.sessd}"
 
-# The 12 distro base images pre-pulled by distro.yml pre-pull-images via
+# The distro base images pre-pulled by distro.yml pre-pull-images via
 # `sudo podman pull` (3 retries) into root's podman store /var/lib/containers.
-# Keep in sync with .github/workflows/distro.yml (pre-pull-images, IMAGE list).
+# Keep in sync with .github/workflows/distro.yml (pre-pull-images, IMAGE list),
+# .github/workflows/RUNNER-REQUIREMENTS.json (images, sudoers_rules) and
+# distro-manifest.json (digests once infra publishes them).
+#
+# Digest-pin contract: each entry is either a mutable tag REFERENCE (kept until
+# infra issues the digests) or REFERENCE@sha256:<64 lowercase hex>. A digest
+# entry pins the exact manifest regardless of what the tag moves to. Use
+# tools/dev/check_podman_digests.py to emit pinned entries from a provisioned
+# VM (`podman inspect --format '{{.Digest}}'`) and to check all three sources.
 readonly PODMAN_IMAGES=(
 	debian:13
 	debian:12
@@ -85,9 +93,12 @@ readonly PODMAN_IMAGES=(
 
 # sudoers regex for `sudo podman pull IMAGE`: restrict the argument to the
 # exact images above (and never oci-archive:/docker-archive: transport prefixes
-# or a wildcard `pull *`). Quote a literal colon, write dots as [.] and escape
-# regex metacharacters: sudoers does not accept an unescaped ':' inside a
-# C-quoted regex argument, while [.] is valid in both sudoers and POSIX ERE.
+# or a wildcard `pull *`). Escape every sudoers/POSIX ERE metacharacter, and
+# escape ':' as '\:' because sudoers does not accept an unescaped ':' inside a
+# C-quoted regex argument. In particular '@sha256:' in a digest-pinned entry
+# becomes '@sha256\:'; the 64 hex digits are ASCII [0-9a-f] and need no
+# escaping. '+' '*' '?' '(' ')' '^' '$' '|' '\' are escaped too, so a digest
+# entry cannot be broadened into a regex wildcard at any character position.
 podman_images_regex() {
 	local image out='' ch
 	for image in "${PODMAN_IMAGES[@]}"; do
@@ -543,9 +554,10 @@ WRAPPER_EOF
 # ---------------------------------------------------------------------------
 # 7. sudoers. The manifest rule goes verbatim into /etc/sudoers.d/sessd-runner.
 #    A separate, tightly scoped drop-in lets pre-pull-images run `sudo podman
-#    pull` into root's store, restricted by argv regex to the exact 12 images in
+#    pull` into root's store, restricted by argv regex to the exact images in
 #    PODMAN_IMAGES (RUNNER-REQUIREMENTS.json note). Both are validated with
-#    `visudo -cf` before being kept.
+#    `visudo -cf` before being kept. Entries may be tags or @sha256: digest
+#    pins; podman_images_regex() escapes both forms identically.
 # ---------------------------------------------------------------------------
 install_sudoers() {
 	local podman_bin pull_rule
@@ -576,8 +588,8 @@ EOF
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # systemd-vm: distro.yml pre-pull-images runs 'sudo podman pull' into root's
 # container store /var/lib/containers. Pinned binary path and argv regex over
-# the exact 12 distro images; oci-archive:, docker-archive: and 'pull *' are
-# rejected.
+# the exact distro images (tag or @sha256: digest pin); oci-archive:,
+# docker-archive: and 'pull *' are rejected.
 ${pull_rule}
 EOF
 	chown root:root "$PODMAN_SUDOERS_FILE"
@@ -590,7 +602,7 @@ EOF
 	log "podman pull rule: ${pull_rule}"
 }
 
-# Emit the exact sudoers argv regex for the 12 podman images (used by checks
+# Emit the exact sudoers argv regex for the podman images (used by checks
 # that verify the repo matches the provisioned drop-in).
 podman-pull-regex() {
 	podman_images_regex
@@ -617,7 +629,7 @@ prepare_shared_state() {
 }
 
 # ---------------------------------------------------------------------------
-# 9. Pull the 12 distro images into root's podman store (3 retries, matching
+# 9. Pull the distro images into root's podman store (3 retries, matching
 #    pre-pull-images). Then document the two special images that are NOT in
 #    that pull list: gentoo/stage3:systemd (booted by --gentoo) and the aarch64
 #    qcow2 guest image (a qemu-system-aarch64 disk, not a podman image).
@@ -642,7 +654,7 @@ pull_images() {
 		done
 	done
 
-	log "special image: gentoo/stage3:systemd is booted additionally by --gentoo (pulled:false in manifest; not in the 12-image list)"
+	log "special image: gentoo/stage3:systemd is booted additionally by --gentoo (pulled:false in manifest; not in the pull list)"
 	mkdir -p "$QCOW2_DIR"
 	chmod 0755 "$QCOW2_DIR"
 	if [ -f "$QCOW2_IMAGE" ]; then
@@ -701,9 +713,17 @@ EOF
 # ---------------------------------------------------------------------------
 emit_ready_json() {
 	mkdir -p "$(dirname -- "$READY_JSON")"
-	local binfmt_method images_ok
+	local binfmt_method images_ok digest_pin
 	binfmt_method="$(cat /etc/sessd-binfmt-method 2>/dev/null || printf 'unknown')"
 	images_ok="$(cat /etc/sessd-images-pull-ok 2>/dev/null || printf '0')"
+	digest_pin=false
+	for image in "${PODMAN_IMAGES[@]}"; do
+		case "$image" in
+			*@sha256:[0-9a-f]*) ;;
+			*) digest_pin=false; break ;;
+		esac
+		digest_pin=true
+	done
 
   cat > "$READY_JSON" <<EOF
 {
@@ -722,6 +742,7 @@ emit_ready_json() {
   "sudoers_stage_constructor_rule": "${STAGE_CONSTRUCTOR_RULE}",
   "sudoers_podman_pull_rule": "${RUNNER_USER} ALL=(root) NOPASSWD: ${podman_bin} pull \"^($(podman_images_regex))$\"",
   "sudoers_podman_pull_images": ["${PODMAN_IMAGES[0]}", "${PODMAN_IMAGES[1]}", "${PODMAN_IMAGES[2]}", "${PODMAN_IMAGES[3]}", "${PODMAN_IMAGES[4]}", "${PODMAN_IMAGES[5]}", "${PODMAN_IMAGES[6]}", "${PODMAN_IMAGES[7]}", "${PODMAN_IMAGES[8]}", "${PODMAN_IMAGES[9]}", "${PODMAN_IMAGES[10]}", "${PODMAN_IMAGES[11]}"],
+  "podman_images_digest_pin": ${digest_pin},
   "argv_validated": true,
   "argv_validation": {
     "mode_whitelist": true,
@@ -749,7 +770,7 @@ emit_ready_json() {
   "provision_packages": ["qemu-system-aarch64", "qemu-user-static", "virtiofsd", "pahole", "gcc-aarch64-linux-gnu", "binfmt-support", "podman"],
   "podman_store": "/var/lib/containers",
   "images": {
-    "podman_pulled": ["debian:13", "debian:12", "ubuntu:24.04", "ubuntu:22.04", "fedora:42", "rockylinux:10", "opensuse/tumbleweed", "archlinux:base-devel", "alpine:3.22", "ghcr.io/void-linux/void-glibc", "gentoo/stage3", "docker.io/vbatts/slackware:15.0"],
+    "podman_pulled": ["${PODMAN_IMAGES[0]}", "${PODMAN_IMAGES[1]}", "${PODMAN_IMAGES[2]}", "${PODMAN_IMAGES[3]}", "${PODMAN_IMAGES[4]}", "${PODMAN_IMAGES[5]}", "${PODMAN_IMAGES[6]}", "${PODMAN_IMAGES[7]}", "${PODMAN_IMAGES[8]}", "${PODMAN_IMAGES[9]}", "${PODMAN_IMAGES[10]}", "${PODMAN_IMAGES[11]}"],
     "pull_ok": ${images_ok},
     "gentoo_systemd": {"image": "gentoo/stage3:systemd", "pulled": false, "booted_by": "--gentoo"},
     "aarch64_qcow2": {"path": "${QCOW2_IMAGE}", "kind": "qemu-system-aarch64 guest image (not podman)", "present": $([ -f "$QCOW2_IMAGE" ] && printf 'true' || printf 'false')}

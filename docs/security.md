@@ -227,47 +227,14 @@ of `main` (`meson.build`, `tests/integration/*.sh`, packaging recipes and the
 The `vm` environment has **no required reviewers** and the only required
 branch-protection check is `CI - fast summary` on GitHub-hosted runners. Every
 self-hosted workflow (`ci-slow.yml`, `distro.yml`, `fuzz-nightly.yml`) is manual
-`workflow_dispatch` only, with no `push`, `pull_request`, `schedule` or
-`workflow_call` trigger; the job-level `github.event_name ==
-'workflow_dispatch' && github.ref == 'refs/heads/main'` guard keeps fork PRs
-off the VM. This controls *which ref* and *which human* triggers a run, not
-*which bytes* root executes: a manual dispatch on `main` reaches root on the
-next VM job. A compromised maintainer token or admin bypass therefore defeats
-every daemon control above on that VM, including the capability mask,
-AppArmor/SELinux profile, Varlink authorization and the privacy of `history.db`.
-
-### External-contributor policy
-
-The repository is being opened to external contributors while `main` is
-protected. Today there is one admin/maintainer, so the policy is built to
-scale to additional maintainers without blocking current work:
-
-- [`CODEOWNERS`](../.github/CODEOWNERS) starts with a catch-all
-  `* @bakshansky` rule (plus explicit rules for build, packaging, runner,
-  workflow, source and documentation paths), so no new file can land without
-  an owner.
-- **Required reviewers:** with one maintainer, **Require review from Code
-  Owners** and required approving reviews are not yet enabled (self-review
-  would block the sole admin). When a second maintainer joins, enable
-  **Require review from Code Owners** on `main` and require at least one
-  approving review before merging external PRs.
-- **Manual-only self-hosted dispatch:** `ci-slow.yml`, `distro.yml` and
-  `fuzz-nightly.yml` are `workflow_dispatch` only, with job-level
-  dispatch-on-main guards on every privileged job; no `push`, `schedule`,
-  `pull_request` or `workflow_call` can reach the self-hosted pool. Fork PRs
-  only run the GitHub-hosted gates in `ci.yml` and `docs.yml`.
-- **Blocking policy gate:** `tools/dev/check_ci_policy.py` (in
-  `tools/dev/check.sh --quick` and `ci.yml` `gates`) fails the build if the
-  CODEOWNERS catch-all or explicit rules, the manual-only triggers, the
-  job-level guards, the forbidden privileged argv, or the staging/sudoers
-  invariants from `0c67657` regress.
-- **Residual debt and plan (E2-E5):** required Code Owners reviews and a second
-  maintainer (E2); required reviewers on the `self-hosted`, `trusted-only` and
-  `vm` environments, which currently have none (E3); the unprivileged
-  `systemd-vm` / root-only artifact-runner split described below (E4); and
-  keeping the CI policy gate and `RUNNER-REQUIREMENTS.json` in sync as new
-  surfaces are added (E5). Until E3 and E4 land, a write credential on `main`
-  still reaches UID 0 on the VM and the trust boundary below remains open.
+`workflow_dispatch` only, with no `push`, `pull_request` or `schedule` trigger;
+the job-level `github.event_name == 'workflow_dispatch' && github.ref ==
+'refs/heads/main'` guard keeps fork PRs off the VM. This controls *which ref*
+and *which human* triggers a run, not *which bytes* root executes: a manual
+dispatch on `main` reaches root on the next VM job. A compromised maintainer
+token or admin bypass therefore defeats every daemon control above on that VM,
+including the capability mask, AppArmor/SELinux profile, Varlink authorization
+and the privacy of `history.db`.
 
 ### The sudoers wrapper boundary (post-staging contract)
 
@@ -279,14 +246,27 @@ root boundary to:
 - a single root-owned entrypoint `/usr/local/bin/live-state-systemd.sh` with
   an argv-pinned regex `MODE --staging /opt/sessd/staging/<id>` over 15 modes;
   `env_reset`, `secure_path`, `use_pty`, `root:root 0440` drop-ins, `visudo -cf`;
-- a second pinned rule `sudo podman pull` limited to the exact 12 distro
-  images; `podman run`, `podman exec`, `sh -c`, `bash -c`, `pull *`,
-  `NOPASSWD: ALL` and `SETENV` are forbidden for `git`;
+- a second pinned rule `sudo podman pull` limited by argv regex to the exact
+  distro image references (`REFERENCE@sha256:<64 lowercase hex>` after infra
+  issues the digests; mutable tags until then); `podman run`, `podman exec`,
+  `sh -c`, `bash -c`, `pull *`, `NOPASSWD: ALL` and `SETENV` are forbidden for
+  `git`;
 - root-owned staging under `/opt/sessd/staging` (`0700 root:root`, fresh per
   run), where root verifies ownership, `mode & 022 == 0`, absence of symlinks,
   hardlinks and `.git`, and a SHA-256 receipt before launching anything;
 - root-owned scripts in `/opt/sessd` and root-owned cleanup of
   `/etc/pam.d/su`, `sessdtest` and the staging directory.
+
+The `podman pull` digest-pin contract further removes mutable tag drift from
+the supply chain: `pre-pull-images` pulls `REFERENCE@sha256:<64 hex>` once infra
+publishes the exact digests, so a tag move in a registry cannot change which
+layers land in root's podman store. `podman_images_regex()` escapes `@sha256:`
+as `@sha256\:` (sudoers rejects an unescaped colon in a C-quoted regex
+argument) and every other regex metacharacter, keeping the sudoers argv rule
+exact for the pinned strings. Until infra delivers the digests, the checked-in
+entries remain tags and `tools/dev/check_podman_digests.py check` confirms the
+sources and sudoers regex agree; `emit` produces the pinned entries and regex,
+and `check --require-digests` gates the final handoff.
 
 This closes the root podman invocation (`musl-build-test` no longer runs `sudo podman run ... sh -c`
 with `-v "$PWD"`) and the mechanical escape channels (TOCTOU, symlink/hardlink,

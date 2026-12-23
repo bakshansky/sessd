@@ -25,7 +25,7 @@ concurrency:
 jobs:
   # GitHub-hosted and image-free: the JSON list of every container base image
   # and aarch64 target this workflow uses. The single-capacity systemd VM is
-  # reconciled against the 12 distro entries below by pre-pull-images; keep
+  # reconciled against the distro entries below by pre-pull-images; keep
   # both lists in sync.
   matrix-manifest:
     name: Matrix manifest
@@ -162,10 +162,19 @@ jobs:
           path: distro-manifest.json
           retention-days: 30
 
-  # Reconcile the single-capacity systemd VM with the 12 distro images in the
+  # Reconcile the single-capacity systemd VM with the distro images in the
   # manifest before any package job runs. The package scripts execute as root
   # through the sudoers wrapper, so the pulls must land in root's podman store:
-  # runner provisioning pins `sudo podman pull` to those exact 12 images.
+  # runner provisioning pins `sudo podman pull` to those exact images.
+  #
+  # Digest-pin contract: every line below is either a mutable tag REFERENCE
+  # (until infra publishes the digests) or REFERENCE@sha256:<64 lowercase hex>.
+  # `sudo podman pull "$image"` works unchanged on both forms; podman resolves
+  # the digest from the registry and stores the image under that exact digest,
+  # while the tag is still present for the package scripts. Keep this list,
+  # PODMAN_IMAGES in ops/runners/roles/systemd-vm.sh and `images` plus
+  # `sudoers_rules` in RUNNER-REQUIREMENTS.json in sync; run
+  # `python3 tools/dev/check_podman_digests.py --check` to verify.
   # NOTE: the --gentoo mode additionally boots gentoo/stage3:systemd; add that
   # tag here too if the reconciliation plan tracks it as a separate image.
   pre-pull-images:
@@ -175,7 +184,7 @@ jobs:
     environment: vm
     timeout-minutes: 60
     steps:
-      - name: Pull all 12 distro base images
+      - name: Pull all distro base images
         run: |
           set -u
           images="

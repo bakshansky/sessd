@@ -22,8 +22,7 @@ The workflows under [`.github/workflows/`](../../.github/workflows/) are:
 Only `ci.yml` and `docs.yml` run for fork pull requests. Every workflow that can
 execute repository-controlled code on a self-hosted runner (`ci-slow.yml`,
 `distro.yml`, `fuzz-nightly.yml`) has **only** a `workflow_dispatch` trigger:
-no `push`, no `schedule`, no `pull_request`, no `workflow_call`. Every
-privileged job carries a
+no `push`, no `schedule`, no `pull_request`. Every privileged job carries a
 job-level `github.event_name == 'workflow_dispatch' && github.ref ==
 'refs/heads/main'` guard as defense in depth. There are no cron triggers and
 no automatic self-hosted runs; an admin dispatches each run manually.
@@ -60,7 +59,9 @@ Notes on the table:
   `distro-manifest.json`, whose entries are the images and host targets listed
   in the [manifest](../../.github/workflows/distro.yml); `pre-pull-images` pulls
   the container images into root's store. The exact entry count is read from
-  that JSON, not restated here.
+  that JSON, not restated here. Each container image entry is a mutable tag
+  until infra supplies the digest, then `REFERENCE@sha256:<64 hex>` (see
+  [Digest-pin contract](#digest-pin-contract-for-container-base-images)).
 - `fuzz-nightly.yml` requests `actions: read` in addition to `contents: read`
   so `gh run list` / `gh run download` can restore the previous corpus.
   `release.yml` alone requests `contents: write` for `gh release create`; it
@@ -79,7 +80,7 @@ Three self-hosted roles are used. All are Linux x64 and enrolled with labels
 | :--- | :--- | :--- |
 | `sessd-heavy` | Unprivileged self-hosted host with the full build toolchain (Meson, Ninja, GCC, Clang, `clang-tidy`, `gcovr`, Valgrind, Doxygen). The fuzz-smoke job additionally requires Clang + libFuzzer + the ASan runtime preinstalled in the image. The 8h fuzz job may install Clang only if root or passwordless `sudo -n` is available. | `audit-enabled`, `sanitizers`, `tsan`, `valgrind`, `coverage`, `fuzz-smoke`, `docs` (slow), and the `fuzz-nightly` targets from the matrix |
 | `trusted-only` | Rootful container with host PID/network and `CAP_NET_ADMIN`, **without** systemd PID 1. Emits `needs_root=true`, `needs_systemd=false`, `sudoers_wrapper=""` in `runner-meta.json`. | `rootful`, `pam-rootful`, `performance` and `pam-latency` |
-| `systemd-vm` | Private, single-capacity systemd VM with PID 1, logind, machinectl, podman images, aarch64 cross toolchain and narrow passwordless-sudo rules (wrapper plus exact 12-image `podman pull`): Emits `needs_root=true`, `needs_systemd=true`, `sudoers_wrapper=/usr/local/bin/live-state-systemd.sh` in `runner-meta.json`. Serialized through the shared `sessd-vm` concurrency group. | `live-systemd-vm`, `sandbox-mac`, `containerized-sessd`, `pre-pull-images`, and the whole `distro.yml` package/aarch64/musl matrix |
+| `systemd-vm` | Private, single-capacity systemd VM with PID 1, logind, machinectl, podman images, aarch64 cross toolchain and narrow passwordless-sudo rules (wrapper plus exact `podman pull` argv regex): Emits `needs_root=true`, `needs_systemd=true`, `sudoers_wrapper=/usr/local/bin/live-state-systemd.sh` in `runner-meta.json`. Serialized through the shared `sessd-vm` concurrency group. | `live-systemd-vm`, `sandbox-mac`, `containerized-sessd`, `pre-pull-images`, and the whole `distro.yml` package/aarch64/musl matrix |
 
 The authoritative JSON form of this table is
 [`RUNNER-REQUIREMENTS.json`](../../.github/workflows/RUNNER-REQUIREMENTS.json)
@@ -129,16 +130,53 @@ On `systemd-vm`, the git user has only two passwordless-sudo command patterns:
 
 ```
 /usr/local/bin/live-state-systemd.sh ...
-/usr/bin/podman pull "^(<exact 12 distro images>)$"
+/usr/bin/podman pull "^(<exact distro image references>)$"
 ```
 
-The second rule is argv-pinned to the exact 12 distro images pulled by
+The second rule is argv-pinned to the exact distro images pulled by
 `distro.yml` `pre-pull-images`; `oci-archive:`, `docker-archive:`, `pull *`,
 `podman run`, `podman exec`, `SETENV` and `NOPASSWD: ALL` are forbidden.
 For the full rule see `sudoers_rules` in
 [`RUNNER-REQUIREMENTS.json`](../../.github/workflows/RUNNER-REQUIREMENTS.json).
 Root-owned cleanup of `sessd.service` and `sessdtest` runs inside the wrapper;
 the git user has no direct `sudo systemctl` or `sudo userdel` permission.
+
+### Digest-pin contract for container base images
+
+The distro base images are pinned by manifest digest (`REFERENCE@sha256:<64
+lowercase hex>`), not by mutable tags. **The exact digests are supplied by
+infra and are not in this tree yet**: until that handoff, the entries in
+`PODMAN_IMAGES` (`ops/runners/roles/systemd-vm.sh`), the `pre-pull-images`
+heredoc and `matrix-manifest` in `distro.yml`, and `images` in
+[`RUNNER-REQUIREMENTS.json`](../../.github/workflows/RUNNER-REQUIREMENTS.json)
+remain tag references. `pre-pull-images` needs no code change when the entries
+switch: `sudo podman pull "$image"` accepts either form and resolves the digest
+from the registry while keeping the tag in root's store for the package scripts.
+
+`podman_images_regex()` in `ops/runners/roles/systemd-vm.sh` escapes every
+`:` as `\:` (including the `@sha256:` separator, which sudoers rejects
+unescaped inside a C-quoted regex argument) and escapes dots as `[.]` plus the
+other POSIX ERE metacharacters; the 64 hex digits are literal `[0-9a-f]`. The
+generated sudoers rule therefore accepts only the exact pinned strings and
+rejects wildcard or transport-prefix argv. Use `tools/dev/check_podman_digests.py`
+for the handoff:
+
+```sh
+# On the provisioned systemd-vm (root podman store): emit pinned entries + sudoers regex/rule
+sudo python3 tools/dev/check_podman_digests.py emit
+# Offline alternative from a 'REFERENCE <digest>' list:
+python3 tools/dev/check_podman_digests.py emit --from-digests /path/to/digests.txt
+# Verify all sources and the sudoers regex agree:
+python3 tools/dev/check_podman_digests.py check
+python3 tools/dev/check_podman_digests.py check --require-digests
+```
+
+Paste the emitted `IMAGE@sha256:...` strings into `PODMAN_IMAGES`, the
+`pre-pull-images` heredoc, `matrix-manifest`, and `images` in
+`RUNNER-REQUIREMENTS.json`, and the emitted regex into `sudoers_rules` there;
+then re-run `check --require-digests` and `visudo -cf` on the generated
+drop-in. `docs/development/ci.md` and `docs/security.md` describe the contract,
+not a fixed image count, so no count needs updating when digests land.
 
 The workflows invoke it with 16 modes: `--chaos`, `--coverage`,
 `--systemd-privileges`, `--containerized`, `--packages`, `--rpm`, `--arch`,
@@ -207,10 +245,9 @@ Fork-PR safety comes from the job-level guard repeated on every privileged job:
 if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
 ```
 
-Since no self-hosted workflow has a `pull_request`, `push`, `schedule` or
-`workflow_call` trigger, dispatch is the only entry point; the explicit guard
-is defense in depth against any future trigger change or reusable-workflow
-call. GitHub
+Since no self-hosted workflow has a `pull_request`, `push` or `schedule`
+trigger, dispatch is the only entry point; the explicit guard is defense in
+depth against any future trigger change or reusable-workflow call. GitHub
 evaluates job-level `if` before `needs`, so a skipped dependency would
 otherwise skip the whole `distro.yml` chain silently.
 
@@ -344,7 +381,6 @@ first.
 | `golden-immutable` | `tools/dev/check_golden_immutable.sh` | `ci.yml` `gates`. Fails on dirty `tests/fixtures/`, on `*_UPDATE=1` combined with a CI marker (`CI`, `GITHUB_ACTIONS`, `FORGEJO_ACTIONS`, ...), and on a `*_golden.sh` that registers zero cases; warns on an all-empty `.out`/`.err` with `rc=0` |
 | `nofollow` | `tools/dev/check_nofollow.sh` | `ci.yml` `gates`. Checks that `src/db.c` opens the lock path with `O_NOFOLLOW`, that `src/varlink/varlink_server.c` sets socket mode with `umask` around `bind()` instead of a path-based `chmod()`, and that `src/pam/spool.c` / `src/shadow.c` / `src/main.c` have no `lstat(path) -> chmod(path)` TOCTOU races (use fd-based `fchmod`). Current tree has 0 findings |
 | `NOLINT link check` | `tools/dev/check-nolint.py` | `check.sh --quick`. Insecure-API suppressions must cite `https://github.com/llvm/llvm-project/issues/64027`; bare `NOLINT` is rejected. Currently 88 suppressions, 0 findings |
-| `CI policy` | `tools/dev/check_ci_policy.py` | `check.sh --quick` and `ci.yml` `gates`. Blocking gate for CODEOWNERS catch-all/explicit rules, manual-only self-hosted dispatch, job-level dispatch-on-main guards, forbidden privileged argv, and the staging/sudoers invariants from `0c67657` |
 
 `version.sh check`, `check-shebangs.sh`, `check-adr-refs.sh`, `clang-format`,
 `clang-tidy`, Doxygen (0 warnings/errors, `WARN_AS_ERROR=YES`) and
@@ -449,24 +485,10 @@ inspectable.
   `pam_docs_no_die.sh`, builds with `-Dpam=enabled`, runs `pam-authfail-stack`,
   and parses `testlog.json` to reject a `SKIP` (exit 77) or a missing result -
   Meson otherwise reports exit 77 as SKIP and still exits 0.
-- [`CODEOWNERS`](../../.github/CODEOWNERS) starts with a catch-all
-  `* @bakshansky` rule, so every new file has an owner until an explicit rule
-  takes precedence. Explicit rules cover root `meson.build`, `meson.options`,
-  `**/meson.build`, `packaging/`, `contrib/`, `ops/runners/`, `src/`, `include/`,
-  `docs/`, `README.md`, `CHANGELOG.md`, `LICENSE*`, `NOTICE`,
+- [`CODEOWNERS`](../../.github/CODEOWNERS) assigns `@bakshansky` to
   `.github/workflows/`, `.github/CODEOWNERS`, `tools/dev/`, `tests/unit/`,
-  `tests/fuzz/`, and `tests/integration/`. With one maintainer, `@bakshansky`
-  is the sole owner of every path; when a second maintainer joins, enable
-  **Require review from Code Owners** and raise `required_approving_review_count`
-  to 1 (or 2 for `main`) so external contributions cannot merge without a
-  maintainer review.
-- All self-hosted workflows remain manual-only: `ci-slow.yml`, `distro.yml`
-  and `fuzz-nightly.yml` have **only** `workflow_dispatch` (no `push`,
-  `pull_request`, `schedule` or `workflow_call`), and every self-hosted job
-  pins `github.event_name == 'workflow_dispatch' && github.ref ==
-  'refs/heads/main'`. `tools/dev/check_ci_policy.py` enforces this together
-  with the CODEOWNERS rules and the sudoers-argv invariants; it runs in
-  `tools/dev/check.sh --quick` and in `ci.yml` `gates`.
+  `tests/fuzz/`, and `tests/integration/`. Documentation paths are not
+  currently covered by a code-owner rule.
 
 ## Coverage notes
 
@@ -504,25 +526,6 @@ by `ops/runners/roles/systemd-vm.sh` and documented in
    added to the `summary` aggregation, not create extra branch-protection
    rules. The `sessd-vm` group must stay shared and non-cancelling across all
    VM workflows.
-4. **External-contributor readiness (E2-E5).** The current gate set is
-   designed for one admin maintaining `main` with external contributors opening
-   PRs: catch-all CODEOWNERS, manual-only self-hosted dispatch, and
-   `check_ci_policy.py` blocking any policy regression. Residual debt before
-   onboarding broader write access:
-   - **E2** - enable **Require review from Code Owners** and at least one
-     required approving review on `main` once a second maintainer exists;
-     with a single maintainer this is deferred so the admin is not locked out
-     by self-review rules.
-   - **E3** - add required reviewer groups to the `self-hosted`, `trusted-only`
-     and `vm` GitHub environments (they currently have none), so a compromised
-     write credential alone cannot dispatch a privileged VM run.
-   - **E4** - split the runner roles into an unprivileged `systemd-vm` plus a
-     separate root-only runner that accepts only a signed/pinned artifact and
-     root-owned recipes from a pinned release tag (see
-     [Residual trust boundary on the VM](#residual-trust-boundary-on-the-vm)).
-   - **E5** - keep the CI policy gate and `RUNNER-REQUIREMENTS.json` in sync as
-     new surfaces (languages, packaging targets, workflows, runners) are added
-     by external contributors.
 
 ## Local equivalents
 
