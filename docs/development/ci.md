@@ -78,7 +78,7 @@ Three self-hosted roles are used. All are Linux x64 and enrolled with labels
 | :--- | :--- | :--- |
 | `sessd-heavy` | Unprivileged self-hosted host with the full build toolchain (Meson, Ninja, GCC, Clang, `clang-tidy`, `gcovr`, Valgrind, Doxygen). The fuzz-smoke job additionally requires Clang + libFuzzer + the ASan runtime preinstalled in the image. The 8h fuzz job may install Clang only if root or passwordless `sudo -n` is available. | `audit-enabled`, `sanitizers`, `tsan`, `valgrind`, `coverage`, `fuzz-smoke`, `docs` (slow), and the `fuzz-nightly` targets from the matrix |
 | `trusted-only` | Rootful container with host PID/network and `CAP_NET_ADMIN`, **without** systemd PID 1. Emits `needs_root=true`, `needs_systemd=false`, `sudoers_wrapper=""` in `runner-meta.json` by default (the runner service itself is uid 0). Opt-in future contract: `SESSD_TRUSTED_ONLY_UNPRIV=1` in [`runner-service.sh`](../../ops/runners/runner-service.sh) and the `trusted_only_unpriv` dispatch input on `ci-slow.yml` run the service as `RUNNER_USER` and emit `sudoers_wrapper=/usr/local/bin/trusted-only-root.sh`. | `rootful`, `pam-rootful`, `performance` and `pam-latency` |
-| `systemd-vm` | Private, single-capacity systemd VM with PID 1, logind, machinectl, podman images, aarch64 cross toolchain and narrow passwordless-sudo rules (wrapper plus exact 12-image `podman pull`): Emits `needs_root=true`, `needs_systemd=true`, `sudoers_wrapper=/usr/local/bin/live-state-systemd.sh` in `runner-meta.json`. Serialized through the shared `sessd-vm` concurrency group. | `live-systemd-vm`, `sandbox-mac`, `containerized-sessd`, `pre-pull-images`, and the whole `distro.yml` package/aarch64/musl matrix |
+| `systemd-vm` | Private, single-capacity systemd VM with PID 1, logind, machinectl, podman images, aarch64 cross toolchain and narrow passwordless-sudo rules (wrapper plus exact 12-image `podman pull`): emits `needs_root=true`, `needs_systemd=true`, `sudoers_wrapper=/usr/local/bin/live-state-systemd.sh` in `runner-meta.json`. Serialized through the shared `sessd-vm` concurrency group. | `live-systemd-vm`, `sandbox-mac`, `containerized-sessd`, `pre-pull-images`, and the whole `distro.yml` package/aarch64/musl matrix |
 
 The authoritative JSON form of this table is
 [`RUNNER-REQUIREMENTS.json`](../../.github/workflows/RUNNER-REQUIREMENTS.json)
@@ -280,8 +280,7 @@ hex/base64 blobs, and values of secret-looking environment variables.
 
 Provision the VM and heavy runners with **at least 256 GB of free disk**. The
 manual 8h fuzz run replays and grows corpora for every target in the
-`fuzz-nightly.yml` matrix (see [Fuzzing](#fuzzing)),
-and `fuzz-nightly.yml` hard-fails when `/tmp` has fewer than 200 GB free. The
+`fuzz-nightly.yml` matrix (see [Fuzzing](#fuzzing)) and hard-fails when `/tmp` has fewer than 200 GB free. The
 aarch64 qemu-system job boots a guest image, and the package jobs unpack
 several distro trees. Self-hosted runners keep `/tmp` across jobs, so a
 host cron must prune
@@ -365,7 +364,7 @@ first.
 | Gate | Tool | Where it runs |
 | :--- | :--- | :--- |
 | `rot-gate` | `tools/dev/rot-gate.py` | `ci.yml` (`--json-out rot-gate.json`, report-only). Seven checks (golden updates, SKIP accounting, test liveness, Meson registration, fixture coverage, assert vitality, wrap integrity) report outstanding findings |
-| `lcov-exclusions` | `tools/dev/check_lcov_exclusions.py --check` | `ci.yml` (`--json`, report-only). Every `LCOV_EXCL_LINE/BR_LINE/START/STOP` marker must carry `/* LCOV_EXCL_...: <reason>[, test:<name>] */` with a reason in `impossible`, `fault-injection`, `compiler-artifact`; `test:` must name a Meson-declared test. `--allowed-new` grandfathers `tools/dev/lcov-exclusions.baseline` (absent so far). Current baseline has 57 findings |
+| `lcov-exclusions` | `tools/dev/check_lcov_exclusions.py --check` | `ci.yml` (`--json`, report-only). Every `LCOV_EXCL_LINE/BR_LINE/START/STOP` marker must carry `/* LCOV_EXCL_...: <reason>[, test:<name>] */` with a reason in `impossible`, `fault-injection`, `compiler-artifact`; `test:` must name a Meson-declared test. `--allowed-new` grandfathers the markers listed in `tools/dev/lcov-exclusions.baseline` |
 | `coverage-ratchet` | `tools/dev/check_coverage_ratchet.py` | `ci-slow.yml` `coverage` (`--check --json-out coverage-ratchet.json`, plus `--diff-gate BASE_REF` on PRs). Fails if a file loses covered lines or branches, or a new file has 0% branch coverage. `--diff-gate` requires changed `.c` files to meet `max(baseline, 85)%` line and `max(baseline, 60)%` branch coverage; `--verify-freshness` rejects `.gcda` older than the test binary; `--update-baseline` writes a new snapshot (manual only). The same job enforces the project floors of 85% line / 50% branch with `gcovr` |
 | `mutation-gate` | `tools/dev/mutation_gate.py --score` | Manual `ci-slow.yml` `coverage` (`if: github.event_name == 'workflow_dispatch'`). 16 registered mutations (`tools/dev/mutations.json`), P0 score must reach 100%; isolated sandbox under `/tmp/opencode`, never mutates the checkout |
 | `self-healing` | `tools/dev/self_healing.py redact` | Explicit `if: always()` redact steps run before artifact upload on the log-bearing self-hosted jobs; see [Redact steps on self-hosted jobs](#redact-steps-on-self-hosted-jobs). `triage` / `annotate` / `bisect` / `flaky` (3x repeat with a 7-day quarantine manifest at `/tmp/opencode/sessd-quarantine.json`) are available as local incident tools |
@@ -374,7 +373,7 @@ first.
 | `skip-exitcodes` | `tools/dev/check_skip_exitcodes.sh` | `ci.yml` `gates`. Statically scans `tests/integration/*.sh`/`*.py`: an emitted `SKIP` followed by `exit 0` / `return 0` is a false PASS and fails the gate; `exit 77` / `sys.exit(77)` is required. Current tree has 0 SKIP-as-PASS findings |
 | `golden-immutable` | `tools/dev/check_golden_immutable.sh` | `ci.yml` `gates`. Fails on dirty `tests/fixtures/`, on `*_UPDATE=1` combined with a CI marker (`CI`, `GITHUB_ACTIONS`, `FORGEJO_ACTIONS`, ...), and on a `*_golden.sh` that registers zero cases; warns on an all-empty `.out`/`.err` with `rc=0` |
 | `nofollow` | `tools/dev/check_nofollow.sh` | `ci.yml` `gates`. Checks that `src/db.c` opens the lock path with `O_NOFOLLOW`, that `src/varlink/varlink_server.c` sets socket mode with `umask` around `bind()` instead of a path-based `chmod()`, and that `src/pam/spool.c` / `src/shadow.c` / `src/main.c` have no `lstat(path) -> chmod(path)` TOCTOU races (use fd-based `fchmod`). Current tree has 0 findings |
-| `NOLINT link check` | `tools/dev/check-nolint.py` | `check.sh --quick`. Insecure-API suppressions must cite `https://github.com/llvm/llvm-project/issues/64027`; bare `NOLINT` is rejected. Currently 88 suppressions, 0 findings |
+| `NOLINT link check` | `tools/dev/check-nolint.py` | `check.sh --quick`. Insecure-API suppressions must cite `https://github.com/llvm/llvm-project/issues/64027`; bare `NOLINT` is rejected |
 
 `version.sh check`, `check-shebangs.sh`, `check-adr-refs.sh`, `clang-format`,
 `clang-tidy`, Doxygen (0 warnings/errors, `WARN_AS_ERROR=YES`) and

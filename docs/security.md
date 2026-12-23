@@ -236,9 +236,9 @@ token or admin bypass therefore defeats every daemon control above on that VM,
 including the capability mask, AppArmor/SELinux profile, Varlink authorization
 and the privacy of `history.db`.
 
-### The sudoers wrapper boundary (post-staging contract)
+### The sudoers wrapper boundary
 
-The post-staging contract handed off to infra (see
+The current runner contract (see
 [`RUNNER-REQUIREMENTS.json`](../.github/workflows/RUNNER-REQUIREMENTS.json)
 and [sudoers wrapper](development/ci.md#sudoers-wrapper)) narrows the `git` to
 root boundary to:
@@ -271,7 +271,7 @@ Today the `trusted-only` runner service runs as UID 0, which is a second
 unrestricted root path besides `systemd-vm`. To avoid leaving that path open
 when external contributors arrive, the repository now carries an opt-in
 transition (see
-[ci.md#opt-in-unprivileged-trusted-only-future-contract](development/ci.md#opt-in-unprivileged-trusted-only-future-contract)):
+[Opt-in unprivileged trusted-only (future contract)](development/ci.md#opt-in-unprivileged-trusted-only-future-contract)):
 
 - `SESSD_TRUSTED_ONLY_UNPRIV=1` in
   [`ops/runners/runner-service.sh`](../ops/runners/runner-service.sh) selects
