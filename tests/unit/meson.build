@@ -561,7 +561,6 @@ if python3.found()
 		],
 		suite: 'unit',
 		timeout: 60,
-		should_fail: true,
 	)
 
 	test(

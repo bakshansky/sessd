@@ -1,4 +1,4 @@
-lastlog2: unknown option
+lastlog2: unknown option (short options are not supported here): '--bogus' (try --help)
 Usage: lastlog2 [options]
 
 Show the most recent login for users from the sessd daemon.

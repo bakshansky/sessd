@@ -1,4 +1,4 @@
-sessd-migrate: unknown option or missing value
+sessd-migrate: --wtmp requires a PATH (use --wtmp PATH; try --help)
 Usage: sessd-migrate [options]
 
 Import legacy binary and SQLite wtmpdb/lastlog2 history into sessd.

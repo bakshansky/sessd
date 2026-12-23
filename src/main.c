@@ -408,16 +408,18 @@ print_cli_error(const struct cli_options *options)
 
 	switch (options->error_code) {
 	case CLI_ERR_MISSING_VALUE:
-		print_stderr("sessd: option '--config' requires a value\n");
+		print_stderr("sessd: option '--config' requires a value (use --config PATH)\n");
 		break;
 	case CLI_ERR_UNSUPPORTED_SYNTAX:
-		print_stderr("sessd: use --config PATH, not --config=PATH\n");
+		print_stderr("sessd: not --config=: use --config PATH, not '%s'\n",
+		             argument != NULL ? argument : "");
 		break;
 	case CLI_ERR_PATH_TOO_LONG:
-		print_stderr("sessd: configuration path is too long\n");
+		print_stderr("sessd: option '--config' requires a shorter path: '%s'\n",
+		             argument != NULL ? argument : "");
 		break;
 	case CLI_ERR_UNEXPECTED_POSITIONAL:
-		print_stderr("sessd: unexpected positional argument '%s'\n",
+		print_stderr("sessd: positional arguments are not accepted: '%s' (use --help)\n",
 		             argument != NULL ? argument : "");
 		break;
 	case CLI_ERR_UNKNOWN_OPTION:
@@ -425,12 +427,12 @@ print_cli_error(const struct cli_options *options)
 			print_stderr("sessd: short options are not supported: '%s'; use --help\n",
 			             argument);
 		} else {
-			print_stderr("sessd: unknown option '%s'\n",
+			print_stderr("sessd: unknown option '%s'; use --help\n",
 			             argument != NULL ? argument : "");
 		}
 		break;
 	default:
-		print_stderr("sessd: invalid command line\n");
+		print_stderr("sessd: unknown option or invalid argument; use --help\n");
 		break;
 	}
 	print_stderr("%s", cli_usage_short());

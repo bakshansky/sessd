@@ -59,14 +59,15 @@ usage(FILE *stream)
 	sessd_tool_printf(stream,
 	                  "  --stats             size, WAL, event counts, lastlog, timestamps\n");
 	sessd_tool_printf(stream,
-	                  "  --integrity-check   full PRAGMA integrity_check (exit 2 on damage)\n");
+	                  "  --integrity-check   full PRAGMA integrity_check (exit 3 on damage)\n");
 	sessd_tool_printf(
 		stream, "  --vacuum            checkpoint/truncate WAL and VACUUM (read-write)\n");
 	sessd_tool_printf(stream, "  --json              machine-readable output\n");
 	sessd_tool_printf(stream, "  --help              show this help\n");
 	sessd_tool_printf(stream, "  --version           show the version\n");
 	sessd_tool_printf(stream, "\n");
-	sessd_tool_printf(stream, "Exit status: 0 healthy, 1 error, 2 corruption detected.\n");
+	sessd_tool_printf(stream,
+	                  "Exit status: 0 healthy, 1 error, 2 usage, 3 corruption detected.\n");
 }
 
 static int
@@ -74,9 +75,16 @@ usage_error(const char *message)
 {
 	sessd_tool_errf("%s: %s\n", program_name, message);
 	usage(stderr);
-	/* Exit 2 is also used for corruption, but both mean "do not trust result",
-	 * so scripts can still treat any non-zero as failure. */
 	return 2;
+}
+
+static bool
+is_known_flag(const char *argument)
+{
+	return strcmp(argument, "--db") == 0 || strcmp(argument, "--stats") == 0 ||
+	       strcmp(argument, "--integrity-check") == 0 || strcmp(argument, "--vacuum") == 0 ||
+	       strcmp(argument, "--json") == 0 || strcmp(argument, "--help") == 0 ||
+	       strcmp(argument, "--version") == 0;
 }
 
 static bool
@@ -115,11 +123,53 @@ parse_args(int argc, char **argv, struct inspect_options *options, int *exit_cod
 			options->mode = INSPECT_VACUUM;
 			continue;
 		}
-		if (strcmp(argument, "--db") == 0 && index + 1 < argc) {
+		if (strcmp(argument, "--db") == 0) {
+			if (index + 1 >= argc) {
+				*exit_code = usage_error(
+					"--db requires a PATH (use --db PATH; try --help)");
+				return false;
+			}
 			options->db_path = argv[++index];
 			continue;
 		}
-		*exit_code = usage_error("unknown option or missing value");
+		if (strcmp(argument, "--") == 0) {
+			*exit_code = usage_error(
+				"positional arguments are not accepted: '--' (use --help)");
+		} else if (argument[0] == '\0') {
+			*exit_code = usage_error("positional arguments are not accepted: empty "
+			                         "argument (use --help)");
+		} else if (strchr(argument, '=') != NULL) {
+			char message[512];
+
+			(void)snprintf(message, sizeof(message),
+			               "unknown option '%s': --option=VALUE is not supported; "
+			               "use --db PATH (try --help)",
+			               argument);
+			*exit_code = usage_error(message);
+		} else if (argument[0] == '-' && argument[1] == '-' && is_known_flag(argument)) {
+			char message[512];
+
+			(void)snprintf(message, sizeof(message),
+			               "unknown option '%s': not supported by this command "
+			               "(try --help; --db PATH is required for a value)",
+			               argument);
+			*exit_code = usage_error(message);
+		} else if (argument[0] == '-') {
+			char message[512];
+
+			(void)snprintf(message, sizeof(message),
+			               "unknown option '%s': short options are not supported; "
+			               "use --help",
+			               argument);
+			*exit_code = usage_error(message);
+		} else {
+			char message[512];
+
+			(void)snprintf(message, sizeof(message),
+			               "positional arguments are not accepted: '%s' (use --help)",
+			               argument);
+			*exit_code = usage_error(message);
+		}
 		return false;
 	}
 	return true;
@@ -226,7 +276,7 @@ inspect_integrity(struct sessd_db *db, bool json, char *integrity, size_t size)
 	}
 	if (rc == 1) {
 		(void)print_corrupted(json, integrity);
-		return 2;
+		return 3;
 	}
 	return 0;
 }
@@ -422,7 +472,7 @@ main(int argc, char **argv)
 		}
 		if (status == 1) {
 			(void)print_corrupted(options.json, report.integrity);
-			return 2;
+			return 3;
 		}
 		return print_integrity_success(options.json, report.integrity);
 	}

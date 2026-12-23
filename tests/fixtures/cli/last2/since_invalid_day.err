@@ -1,4 +1,4 @@
-last2: invalid --since value
+last2: invalid --since value '2024-02-31' (use YYYY-MM-DD[THH:MM:SS] or @epoch; try --help)
 Usage: last2 [options]
 
 Show session history from the sessd daemon or a legacy wtmp file.

@@ -132,7 +132,8 @@ cli_parse(int argc, char **argv, struct cli_options *out)
 			continue;
 		}
 		if (strncmp(argument, CLI_CONFIG_EQUALS_PREFIX,
-		            sizeof(CLI_CONFIG_EQUALS_PREFIX) - 1U) == 0) {
+		            sizeof(CLI_CONFIG_EQUALS_PREFIX) - 1U) == 0 ||
+		    strncmp(argument, CLI_CONFIG_OPTION, sizeof(CLI_CONFIG_OPTION) - 1U) == 0) {
 			return fail(out, CLI_ERR_UNSUPPORTED_SYNTAX, argument);
 		}
 		if (strcmp(argument, CLI_END_OF_OPTIONS) == 0) {

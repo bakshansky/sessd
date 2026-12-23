@@ -46,9 +46,10 @@ status:
 | :--- | :--- |
 | `0` | healthy; `integrity_check = ok` |
 | `1` | the check could not run (missing file, permission denied, lock, I/O error) |
-| `2` | corruption detected |
+| `2` | invalid command line |
+| `3` | corruption detected |
 
-On exit `2`, preserve the file and its `-wal`/`-shm` before attempting
+On exit `3`, preserve the file and its `-wal`/`-shm` before attempting
 recovery. `--stats` and the default report return `0` on success and `1` on
 error; they do not run the full check.
 

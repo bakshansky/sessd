@@ -118,7 +118,7 @@ set +e
 "$INSPECT" --db "$CORRUPT" --integrity-check --json >"$TMP/corrupt.json" 2>"$TMP/corrupt.err"
 status=$?
 set -e
-[ "$status" -eq 2 ] || fail "corrupt integrity exit $status, expected 2"
+[ "$status" -eq 3 ] || fail "corrupt integrity exit $status, expected 3"
 grep -q '"corrupted": true' "$TMP/corrupt.json" || fail "corrupt integrity JSON not marked"
 
 echo "inspect-maintenance: ok"

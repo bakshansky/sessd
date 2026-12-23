@@ -1,4 +1,4 @@
-last2: unknown option
+last2: unknown option (short options are not supported here): '--bogus' (try --help)
 Usage: last2 [options]
 
 Show session history from the sessd daemon or a legacy wtmp file.

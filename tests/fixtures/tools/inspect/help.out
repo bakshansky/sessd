@@ -4,10 +4,10 @@ Offline, read-only diagnostics for a sessd database.
 
   --db PATH           database (default /var/lib/sessd/history.db)
   --stats             size, WAL, event counts, lastlog, timestamps
-  --integrity-check   full PRAGMA integrity_check (exit 2 on damage)
+  --integrity-check   full PRAGMA integrity_check (exit 3 on damage)
   --vacuum            checkpoint/truncate WAL and VACUUM (read-write)
   --json              machine-readable output
   --help              show this help
   --version           show the version
 
-Exit status: 0 healthy, 1 error, 2 corruption detected.
+Exit status: 0 healthy, 1 error, 2 usage, 3 corruption detected.

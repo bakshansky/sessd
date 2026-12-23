@@ -1116,23 +1116,48 @@ handle_flag_option(const char *argument, struct migrate_options *options)
 }
 
 static bool
-handle_path_option(int argc, char **argv, int *index, struct migrate_options *options)
+is_known_flag(const char *argument)
 {
-	const char *argument = argv[*index];
-
 	for (size_t rule_index = 0; rule_index < sizeof(path_rules) / sizeof(path_rules[0]);
 	     ++rule_index) {
-		if (strcmp(argument, path_rules[rule_index].name) != 0) {
-			continue;
+		if (strcmp(argument, path_rules[rule_index].name) == 0) {
+			return true;
 		}
-		if (*index + 1 >= argc) {
-			return false;
-		}
-		*index += 1;
-		set_path_option(options, path_rules[rule_index].field, argv[*index]);
-		return true;
 	}
-	return false;
+	return strcmp(argument, "--dry-run") == 0 || strcmp(argument, "--resolve-uid") == 0 ||
+	       strcmp(argument, "--no-resolve") == 0 || strcmp(argument, "--help") == 0 ||
+	       strcmp(argument, "--version") == 0;
+}
+
+static bool
+handle_path_option(int argc, char **argv, int *index, struct migrate_options *options,
+                   int *exit_code)
+{
+	const char *argument = argv[*index];
+	size_t      rule_index;
+	bool        matched = false;
+
+	for (rule_index = 0; rule_index < sizeof(path_rules) / sizeof(path_rules[0]);
+	     ++rule_index) {
+		if (strcmp(argument, path_rules[rule_index].name) == 0) {
+			matched = true;
+			break;
+		}
+	}
+	if (!matched) {
+		return false;
+	}
+	if (*index + 1 >= argc) {
+		char message[512];
+
+		(void)snprintf(message, sizeof(message),
+		               "%s requires a PATH (use %s PATH; try --help)", argument, argument);
+		*exit_code = usage_error(message);
+		return false;
+	}
+	*index += 1;
+	set_path_option(options, path_rules[rule_index].field, argv[*index]);
+	return true;
 }
 
 static bool
@@ -1140,6 +1165,7 @@ parse_args(int argc, char **argv, struct migrate_options *options, int *exit_cod
 {
 	for (int index = 1; index < argc; ++index) {
 		const char *argument = argv[index];
+		char        message[512];
 
 		if (strcmp(argument, "--help") == 0) {
 			usage(stdout);
@@ -1154,10 +1180,45 @@ parse_args(int argc, char **argv, struct migrate_options *options, int *exit_cod
 		if (handle_flag_option(argument, options)) {
 			continue;
 		}
-		if (handle_path_option(argc, argv, &index, options)) {
+		if (handle_path_option(argc, argv, &index, options, exit_code)) {
 			continue;
 		}
-		*exit_code = usage_error("unknown option or missing value");
+		/* handle_path_option() reports and returns false when a known path
+		 * option has no following value; any other false means "not a path
+		 * option", so fall through to the actionable unknown-token error. */
+		if (is_known_flag(argument)) {
+			return false;
+		}
+		if (strcmp(argument, "--") == 0) {
+			*exit_code = usage_error(
+				"positional arguments are not accepted: '--' (use --help)");
+		} else if (argument[0] == '\0') {
+			*exit_code = usage_error("positional arguments are not accepted: empty "
+			                         "argument (use --help)");
+		} else if (strchr(argument, '=') != NULL) {
+			(void)snprintf(message, sizeof(message),
+			               "unknown option '%s': --option=VALUE is not supported; "
+			               "use --db PATH (try --help)",
+			               argument);
+			*exit_code = usage_error(message);
+		} else if (argument[0] == '-' && argument[1] == '-' && is_known_flag(argument)) {
+			(void)snprintf(message, sizeof(message),
+			               "unknown option '%s': not supported by this command "
+			               "(try --help; --db PATH is required for a value)",
+			               argument);
+			*exit_code = usage_error(message);
+		} else if (argument[0] == '-') {
+			(void)snprintf(message, sizeof(message),
+			               "unknown option '%s': short options are not supported; "
+			               "use --help",
+			               argument);
+			*exit_code = usage_error(message);
+		} else {
+			(void)snprintf(message, sizeof(message),
+			               "positional arguments are not accepted: '%s' (use --help)",
+			               argument);
+			*exit_code = usage_error(message);
+		}
 		return false;
 	}
 	return true;

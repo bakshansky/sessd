@@ -206,7 +206,7 @@ If compromise is suspected:
 2. Preserve `history.db`, `-wal`, `-shm`, the spool, and the system audit log.
 3. Follow the corruption recovery procedure in
    [Corruption recovery](operations/integrity.md#corruption-recovery) when the
-   database is damaged; exit 2 from `sessd-inspect --json` means corruption.
+   database is damaged; exit 3 from `sessd-inspect --json` means corruption.
    There is no automatic repair.
 4. Rotate any credentials that appeared in the affected sessions; `sessd`
    itself holds none.

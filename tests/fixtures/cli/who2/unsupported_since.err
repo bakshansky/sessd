@@ -1,4 +1,4 @@
-who2: unknown option
+who2: unknown option (not supported by this command): '--since' (try --help)
 Usage: who2 [options]
 
 Show currently active sessions from the sessd daemon.

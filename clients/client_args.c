@@ -46,6 +46,31 @@ sessd_client_usage_error(const struct sessd_client_parse_spec *spec, const char 
 	return 2;
 }
 
+static int
+usage_error_with_value(const struct sessd_client_parse_spec *spec, const char *message,
+                       const char *value)
+{
+	char text[512];
+
+	if (value == NULL || value[0] == '\0') {
+		return sessd_client_usage_error(spec, message);
+	}
+	(void)snprintf(text, sizeof(text), "%s: '%s' (try --help)", message, value);
+	return sessd_client_usage_error(spec, text);
+}
+
+static bool
+is_known_option_name(const char *argument)
+{
+	for (size_t index = 0; index < sizeof(option_rules) / sizeof(option_rules[0]); ++index) {
+		if (strcmp(argument, option_rules[index].long_name) == 0) {
+			return true;
+		}
+	}
+	return strcmp(argument, "--json") == 0 || strcmp(argument, "--help") == 0 ||
+	       strcmp(argument, "--version") == 0;
+}
+
 static bool
 option_allowed(const struct sessd_client_parse_spec *spec, enum option_field field)
 {
@@ -170,7 +195,35 @@ sessd_client_parse_args(int argc, char **argv, const struct sessd_client_parse_s
 		}
 		rule = find_rule(spec, argument);
 		if (rule == NULL) {
-			*exit_code = sessd_client_usage_error(spec, "unknown option");
+			if (strcmp(argument, "--") == 0) {
+				*exit_code = sessd_client_usage_error(
+					spec,
+					"positional arguments are not accepted: '--' (use --help)");
+			} else if (argument[0] == '\0') {
+				*exit_code = sessd_client_usage_error(
+					spec,
+					"positional arguments are not accepted: empty argument "
+					"(use --help)");
+			} else if (strchr(argument, '=') != NULL) {
+				*exit_code = usage_error_with_value(
+					spec,
+					"unknown option (--option=VALUE syntax is not supported; "
+					"use --help)",
+					argument);
+			} else if (argument[0] == '-' && argument[1] == '-' &&
+			           is_known_option_name(argument)) {
+				*exit_code = usage_error_with_value(
+					spec, "unknown option (not supported by this command)",
+					argument);
+			} else if (argument[0] == '-') {
+				*exit_code = usage_error_with_value(
+					spec,
+					"unknown option (short options are not supported here)",
+					argument);
+			} else {
+				*exit_code = usage_error_with_value(
+					spec, "positional arguments are not accepted", argument);
+			}
 			return SESSD_CLIENT_PARSE_EXIT;
 		}
 		if (rule->takes_value) {
@@ -182,7 +235,7 @@ sessd_client_parse_args(int argc, char **argv, const struct sessd_client_parse_s
 			value = argv[index];
 		}
 		if (apply_rule(rule, value, out) != 0) {
-			*exit_code = sessd_client_usage_error(spec, rule->missing_value);
+			*exit_code = usage_error_with_value(spec, rule->missing_value, value);
 			return SESSD_CLIENT_PARSE_EXIT;
 		}
 	}

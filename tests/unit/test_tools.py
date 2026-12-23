@@ -546,10 +546,10 @@ def main():
             handle.seek(4096)
             handle.write(b"\xff" * 64)
         result = run(INSPECT, "--db", corrupt_db)
-        check(result.returncode == 2, f"corrupt inspect rc={result.returncode}")
+        check(result.returncode == 3, f"corrupt inspect rc={result.returncode}")
         check("corrupt" in result.stderr.lower(), "corrupt inspect message")
         result = run(INSPECT, "--db", corrupt_db, "--json")
-        check(result.returncode == 2, "corrupt inspect json rc")
+        check(result.returncode == 3, "corrupt inspect json rc")
         check(json.loads(result.stdout)["corrupted"] is True, "corrupt inspect json")
 
         result = run(INSPECT, "--db", os.path.join(directory, "missing.db"))

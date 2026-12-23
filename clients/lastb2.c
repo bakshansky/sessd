@@ -95,14 +95,24 @@ runtime_error(const struct lastb2_options *options, int rc, const char *detail)
 	return 1;
 }
 
+static int
+invalid_bound_error(const char *flag, const char *value)
+{
+	char message[512];
+
+	(void)snprintf(message, sizeof(message),
+	               "invalid %s value '%s' (use YYYY-MM-DD[THH:MM:SS] or @epoch; try --help)",
+	               flag, value);
+	return sessd_client_usage_error(&parser_spec, message);
+}
+
 static bool
 resolve_bounds(struct lastb2_options *options, int *exit_code)
 {
 	if (options->cli.since_text != NULL) {
 		if (sessd_client_parse_timestamp(options->cli.since_text, &options->since_us) !=
 		    0) {
-			*exit_code =
-				sessd_client_usage_error(&parser_spec, "invalid --since value");
+			*exit_code = invalid_bound_error("--since", options->cli.since_text);
 			return false;
 		}
 		options->has_since = true;
@@ -110,8 +120,7 @@ resolve_bounds(struct lastb2_options *options, int *exit_code)
 	if (options->cli.until_text != NULL) {
 		if (sessd_client_parse_timestamp(options->cli.until_text, &options->until_us) !=
 		    0) {
-			*exit_code =
-				sessd_client_usage_error(&parser_spec, "invalid --until value");
+			*exit_code = invalid_bound_error("--until", options->cli.until_text);
 			return false;
 		}
 		/* A bare date means "the whole day", so push the bound to the last

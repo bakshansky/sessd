@@ -20,8 +20,8 @@ check fails. The following conditions are checked as findings:
   * Several usage errors are opaque ("unknown option", "unknown option or
     missing value", "invalid command line") and fail the program/token/
     fix-hint contract.
-  * Usage errors and corruption both use exit 2, so a script cannot
-    distinguish them by status alone.
+  * Usage errors and corruption used to share exit 2; sessd-inspect now
+    reports corruption as exit 3 so scripts can distinguish them.
 """
 
 import json
@@ -267,7 +267,7 @@ def t3_exit_matrix(rep, bins, tmp):
         except subprocess.TimeoutExpired:
             rep.check(f"T3:{name}:matrix", False, "timeout")
 
-    # inspect: ok=0, error=1, corruption=2, usage=2.
+    # inspect: ok=0, error=1, corruption=3, usage=2.
     db, made = make_db(migrate, tmp)
     rep.check("T3:fixture:db-created", made.returncode == 0, made.stderr[:200])
     inspect_usage_rc = None
@@ -285,23 +285,15 @@ def t3_exit_matrix(rep, bins, tmp):
         corrupt = make_corrupt_db(db, tmp)
         r = run(inspect, "--db", corrupt)
         inspect_corruption_rc = r.returncode
-        rep.check("T3:inspect:corruption2", inspect_corruption_rc == 2,
+        rep.check("T3:inspect:corruption3", inspect_corruption_rc == 3,
                   inspect_corruption_rc)
 
         r = run(inspect, "--bogus")
         inspect_usage_rc = r.returncode
         rep.check("T3:inspect:usage2", inspect_usage_rc == 2, inspect_usage_rc)
-        if inspect_usage_rc == inspect_corruption_rc == 2:
-            rep.finding(
-                "inspect-usage-corruption-exit-collision",
-                "sessd-inspect uses exit 2 for both usage errors and corruption",
-                "usage-error status distinct from corruption status",
-                {
-                    "usage_rc": inspect_usage_rc,
-                    "corruption_rc": inspect_corruption_rc,
-                },
-                severity="low",
-            )
+        rep.check("T3:inspect:usage-distinct-from-corruption",
+                  inspect_usage_rc != inspect_corruption_rc,
+                  f"usage={inspect_usage_rc}, corruption={inspect_corruption_rc}")
 
     # migrate: ok=0, error=1, usage=2.
     r = run(migrate, "--bogus")
@@ -314,19 +306,6 @@ def t3_exit_matrix(rep, bins, tmp):
             "--wtmp", "/dev/null", "--btmp", "/dev/null", "--lastlog", "/dev/null")
     rep.check("T3:migrate:ok0", r.returncode == 0,
               f"{r.returncode}: {r.stderr[:200]}")
-
-    if made.returncode == 0 and migrate_usage_rc == 2 and inspect_corruption_rc == 2:
-        rep.finding(
-            "usage-corruption-exit-collision",
-            "usage (migrate/inspect) and inspect corruption all use exit 2",
-            "usage-error status distinct from corruption status",
-            {
-                "migrate_usage_rc": migrate_usage_rc,
-                "inspect_usage_rc": inspect_usage_rc,
-                "inspect_corruption_rc": inspect_corruption_rc,
-            },
-            severity="low",
-        )
 
 
 def extract_flags(help_text):

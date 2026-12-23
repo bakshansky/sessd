@@ -1,4 +1,4 @@
-last2: --limit requires a non-negative number
+last2: --limit requires a non-negative number: '+1' (try --help)
 Usage: last2 [options]
 
 Show session history from the sessd daemon or a legacy wtmp file.

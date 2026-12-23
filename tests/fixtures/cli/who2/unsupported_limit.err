@@ -1,4 +1,4 @@
-who2: unknown option
+who2: unknown option (short options are not supported here): '-n' (try --help)
 Usage: who2 [options]
 
 Show currently active sessions from the sessd daemon.

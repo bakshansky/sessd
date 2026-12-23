@@ -155,7 +155,7 @@ set +e
 "$INSPECT" --db "$TMP/history.db" >"$TMP/inspect.out" 2>"$TMP/inspect.err"
 inspect_rc=$?
 set -e
-[ "$inspect_rc" -eq 2 ] || fail "sessd-inspect did not report corruption (rc=$inspect_rc)"
+[ "$inspect_rc" -eq 3 ] || fail "sessd-inspect did not report corruption (rc=$inspect_rc)"
 grep -qi "corrupt" "$TMP/inspect.err" || fail "sessd-inspect did not mention corruption"
 
 stop_daemon
