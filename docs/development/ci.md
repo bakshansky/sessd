@@ -214,8 +214,8 @@ unregistered from `meson.build`.
 
 Beyond the stock suite, a set of generative tests under `tests/unit/` and
 `tools/dev/` widen coverage. They are registered in `meson.build` and run in the
-default suite; the adversarial/property/xfail cases are also asserted by name in
-`ci.yml` (`Verify xfail tests registered`).
+default suite; `ci.yml` also asserts that no test is registered with
+`should_fail: true` (`Verify no expected failures`).
 
 | Class | Test / tool | What it catches |
 | :--- | :--- | :--- |

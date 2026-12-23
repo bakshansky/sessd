@@ -228,42 +228,6 @@ jobs:
           MESON_TESTTHREADS: "1"
         run: meson test -C build --print-errorlogs
 
-      # Defense-in-depth: Meson already fails on an unexpected pass (a bug was
-      # fixed while a test still has should_fail:true). Make the signal explicit
-      # and actionable instead of relying on the generic Meson exit code.
-      - name: Guard xfail pass-flip and annotate failures
-        if: always()
-        shell: bash
-        run: |
-          set -eo pipefail
-          python3 - <<'PY'
-          import json
-          import sys
-          from pathlib import Path
-
-          log = Path("build/meson-logs/testlog.json")
-          report = {"unexpected_pass": [], "failed": [], "ok": True}
-          if log.exists():
-              for line in log.read_text(encoding="utf-8").splitlines():
-                  line = line.strip()
-                  if not line:
-                      continue
-                  try:
-                      entry = json.loads(line)
-                  except json.JSONDecodeError:
-                      continue
-                  result = entry.get("result")
-                  name = entry.get("name", "")
-                  if result == "UNEXPECTEDPASS":
-                      report["unexpected_pass"].append(name)
-                      print(f"::error::xfail test now passes - remove should_fail: {name}: see the test source for the defect")
-                      report["ok"] = False
-                  elif result in ("FAIL", "TIMEOUT"):
-                      report["failed"].append(name)
-              Path("xfail-guard.json").write_text(json.dumps(report, indent=2) + "\n")
-          sys.exit(0 if report["ok"] else 1)
-          PY
-
       - name: Triage and annotate test failures
         if: failure()
         shell: bash
@@ -306,32 +270,17 @@ jobs:
             exit 1
           fi
 
-      # These are the adversarial/property/xfail cases; losing one from the
-      # build silently weakens coverage, so assert every name is present.
-      # `meson test --list` prints "unit - sessd:<name>", hence substring match.
-      - name: Verify xfail tests registered
+      # All known defects are fixed: no Meson test may be registered with
+      # should_fail:true. Fail closed if an expected failure is reintroduced.
+      - name: Verify no expected failures
         shell: bash
         run: |
           set -euo pipefail
-          list=$(meson test -C build --list)
-          expected=(
-            session-sm db-fault-sweep container-identity-property
-            pam-contract-property time-skew toctou-paths signal-races
-            varlink-frame-sm degraded-axioms live-state-dedup
-            cleanup-property config-property wtmp-property harness-meta
-            ux-contract docs-contract
-          )
-          missing=0
-          for name in "${expected[@]}"; do
-            if ! printf '%s\n' "$list" | grep -Fq -- "$name"; then
-              echo "::error::expected xfail test not registered: $name" >&2
-              missing=1
-            fi
-          done
-          if [ "$missing" -ne 0 ]; then
+          if grep -Rn 'should_fail:[[:space:]]*true' tests/ --include='meson.build'; then
+            echo "::error::xfail tests are not allowed; fix the defect instead" >&2
             exit 1
           fi
-          echo "all ${#expected[@]} expected xfail tests are registered"
+          echo "no expected failures registered"
 
       # Disabled options are public build configurations: omitting the PAM,
       # shadow, systemd, and audit sources must still compile cleanly.

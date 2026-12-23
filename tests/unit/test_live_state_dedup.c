@@ -567,7 +567,7 @@ test_t2_name_owner_changed_logs(void)
 
 	/* Capture every transition before asserting anything: ASSERT_* returns
 	 * immediately on failure, so logger/bus/db cleanup must precede the
-	 * checks that are expected to fail on the current code. */
+	 * checks that follow. */
 	ASSERT_EQ_INT(capture_begin(&capture), 0);
 	sessd_live_state_handle_name_owner_changed(live, "org.freedesktop.login1", "1", "");
 	capture_end(&capture, disappeared_log, sizeof(disappeared_log));

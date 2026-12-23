@@ -472,8 +472,8 @@ test_startup_replay(void)
  * A spooled failed-login event is not a logout. Startup replay must record the
  * failed attempt and leave every active session for that user untouched.
  *
- * This test is expected to fail until the daemon replay dispatches
- * SESSD_SPOOL_LOGIN_FAILED through sessd_session_login_failed().
+ * Startup replay dispatches SESSD_SPOOL_LOGIN_FAILED through
+ * sessd_session_login_failed().
  */
 static int
 test_startup_replay_login_failed_keeps_session(void)
@@ -530,8 +530,7 @@ test_startup_replay_login_failed_keeps_session(void)
  * A replay has no live peer process, so the stored PID must be zero. Keeping
  * the old PID lets a later netlink exit close an unrelated process's session.
  *
- * This test is expected to fail until daemon replay clears
- * request.pid/request.pid_start_ticks.
+ * Daemon replay clears request.pid/request.pid_start_ticks.
  */
 static int
 test_startup_replay_login_pid_zero(void)
