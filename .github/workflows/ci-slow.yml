@@ -472,6 +472,9 @@ jobs:
       # gcovr sees only .gcda files, not whether a test actually ran. A gated
       # integration test that exits 77 (SKIP) can still clear the aggregate
       # thresholds, so parse the raw Meson log and fail on unexpected SKIPs.
+      # The coverage job runs on the unprivileged sessd-heavy runner; these
+      # eight root/systemd/env-gated tests legitimately SKIP there and are
+      # required on the rootful VM/trusted-only jobs (see skip-manifest.json).
       - name: Reject skipped coverage tests
         shell: bash
         run: |
@@ -482,6 +485,18 @@ jobs:
           from pathlib import Path
 
           log = Path("build-cov/meson-logs/testlog.json")
+          # Root/systemd/env-gated on unprivileged sessd-heavy; required in
+          # rootful jobs by tests/skip-manifest.json.
+          allowed_skips = {
+              "sessd:integration / systemd-privileges",
+              "sessd:integration / pid-monitor-netlink",
+              "sessd:integration / reload-sighup",
+              "sessd:integration / two-phase-kill",
+              "sessd:integration / load-throughput",
+              "sessd:integration / db-permissions",
+              "sessd:integration / chaos-db-corruption",
+              "sessd:integration / chaos-disk-full",
+          }
           skipped = []
           if log.exists():
               for line in log.read_text(encoding="utf-8").splitlines():
@@ -492,8 +507,10 @@ jobs:
                       entry = json.loads(line)
                   except json.JSONDecodeError:
                       continue
-                  if entry.get("result") in ("SKIP", "ERROR"):
-                      skipped.append(entry.get("name", ""))
+                  result = entry.get("result")
+                  name = entry.get("name", "")
+                  if result == "ERROR" or (result == "SKIP" and name not in allowed_skips):
+                      skipped.append(name)
           Path("coverage-skip-guard.json").write_text(
               json.dumps({"unexpected_skips": skipped, "ok": not skipped}, indent=2) + "\n")
           for name in skipped:
