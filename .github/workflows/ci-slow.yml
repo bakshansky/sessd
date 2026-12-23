@@ -98,6 +98,9 @@ jobs:
           nm build-audit/tests/unit/test-log | grep -q '__wrap_audit_open'
           nm build-audit/tests/unit/test-log | grep -q '__wrap_audit'
 
+      - name: Test
+        run: meson test -C build-audit --print-errorlogs
+
       # Meson reports exit 77 as SKIP and still exits 0, so the `log` test
       # could vanish from the run entirely while the wrapper symbols above
       # still exist. Parse testlog.json and require an executed, passing case.
@@ -130,9 +133,6 @@ jobs:
               sys.exit(1)
           print("audit 'log' test executed: %d result(s), all OK" % len(results))
           PY
-
-      - name: Test
-        run: meson test -C build-audit --print-errorlogs
 
   sanitizers:
     name: ASan and UBSan
