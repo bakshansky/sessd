@@ -15,7 +15,9 @@ cd /tmp/sessd-src
 rm -rf build build-verify build-fuzz build-cov
 meson setup build -Dtests=true
 ninja -C build
-meson test -C build --print-errorlogs
+# --no-rebuild avoids REGENERATE_BUILD on the copied source tree (the build
+# directory is generated here, so no regeneration is needed).
+meson test -C build --no-rebuild --print-errorlogs
 
 mkdir -p /out
 cp -f build/meson-logs/testlog.json /out/testlog.json

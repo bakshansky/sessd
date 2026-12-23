@@ -4,19 +4,21 @@
 #
 # Build.deb packages, run lintian, install them under systemd, check the
 # service, clients and PAM layout, then purge and verify cleanup.
-# Usage: sessd_package_test.sh REPO_DIR
+# Usage: sessd_package_test.sh REPO_DIR [BUILD_DIR]
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 REPO=${1:-"$ROOT"}
+BUILD=${2:-}
 
 # In the sandbox VM the git user may call only the sudoers wrapper, never apt
 # or dpkg directly. Only the root-owned, staging-level marker (copied from
 # /etc/sessd/sandbox-vm.marker by the sudoers wrapper after validation) may
 # route --packages to sandbox_mac_vm.sh. A git-writable marker inside the
-# checkout is ignored.
+# checkout is ignored. BUILD_DIR is the prebuilt unprivileged build tree so
+# that root does not invoke Meson/Ninja on git-controlled meson.build.
 if [ -f "$REPO/../sandbox.marker" ] && [ ! -L "$REPO/../sandbox.marker" ]; then
-	exec "$REPO/tests/integration/sandbox_mac_vm.sh" "$REPO"
+	exec "$REPO/tests/integration/sandbox_mac_vm.sh" "$REPO" "$BUILD"
 fi
 
 TMP=$(mktemp -d /tmp/sessd-package.XXXXXX)

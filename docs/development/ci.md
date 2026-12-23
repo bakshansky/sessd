@@ -59,9 +59,7 @@ Notes on the table:
   `distro-manifest.json`, whose entries are the images and host targets listed
   in the [manifest](../../.github/workflows/distro.yml); `pre-pull-images` pulls
   the container images into root's store. The exact entry count is read from
-  that JSON, not restated here. Each container image entry is a mutable tag
-  until infra supplies the digest, then `REFERENCE@sha256:<64 hex>` (see
-  [Digest-pin contract](#digest-pin-contract-for-container-base-images)).
+  that JSON, not restated here.
 - `fuzz-nightly.yml` requests `actions: read` in addition to `contents: read`
   so `gh run list` / `gh run download` can restore the previous corpus.
   `release.yml` alone requests `contents: write` for `gh release create`; it
@@ -80,7 +78,7 @@ Three self-hosted roles are used. All are Linux x64 and enrolled with labels
 | :--- | :--- | :--- |
 | `sessd-heavy` | Unprivileged self-hosted host with the full build toolchain (Meson, Ninja, GCC, Clang, `clang-tidy`, `gcovr`, Valgrind, Doxygen). The fuzz-smoke job additionally requires Clang + libFuzzer + the ASan runtime preinstalled in the image. The 8h fuzz job may install Clang only if root or passwordless `sudo -n` is available. | `audit-enabled`, `sanitizers`, `tsan`, `valgrind`, `coverage`, `fuzz-smoke`, `docs` (slow), and the `fuzz-nightly` targets from the matrix |
 | `trusted-only` | Rootful container with host PID/network and `CAP_NET_ADMIN`, **without** systemd PID 1. Emits `needs_root=true`, `needs_systemd=false`, `sudoers_wrapper=""` in `runner-meta.json`. | `rootful`, `pam-rootful`, `performance` and `pam-latency` |
-| `systemd-vm` | Private, single-capacity systemd VM with PID 1, logind, machinectl, podman images, aarch64 cross toolchain and narrow passwordless-sudo rules (wrapper plus exact `podman pull` argv regex): Emits `needs_root=true`, `needs_systemd=true`, `sudoers_wrapper=/usr/local/bin/live-state-systemd.sh` in `runner-meta.json`. Serialized through the shared `sessd-vm` concurrency group. | `live-systemd-vm`, `sandbox-mac`, `containerized-sessd`, `pre-pull-images`, and the whole `distro.yml` package/aarch64/musl matrix |
+| `systemd-vm` | Private, single-capacity systemd VM with PID 1, logind, machinectl, podman images, aarch64 cross toolchain and narrow passwordless-sudo rules (wrapper plus exact 12-image `podman pull`): Emits `needs_root=true`, `needs_systemd=true`, `sudoers_wrapper=/usr/local/bin/live-state-systemd.sh` in `runner-meta.json`. Serialized through the shared `sessd-vm` concurrency group. | `live-systemd-vm`, `sandbox-mac`, `containerized-sessd`, `pre-pull-images`, and the whole `distro.yml` package/aarch64/musl matrix |
 
 The authoritative JSON form of this table is
 [`RUNNER-REQUIREMENTS.json`](../../.github/workflows/RUNNER-REQUIREMENTS.json)
@@ -130,10 +128,10 @@ On `systemd-vm`, the git user has only two passwordless-sudo command patterns:
 
 ```
 /usr/local/bin/live-state-systemd.sh ...
-/usr/bin/podman pull "^(<exact distro image references>)$"
+/usr/bin/podman pull "^(<exact 12 distro images>)$"
 ```
 
-The second rule is argv-pinned to the exact distro images pulled by
+The second rule is argv-pinned to the exact 12 distro images pulled by
 `distro.yml` `pre-pull-images`; `oci-archive:`, `docker-archive:`, `pull *`,
 `podman run`, `podman exec`, `SETENV` and `NOPASSWD: ALL` are forbidden.
 For the full rule see `sudoers_rules` in
@@ -141,47 +139,15 @@ For the full rule see `sudoers_rules` in
 Root-owned cleanup of `sessd.service` and `sessdtest` runs inside the wrapper;
 the git user has no direct `sudo systemctl` or `sudo userdel` permission.
 
-### Digest-pin contract for container base images
-
-The distro base images are pinned by manifest digest (`REFERENCE@sha256:<64
-lowercase hex>`), not by mutable tags. **The exact digests are supplied by
-infra and are not in this tree yet**: until that handoff, the entries in
-`PODMAN_IMAGES` (`ops/runners/roles/systemd-vm.sh`), the `pre-pull-images`
-heredoc and `matrix-manifest` in `distro.yml`, and `images` in
+The workflows invoke it with the fixed mode list published in
 [`RUNNER-REQUIREMENTS.json`](../../.github/workflows/RUNNER-REQUIREMENTS.json)
-remain tag references. `pre-pull-images` needs no code change when the entries
-switch: `sudo podman pull "$image"` accepts either form and resolves the digest
-from the registry while keeping the tag in root's store for the package scripts.
-
-`podman_images_regex()` in `ops/runners/roles/systemd-vm.sh` escapes every
-`:` as `\:` (including the `@sha256:` separator, which sudoers rejects
-unescaped inside a C-quoted regex argument) and escapes dots as `[.]` plus the
-other POSIX ERE metacharacters; the 64 hex digits are literal `[0-9a-f]`. The
-generated sudoers rule therefore accepts only the exact pinned strings and
-rejects wildcard or transport-prefix argv. Use `tools/dev/check_podman_digests.py`
-for the handoff:
-
-```sh
-# On the provisioned systemd-vm (root podman store): emit pinned entries + sudoers regex/rule
-sudo python3 tools/dev/check_podman_digests.py emit
-# Offline alternative from a 'REFERENCE <digest>' list:
-python3 tools/dev/check_podman_digests.py emit --from-digests /path/to/digests.txt
-# Verify all sources and the sudoers regex agree:
-python3 tools/dev/check_podman_digests.py check
-python3 tools/dev/check_podman_digests.py check --require-digests
-```
-
-Paste the emitted `IMAGE@sha256:...` strings into `PODMAN_IMAGES`, the
-`pre-pull-images` heredoc, `matrix-manifest`, and `images` in
-`RUNNER-REQUIREMENTS.json`, and the emitted regex into `sudoers_rules` there;
-then re-run `check --require-digests` and `visudo -cf` on the generated
-drop-in. `docs/development/ci.md` and `docs/security.md` describe the contract,
-not a fixed image count, so no count needs updating when digests land.
-
-The workflows invoke it with 16 modes: `--chaos`, `--coverage`,
-`--systemd-privileges`, `--containerized`, `--packages`, `--rpm`, `--arch`,
-`--alpine`, `--void`, `--gentoo`, `--slackware-build`, `--slackware-install`,
-`--aarch64-cross`, `--aarch64-abi`, `--aarch64-system`, and `--musl-build-test`.
+under `roles.systemd-vm.sudoers_wrappers` / `sudoers_rules` (the authoritative
+mode whitelist is `MODE_RE` in
+[`ops/runners/roles/systemd-vm.sh`](../../ops/runners/roles/systemd-vm.sh)):
+`--chaos`, `--coverage`, `--systemd-privileges`, `--containerized`, `--packages`,
+`--rpm`, `--arch`, `--alpine`, `--void`, `--gentoo`, `--slackware-build`,
+`--slackware-install`, `--aarch64-cross`, `--aarch64-abi`, `--aarch64-system`,
+and `--musl-build-test`.
 Sudoers pins argv to `MODE --staging /opt/sessd/staging/<id>`: the root-only
 `--stage BUILD_DIR REPO_DIR [MARKER]` constructor snapshots an unprivileged
 checkout into a fresh `0700 root:root` directory under `/opt/sessd/staging`
@@ -199,18 +165,53 @@ from arbitrary root operations. The `Runner status` steps print the state of
 the GitHub runner service (unit `actions.runner.<org>.<name>.service`, see
 [`ops/runners/`](../../ops/runners/README.md)) as a diagnostic.
 
+### Root path hardening and opt-in unprivileged modes
+
+The root-owned dispatcher no longer invokes Meson or Ninja. `meson test` runs
+`ninja -n build.ninja` and, when any input is newer, `meson --internal
+regenerate` - which reads and executes git-controlled `meson.build`
+(`run_command`, `cc.links`, `configure_file`) even for a single test and even
+with `--no-rebuild`. Staging copies files without preserving mtimes while
+`build.ninja` keeps absolute source paths, so regeneration used to trigger on
+every root invocation. Instead:
+
+- `--chaos` / `--coverage` call `live_state_systemd.sh` and `test-live-state`
+  directly, then `gcovr`;
+- `--systemd-privileges` calls `systemd_privileges.sh` directly with
+  `SESSD_SYSTEMD_TEST=1`; the workflow checks its `systemd-privileges: ok`
+  line instead of a Meson `testlog.json`;
+- `--packages` with the sandbox marker calls `sandbox_mac_vm.sh` with a
+  prebuilt `build-mac` tree (built by `git`), so root does not run
+  `meson setup`/`ninja`;
+- `musl-build-test-entrypoint.sh` passes `--no-rebuild` to `meson test`.
+
+On top of that, the role ships an **opt-in unprivileged path** that is off by
+default so the current 16-mode sudoers contract stays intact during infra
+rollout. Infra enables it only after provisioning `/etc/subuid`, `/etc/subgid`,
+rootless Podman (`vfs` or `fuse-overlayfs` plus `slirp4netns`), user namespaces
+(`unshare -Ur true`) and the root-owned `0644`
+`/etc/sessd/unprivileged-modes.enabled` marker, together with
+`SESSD_UNPRIVILEGED_MODES=1` in the workflow environment. When enabled, the
+modes listed under `roles.systemd-vm.unprivileged_modes` in
+[`RUNNER-REQUIREMENTS.json`](../../.github/workflows/RUNNER-REQUIREMENTS.json)
+run through `/usr/local/bin/sessd-vm-unprivileged.sh` as the `git` user with
+rootless Podman and userns, without sudo or staging. The host-root modes
+(`--chaos`, `--systemd-privileges`, and `--packages` with the root-owned
+`/etc/sessd/sandbox-vm.marker`) continue through the staged sudoers wrapper.
+
 ### Residual trust boundary on the VM
 
 Staging closes the root podman invocation (`musl-build-test` no longer runs `sudo podman run ... sh -c`
 with `-v "$PWD"`) and the mechanical escape channels: TOCTOU between argv
 validation and execution, symlink and hardlink attacks on the staged tree,
 `.git` / `gitdir:` metadata and hooks, writable `:Z` checkout mounts, and
-`$PWD` in root argv. Those are real hardening wins, but **they are not a trust
-boundary**.
+`$PWD` in root argv. Removing Meson/Ninja from the root path closes the
+`REGENERATE_BUILD` interpreter path. Those are real hardening wins, but
+**they are not a trust boundary**.
 
 The residual risk is architectural: root on `systemd-vm` still executes
-payload derived from `HEAD` of `main` (`meson test -C "$BUILD"` and
-`tests/integration/*.sh` - packaging recipes, `dpkg-buildpackage`, rootful
+payload derived from `HEAD` of `main` in the remaining root-only modes
+(`tests/integration/*.sh` - packaging recipes, `dpkg-buildpackage`, rootful
 `podman --privileged --systemd=always`, `apparmor_parser`, `qemu-system-aarch64`
 and `virtiofsd`). `/opt/sessd` is populated from the same git-controlled checkout
 during provisioning, so making files root-owned changes who owns the bytes,
@@ -223,12 +224,12 @@ UID 0 without a sudoers wrapper at all). See
 for the attacker model and the trust boundary.
 
 Full closure of the trust boundary requires splitting the roles: an **unprivileged
-`systemd-vm`** for checkout, build and unprivileged tests, plus a **separate
-root-only runner** that accepts only a signed/pinned artifact (dist tarball +
-SHA-256/signature from a root-owned keyring) and executes only root-owned
-recipes provisioned from a pinned release tag. Until that split lands, treat
-the VM as part of the trusted computing base rather than a sandbox for
-untrusted code.
+`systemd-vm`** for checkout, build and unprivileged tests (the opt-in above is
+the first step), plus a **separate root-only runner** that accepts only a
+signed/pinned artifact (dist tarball + SHA-256/signature from a root-owned
+keyring) and executes only root-owned recipes provisioned from a pinned release
+tag. Until that split lands, treat the VM as part of the trusted computing base
+rather than a sandbox for untrusted code.
 
 ### Environments
 

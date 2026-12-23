@@ -7,6 +7,14 @@
 # would let a test escape into the host. Keep the privilege in one place, and
 # restore /etc/pam.d/su and remove the test user on every exit so a failed run
 # cannot leave the next one with a modified PAM stack.
+#
+# Root NEVER invokes Meson or Ninja here: `meson test` runs `ninja build.ninja`
+# -> `meson --internal regenerate` before any test, which parses and executes
+# git-controlled meson.build (run_command, cc.links, configure_file) as root,
+# even with --no-rebuild after staging (build.ninja records absolute source
+# paths from the unprivileged checkout). Instead, this wrapper calls root-owned
+# checks directly and relies on the build tree produced by the unprivileged
+# git user; SESSD_SYSTEMD_TEST=1 is supplied by the wrapper's own environment.
 set -eu
 
 MODE=both
@@ -113,12 +121,20 @@ if ! id "$TEST_USER" >/dev/null 2>&1; then
 	useradd -m -s /bin/bash "$TEST_USER"
 fi
 
+# Direct root-owned check entrypoints: no `meson test`, no `ninja`, no
+# REGENERATE_BUILD under UID 0. `$BUILD` is the already-built tree handed over
+# by the unprivileged git user (or its staged snapshot).
 run_chaos() {
 	"$ROOT/tests/integration/live_state_systemd.sh" "$BUILD"
 }
 
+# The `live-state` unit test is a C harness that needs no root privileges; it
+# must already have been run by the unprivileged build step. Root only runs
+# the live systemd/PAM/logind checks and collects gcovr coverage data.
 run_coverage() {
-	meson test -C "$BUILD" live-state --print-errorlogs
+	[ -x "$BUILD/test-live-state" ] ||
+		{ echo "live-state-systemd: ERROR $BUILD/test-live-state missing (build as git)" >&2; exit 1; }
+	"$BUILD/test-live-state"
 	run_chaos
 	gcovr --root "$ROOT" --filter '.*live_state_systemd\.c$' \
 		--xml -o "$BUILD/coverage-vm-live-state.xml" \
@@ -126,8 +142,11 @@ run_coverage() {
 	gcovr --root "$ROOT" --filter '.*live_state_systemd\.c$' "$BUILD"
 }
 
+# SESSD_SYSTEMD_TEST=1 comes from the wrapper, not from Meson's per-test env;
+# systemd_privileges.sh prints "systemd-privileges: ok" on success and exits 77
+# (SKIP) when the host lacks systemd/sessd.service.
 run_systemd_privileges() {
-	meson test -C "$BUILD" systemd-privileges --print-errorlogs
+	SESSD_SYSTEMD_TEST=1 "$ROOT/tests/integration/systemd_privileges.sh"
 }
 
 run_containerized() {
@@ -135,7 +154,7 @@ run_containerized() {
 }
 
 run_packages() {
-	"$ROOT/tests/integration/sessd_package_test.sh" "$ROOT"
+	"$ROOT/tests/integration/sessd_package_test.sh" "$ROOT" "$BUILD"
 }
 
 run_rpm() {

@@ -25,7 +25,7 @@ concurrency:
 jobs:
   # GitHub-hosted and image-free: the JSON list of every container base image
   # and aarch64 target this workflow uses. The single-capacity systemd VM is
-  # reconciled against the distro entries below by pre-pull-images; keep
+  # reconciled against the 12 distro entries below by pre-pull-images; keep
   # both lists in sync.
   matrix-manifest:
     name: Matrix manifest
@@ -162,19 +162,10 @@ jobs:
           path: distro-manifest.json
           retention-days: 30
 
-  # Reconcile the single-capacity systemd VM with the distro images in the
+  # Reconcile the single-capacity systemd VM with the 12 distro images in the
   # manifest before any package job runs. The package scripts execute as root
   # through the sudoers wrapper, so the pulls must land in root's podman store:
-  # runner provisioning pins `sudo podman pull` to those exact images.
-  #
-  # Digest-pin contract: every line below is either a mutable tag REFERENCE
-  # (until infra publishes the digests) or REFERENCE@sha256:<64 lowercase hex>.
-  # `sudo podman pull "$image"` works unchanged on both forms; podman resolves
-  # the digest from the registry and stores the image under that exact digest,
-  # while the tag is still present for the package scripts. Keep this list,
-  # PODMAN_IMAGES in ops/runners/roles/systemd-vm.sh and `images` plus
-  # `sudoers_rules` in RUNNER-REQUIREMENTS.json in sync; run
-  # `python3 tools/dev/check_podman_digests.py --check` to verify.
+  # runner provisioning pins `sudo podman pull` to those exact 12 images.
   # NOTE: the --gentoo mode additionally boots gentoo/stage3:systemd; add that
   # tag here too if the reconciliation plan tracks it as a separate image.
   pre-pull-images:
@@ -184,7 +175,7 @@ jobs:
     environment: vm
     timeout-minutes: 60
     steps:
-      - name: Pull all distro base images
+      - name: Pull all 12 distro base images
         run: |
           set -u
           images="
@@ -230,6 +221,8 @@ jobs:
     runs-on: [self-hosted, linux, x64, systemd-vm]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
+    env:
+      SESSD_UNPRIVILEGED_MODES: ${{ vars.SESSD_UNPRIVILEGED_MODES || '0' }}
     timeout-minutes: 90
     needs: [pre-pull-images]
     steps:
@@ -241,8 +234,12 @@ jobs:
       - name: Build, install, and purge .deb packages
         run: |
           rc=0
-          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
-          sudo /usr/local/bin/live-state-systemd.sh --packages --staging "$stage" || rc=$?
+          if [ "${SESSD_UNPRIVILEGED_MODES:-0}" = "1" ]; then
+            /usr/local/bin/sessd-vm-unprivileged.sh --packages "$PWD" || rc=$?
+          else
+            stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
+            sudo /usr/local/bin/live-state-systemd.sh --packages --staging "$stage" || rc=$?
+          fi
           cat > package-result.json <<JSON
           {"distro":"debian:13,debian:12,ubuntu:24.04,ubuntu:22.04","image":"debian:13,debian:12,ubuntu:24.04,ubuntu:22.04","rc":${rc},"artifact_path":null}
           JSON
@@ -267,6 +264,8 @@ jobs:
     runs-on: [self-hosted, linux, x64, systemd-vm]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
+    env:
+      SESSD_UNPRIVILEGED_MODES: ${{ vars.SESSD_UNPRIVILEGED_MODES || '0' }}
     timeout-minutes: 60
     needs: [package-deb]
     steps:
@@ -278,8 +277,12 @@ jobs:
       - name: Build, install, upgrade, and remove RPM packages
         run: |
           rc=0
-          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
-          sudo /usr/local/bin/live-state-systemd.sh --rpm --staging "$stage" || rc=$?
+          if [ "${SESSD_UNPRIVILEGED_MODES:-0}" = "1" ]; then
+            /usr/local/bin/sessd-vm-unprivileged.sh --rpm "$PWD" || rc=$?
+          else
+            stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
+            sudo /usr/local/bin/live-state-systemd.sh --rpm --staging "$stage" || rc=$?
+          fi
           cat > package-result.json <<JSON
           {"distro":"fedora:42,rockylinux:10,opensuse/tumbleweed","image":"fedora:42,rockylinux:10,opensuse/tumbleweed","rc":${rc},"artifact_path":null}
           JSON
@@ -304,6 +307,8 @@ jobs:
     runs-on: [self-hosted, linux, x64, systemd-vm]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
+    env:
+      SESSD_UNPRIVILEGED_MODES: ${{ vars.SESSD_UNPRIVILEGED_MODES || '0' }}
     timeout-minutes: 45
     needs: [package-rpm]
     steps:
@@ -315,8 +320,12 @@ jobs:
       - name: Build, install, reinstall, and remove the Arch package
         run: |
           rc=0
-          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
-          sudo /usr/local/bin/live-state-systemd.sh --arch --staging "$stage" || rc=$?
+          if [ "${SESSD_UNPRIVILEGED_MODES:-0}" = "1" ]; then
+            /usr/local/bin/sessd-vm-unprivileged.sh --arch "$PWD" || rc=$?
+          else
+            stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
+            sudo /usr/local/bin/live-state-systemd.sh --arch --staging "$stage" || rc=$?
+          fi
           cat > package-result.json <<JSON
           {"distro":"archlinux:base-devel","image":"archlinux:base-devel","rc":${rc},"artifact_path":null}
           JSON
@@ -341,6 +350,8 @@ jobs:
     runs-on: [self-hosted, linux, x64, systemd-vm]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
+    env:
+      SESSD_UNPRIVILEGED_MODES: ${{ vars.SESSD_UNPRIVILEGED_MODES || '0' }}
     timeout-minutes: 45
     needs: [package-arch]
     steps:
@@ -352,8 +363,12 @@ jobs:
       - name: Build, install, and remove the Alpine package
         run: |
           rc=0
-          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
-          sudo /usr/local/bin/live-state-systemd.sh --alpine --staging "$stage" || rc=$?
+          if [ "${SESSD_UNPRIVILEGED_MODES:-0}" = "1" ]; then
+            /usr/local/bin/sessd-vm-unprivileged.sh --alpine "$PWD" || rc=$?
+          else
+            stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
+            sudo /usr/local/bin/live-state-systemd.sh --alpine --staging "$stage" || rc=$?
+          fi
           cat > package-result.json <<JSON
           {"distro":"alpine:3.22","image":"alpine:3.22","rc":${rc},"artifact_path":null}
           JSON
@@ -378,6 +393,8 @@ jobs:
     runs-on: [self-hosted, linux, x64, systemd-vm]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
+    env:
+      SESSD_UNPRIVILEGED_MODES: ${{ vars.SESSD_UNPRIVILEGED_MODES || '0' }}
     timeout-minutes: 60
     needs: [package-alpine]
     steps:
@@ -389,8 +406,12 @@ jobs:
       - name: Build, install, and remove the Void packages
         run: |
           rc=0
-          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
-          sudo /usr/local/bin/live-state-systemd.sh --void --staging "$stage" || rc=$?
+          if [ "${SESSD_UNPRIVILEGED_MODES:-0}" = "1" ]; then
+            /usr/local/bin/sessd-vm-unprivileged.sh --void "$PWD" || rc=$?
+          else
+            stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
+            sudo /usr/local/bin/live-state-systemd.sh --void --staging "$stage" || rc=$?
+          fi
           cat > package-result.json <<JSON
           {"distro":"ghcr.io/void-linux/void-glibc","image":"ghcr.io/void-linux/void-glibc","rc":${rc},"artifact_path":null}
           JSON
@@ -415,6 +436,8 @@ jobs:
     runs-on: [self-hosted, linux, x64, systemd-vm]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
+    env:
+      SESSD_UNPRIVILEGED_MODES: ${{ vars.SESSD_UNPRIVILEGED_MODES || '0' }}
     timeout-minutes: 90
     needs: [package-void]
     steps:
@@ -426,8 +449,12 @@ jobs:
       - name: Build, install, and remove the Gentoo packages
         run: |
           rc=0
-          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
-          sudo /usr/local/bin/live-state-systemd.sh --gentoo --staging "$stage" || rc=$?
+          if [ "${SESSD_UNPRIVILEGED_MODES:-0}" = "1" ]; then
+            /usr/local/bin/sessd-vm-unprivileged.sh --gentoo "$PWD" || rc=$?
+          else
+            stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
+            sudo /usr/local/bin/live-state-systemd.sh --gentoo --staging "$stage" || rc=$?
+          fi
           cat > package-result.json <<JSON
           {"distro":"gentoo/stage3","image":"gentoo/stage3","rc":${rc},"artifact_path":null}
           JSON
@@ -452,6 +479,8 @@ jobs:
     runs-on: [self-hosted, linux, x64, systemd-vm]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
+    env:
+      SESSD_UNPRIVILEGED_MODES: ${{ vars.SESSD_UNPRIVILEGED_MODES || '0' }}
     timeout-minutes: 45
     needs: [package-gentoo]
     steps:
@@ -463,8 +492,12 @@ jobs:
       - name: Build the Slackware package
         run: |
           rc=0
-          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
-          sudo /usr/local/bin/live-state-systemd.sh --slackware-build --staging "$stage" || rc=$?
+          if [ "${SESSD_UNPRIVILEGED_MODES:-0}" = "1" ]; then
+            /usr/local/bin/sessd-vm-unprivileged.sh --slackware-build "$PWD" || rc=$?
+          else
+            stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
+            sudo /usr/local/bin/live-state-systemd.sh --slackware-build --staging "$stage" || rc=$?
+          fi
           artifact=$(find "$PWD" -maxdepth 1 -name 'sessd-*.txz' -print -quit)
           cat > package-result.json <<JSON
           {"distro":"docker.io/vbatts/slackware:15.0","image":"docker.io/vbatts/slackware:15.0","rc":${rc},"artifact_path":"${artifact}"}
@@ -499,6 +532,8 @@ jobs:
     runs-on: [self-hosted, linux, x64, systemd-vm]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
+    env:
+      SESSD_UNPRIVILEGED_MODES: ${{ vars.SESSD_UNPRIVILEGED_MODES || '0' }}
     timeout-minutes: 30
     needs: [package-slackware-build]
     steps:
@@ -516,8 +551,12 @@ jobs:
       - name: Install, start, and remove the Slackware package
         run: |
           rc=0
-          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
-          sudo /usr/local/bin/live-state-systemd.sh --slackware-install --staging "$stage" || rc=$?
+          if [ "${SESSD_UNPRIVILEGED_MODES:-0}" = "1" ]; then
+            /usr/local/bin/sessd-vm-unprivileged.sh --slackware-install "$PWD" || rc=$?
+          else
+            stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
+            sudo /usr/local/bin/live-state-systemd.sh --slackware-install --staging "$stage" || rc=$?
+          fi
           artifact=$(find "$PWD" -maxdepth 1 -name 'sessd-*.txz' -print -quit)
           cat > package-result.json <<JSON
           {"distro":"docker.io/vbatts/slackware:15.0","image":"docker.io/vbatts/slackware:15.0","rc":${rc},"artifact_path":"${artifact}"}
@@ -543,6 +582,8 @@ jobs:
     runs-on: [self-hosted, linux, x64, systemd-vm]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
+    env:
+      SESSD_UNPRIVILEGED_MODES: ${{ vars.SESSD_UNPRIVILEGED_MODES || '0' }}
     timeout-minutes: 45
     needs: [package-slackware-install]
     steps:
@@ -554,8 +595,12 @@ jobs:
       - name: Cross-build and run unit tests
         run: |
           rc=0
-          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
-          sudo /usr/local/bin/live-state-systemd.sh --aarch64-cross --staging "$stage" || rc=$?
+          if [ "${SESSD_UNPRIVILEGED_MODES:-0}" = "1" ]; then
+            /usr/local/bin/sessd-vm-unprivileged.sh --aarch64-cross "$PWD" || rc=$?
+          else
+            stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
+            sudo /usr/local/bin/live-state-systemd.sh --aarch64-cross --staging "$stage" || rc=$?
+          fi
           cat > package-result.json <<JSON
           {"distro":"aarch64-cross","image":null,"rc":${rc},"artifact_path":null}
           JSON
@@ -580,6 +625,8 @@ jobs:
     runs-on: [self-hosted, linux, x64, systemd-vm]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
+    env:
+      SESSD_UNPRIVILEGED_MODES: ${{ vars.SESSD_UNPRIVILEGED_MODES || '0' }}
     timeout-minutes: 30
     needs: [aarch64-cross]
     steps:
@@ -591,8 +638,12 @@ jobs:
       - name: Compare utmp structures
         run: |
           rc=0
-          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
-          sudo /usr/local/bin/live-state-systemd.sh --aarch64-abi --staging "$stage" || rc=$?
+          if [ "${SESSD_UNPRIVILEGED_MODES:-0}" = "1" ]; then
+            /usr/local/bin/sessd-vm-unprivileged.sh --aarch64-abi "$PWD" || rc=$?
+          else
+            stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
+            sudo /usr/local/bin/live-state-systemd.sh --aarch64-abi --staging "$stage" || rc=$?
+          fi
           cat > package-result.json <<JSON
           {"distro":"aarch64-abi","image":null,"rc":${rc},"artifact_path":null}
           JSON
@@ -617,6 +668,8 @@ jobs:
     runs-on: [self-hosted, linux, x64, systemd-vm]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
+    env:
+      SESSD_UNPRIVILEGED_MODES: ${{ vars.SESSD_UNPRIVILEGED_MODES || '0' }}
     timeout-minutes: 120
     needs: [aarch64-abi]
     steps:
@@ -628,8 +681,12 @@ jobs:
       - name: Boot, build, and test aarch64
         run: |
           rc=0
-          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
-          sudo /usr/local/bin/live-state-systemd.sh --aarch64-system --staging "$stage" || rc=$?
+          if [ "${SESSD_UNPRIVILEGED_MODES:-0}" = "1" ]; then
+            /usr/local/bin/sessd-vm-unprivileged.sh --aarch64-system "$PWD" || rc=$?
+          else
+            stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
+            sudo /usr/local/bin/live-state-systemd.sh --aarch64-system --staging "$stage" || rc=$?
+          fi
           cat > package-result.json <<JSON
           {"distro":"aarch64-qemu","image":"/var/lib/sessd-aarch64/debian-13-genericcloud-arm64.qcow2","rc":${rc},"artifact_path":null}
           JSON
@@ -657,6 +714,8 @@ jobs:
     runs-on: [self-hosted, linux, x64, systemd-vm]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     environment: vm
+    env:
+      SESSD_UNPRIVILEGED_MODES: ${{ vars.SESSD_UNPRIVILEGED_MODES || '0' }}
     timeout-minutes: 60
     needs: [pre-pull-images]
     steps:
@@ -668,19 +727,28 @@ jobs:
       # The argv-validated sudoers wrapper stages a root-owned, link-free
       # snapshot and runs a fixed, root-owned entrypoint under alpine:3.22
       # with --cap-drop=ALL. No workflow shell code and no bind mount of the
-      # git-controlled checkout is handed to root/podman. Any build/test
-      # failure on musl, or any unexpected SKIP/ERROR, fails this job.
+      # git-controlled checkout is handed to root/podman. With the opt-in
+      # enabled, the rootless helper runs the same fixed entrypoint as git.
+      # Any build/test failure on musl, or any unexpected SKIP/ERROR, fails
+      # this job.
       - name: Build and test under musl (Alpine 3.22)
         id: musl
+        env:
+          SESSD_UNPRIVILEGED_MODES: ${{ vars.SESSD_UNPRIVILEGED_MODES || '0' }}
         run: |
           set +e
           image=alpine:3.22
           mkdir -p musl-out
-          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
-          sudo /usr/local/bin/live-state-systemd.sh --musl-build-test --staging "$stage"
-          tests_rc=$?
-          cp -f "$stage/out/testlog.json" musl-out/testlog.json 2>/dev/null || true
-          cp -f "$stage/out/testlog.txt" musl-out/testlog.txt 2>/dev/null || true
+          if [ "${SESSD_UNPRIVILEGED_MODES:-0}" = "1" ]; then
+            /usr/local/bin/sessd-vm-unprivileged.sh --musl-build-test "$PWD"
+            tests_rc=$?
+          else
+            stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD")
+            sudo /usr/local/bin/live-state-systemd.sh --musl-build-test --staging "$stage"
+            tests_rc=$?
+            cp -f "$stage/out/testlog.json" musl-out/testlog.json 2>/dev/null || true
+            cp -f "$stage/out/testlog.txt" musl-out/testlog.txt 2>/dev/null || true
+          fi
           if [ "$tests_rc" -eq 0 ]; then ok=true; else ok=false; fi
           cat > musl-result.json <<JSON
           {"job":"musl-build-test","image":"${image}","tests_rc":${tests_rc},"ok":${ok}}

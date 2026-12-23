@@ -15,6 +15,7 @@
 set -eu
 
 ROOT=${1:?usage: sandbox_mac_vm.sh REPO_DIR}
+BUILD=${2:-}
 WORK=$(mktemp -d /tmp/sessd-sandbox-mac.XXXXXX)
 
 cleanup() {
@@ -40,28 +41,36 @@ apt-get -o Acquire::http::Timeout=60 -o Acquire::https::Timeout=60 -o Acquire::R
 apt-get -y -qq install apparmor apparmor-utils >/dev/null 2>&1 || true
 apt-get -y -qq install selinux-policy-dev >/dev/null 2>&1 || true
 
-mkdir -p "$WORK/source"
-tar -C "$ROOT" --exclude=.git --exclude='build*' --exclude='__pycache__' \
-	-cf - . | tar -C "$WORK/source" -xf -
-cd "$WORK/source"
+# Use the prebuilt, unprivileged build tree when supplied (staged snapshot),
+# so root never invokes Meson/Ninja on git-controlled meson.build. Without an
+# explicit BUILD the legacy standalone path builds from $ROOT as before.
+if [ -n "$BUILD" ]; then
+	[ -x "$BUILD/tests/integration/pam-harness" ] ||
+		fail "pam-harness not found in $BUILD (build as git)"
+	SOURCE="$ROOT"
+	HARNESS="$BUILD/tests/integration/pam-harness"
+else
+	mkdir -p "$WORK/source"
+	tar -C "$ROOT" --exclude=.git --exclude='build*' --exclude='__pycache__' \
+		-cf - . | tar -C "$WORK/source" -xf -
+	SOURCE="$WORK/source"
+	dpkg-buildpackage -us -uc -b || fail "dpkg-buildpackage failed"
+	apt-get -y -qq install \
+		"$WORK"/sessd_*.deb \
+		"$WORK"/libpam-sessd_*.deb \
+		"$WORK"/sessd-clients_*.deb \
+		"$WORK"/sessd-tools_*.deb ||
+		fail "cannot install the built packages"
+	meson setup build-mac -Dtests=true -Dpam=enabled >/dev/null ||
+		fail "meson setup failed"
+	ninja -C build-mac tests/integration/pam-harness >/dev/null ||
+		fail "cannot build pam-harness"
+	HARNESS="$SOURCE/build-mac/tests/integration/pam-harness"
+fi
 
-dpkg-buildpackage -us -uc -b || fail "dpkg-buildpackage failed"
-apt-get -y -qq install \
-	"$WORK"/sessd_*.deb \
-	"$WORK"/libpam-sessd_*.deb \
-	"$WORK"/sessd-clients_*.deb \
-	"$WORK"/sessd-tools_*.deb ||
-	fail "cannot install the built packages"
-
-meson setup build-mac -Dtests=true -Dpam=enabled >/dev/null ||
-	fail "meson setup failed"
-ninja -C build-mac tests/integration/pam-harness >/dev/null ||
-	fail "cannot build pam-harness"
-
-SESSD_SANDBOX_TEST=1 "$WORK/source/tests/integration/systemd_sandbox_vm.sh" ||
+SESSD_SANDBOX_TEST=1 "$SOURCE/tests/integration/systemd_sandbox_vm.sh" ||
 	fail "sandbox, load, or shadow-writer test failed"
-SESSD_MAC_TEST=1 "$WORK/source/tests/integration/mac_test_vm.sh" \
-	"$WORK/source/build-mac/tests/integration/pam-harness" ||
+SESSD_MAC_TEST=1 "$SOURCE/tests/integration/mac_test_vm.sh" "$HARNESS" ||
 	fail "AppArmor/SELinux test failed"
 
 echo "sandbox-mac: ok"

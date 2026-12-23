@@ -244,39 +244,48 @@ and [sudoers wrapper](development/ci.md#sudoers-wrapper)) narrows the `git` to
 root boundary to:
 
 - a single root-owned entrypoint `/usr/local/bin/live-state-systemd.sh` with
-  an argv-pinned regex `MODE --staging /opt/sessd/staging/<id>` over 15 modes;
+  an argv-pinned regex `MODE --staging /opt/sessd/staging/<id>` over the mode
+  whitelist published in
+  [`RUNNER-REQUIREMENTS.json`](../.github/workflows/RUNNER-REQUIREMENTS.json);
   `env_reset`, `secure_path`, `use_pty`, `root:root 0440` drop-ins, `visudo -cf`;
-- a second pinned rule `sudo podman pull` limited by argv regex to the exact
-  distro image references (`REFERENCE@sha256:<64 lowercase hex>` after infra
-  issues the digests; mutable tags until then); `podman run`, `podman exec`,
-  `sh -c`, `bash -c`, `pull *`, `NOPASSWD: ALL` and `SETENV` are forbidden for
-  `git`;
+- a second pinned rule `sudo podman pull` limited to the exact 12 distro
+  images; `podman run`, `podman exec`, `sh -c`, `bash -c`, `pull *`,
+  `NOPASSWD: ALL` and `SETENV` are forbidden for `git`;
 - root-owned staging under `/opt/sessd/staging` (`0700 root:root`, fresh per
   run), where root verifies ownership, `mode & 022 == 0`, absence of symlinks,
   hardlinks and `.git`, and a SHA-256 receipt before launching anything;
 - root-owned scripts in `/opt/sessd` and root-owned cleanup of
   `/etc/pam.d/su`, `sessdtest` and the staging directory.
 
-The `podman pull` digest-pin contract further removes mutable tag drift from
-the supply chain: `pre-pull-images` pulls `REFERENCE@sha256:<64 hex>` once infra
-publishes the exact digests, so a tag move in a registry cannot change which
-layers land in root's podman store. `podman_images_regex()` escapes `@sha256:`
-as `@sha256\:` (sudoers rejects an unescaped colon in a C-quoted regex
-argument) and every other regex metacharacter, keeping the sudoers argv rule
-exact for the pinned strings. Until infra delivers the digests, the checked-in
-entries remain tags and `tools/dev/check_podman_digests.py check` confirms the
-sources and sudoers regex agree; `emit` produces the pinned entries and regex,
-and `check --require-digests` gates the final handoff.
-
 This closes the root podman invocation (`musl-build-test` no longer runs `sudo podman run ... sh -c`
 with `-v "$PWD"`) and the mechanical escape channels (TOCTOU, symlink/hardlink,
 `.git`/`gitdir:` hooks, writable `:Z` checkout mounts, `$PWD` in root argv).
-**It does not close the trust boundary.** Root still executes payload derived from `HEAD` of
-`main` (`meson test`, integration scripts, packaging recipes) inside staging,
-and `/opt/sessd` is provisioned from the same checkout: ownership of the bytes
-is not provenance of the bytes. The contract above is the *target* for infra;
-the currently provisioned `systemd-vm` role still uses the pre-staging argv
-shape.
+The root dispatcher also no longer invokes `meson test` or `ninja`: Meson's
+`REGENERATE_BUILD` cannot parse git-controlled `meson.build` as UID 0, and the
+sandbox-mac build tree is produced by the unprivileged `git` user before
+staging. **It does not close the trust boundary.** Root still executes payload
+derived from `HEAD` of `main` (integration scripts, packaging recipes) inside
+staging, and `/opt/sessd` is provisioned from the same checkout: ownership of
+the bytes is not provenance of the bytes. The contract above is the *target*
+for infra; the currently provisioned `systemd-vm` role still uses the
+pre-staging argv shape.
+
+### Opt-in unprivileged mode contract
+
+The role ships a root-owned opt-in dispatcher,
+`/usr/local/bin/sessd-vm-unprivileged.sh`, which is **inactive by default** so
+the existing staged sudoers contract keeps working during infra rollout. It
+activates only when infra sets both `SESSD_UNPRIVILEGED_MODES=1` and a
+root-owned `0644` `/etc/sessd/unprivileged-modes.enabled` marker after
+provisioning `/etc/subuid`, `/etc/subgid`, rootless Podman (`vfs` or
+`fuse-overlayfs` plus `slirp4netns`) and user namespaces for the `git` user.
+The exact mode lists and prerequisites are in
+[`RUNNER-REQUIREMENTS.json`](../.github/workflows/RUNNER-REQUIREMENTS.json)
+under `roles.systemd-vm.unprivileged_modes`. Modes that do not need host UID 0
+then run as `git` with rootless Podman/userns without sudo or staging.
+`--chaos`, `--systemd-privileges`, and `--packages` with the root-owned
+`/etc/sessd/sandbox-vm.marker` remain host-root and continue through the
+staged sudoers wrapper.
 
 Full closure requires an unprivileged `systemd-vm` (checkout, build,
 unprivileged tests) plus a separate **root-only runner** that accepts only a

@@ -1304,9 +1304,9 @@ jobs:
           fi
           echo "sudo wrapper present and executable: $wrapper"
 
-      # systemd-privileges is registered in meson.build with its opt-in derived
-      # from -Dsystemd, so force that option on (a step-level env would be
-      # overridden by Meson's per-test env). The test also needs root + PID 1.
+      # -Dsystemd=enabled builds the host systemd integration components; the
+      # privileged checks themselves are invoked directly by the root-owned
+      # wrapper (no `meson test`, no REGENERATE_BUILD under root).
       - name: Configure
         run: |
           set -eo pipefail
@@ -1327,44 +1327,19 @@ jobs:
       # systemd-privileges needs root, systemd PID 1 and sessd.service, so it
       # runs only on this role (the rootful trusted-only jobs exit 77). It
       # goes through the dedicated, validated --systemd-privileges wrapper
-      # mode; SESSD_SYSTEMD_TEST=1 comes from -Dsystemd=enabled. Meson reports
-      # exit 77 as SKIP and still exits 0, so the anti-SKIP gate below requires
-      # result == OK.
+      # mode, which invokes the root-owned systemd_privileges.sh directly
+      # (no `meson test`, so no REGENERATE_BUILD under root) and prints
+      # "systemd-privileges: ok" on success. The script exits 77 on SKIP,
+      # which Meson would otherwise report as SKIP with exit 0; check the
+      # success line to reject a SKIP.
       - name: systemd-privileges (must not skip)
         shell: bash
         run: |
           set -eo pipefail
           stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD/build-vm" "$PWD")
-          sudo /usr/local/bin/live-state-systemd.sh --systemd-privileges --staging "$stage"
-          python3 - <<'PY'
-          import json
-          import sys
-
-          log = "build-vm/meson-logs/testlog.json"
-          results = []
-          try:
-              with open(log, encoding="utf-8") as stream:
-                  for line in stream:
-                      line = line.strip()
-                      if not line:
-                          continue
-                      entry = json.loads(line)
-                      name = entry.get("name", "")
-                      if name == "systemd-privileges" or name.endswith(":systemd-privileges"):
-                          results.append(entry.get("result"))
-          except OSError as error:
-              print("ERROR: cannot read %s: %s" % (log, error), file=sys.stderr)
-              sys.exit(1)
-
-          if not results:
-              print("ERROR: systemd-privileges missing from %s" % log, file=sys.stderr)
-              sys.exit(1)
-          if any(result != "OK" for result in results):
-              print("ERROR: systemd-privileges result=%s (SKIP is not PASS)"
-                    % results, file=sys.stderr)
-              sys.exit(1)
-          print("systemd-privileges executed: %d result(s), all OK" % len(results))
-          PY
+          sudo /usr/local/bin/live-state-systemd.sh --systemd-privileges --staging "$stage" |
+            tee systemd-privileges.out
+          grep -qx 'systemd-privileges: ok' systemd-privileges.out
 
       - name: Runner status
         if: always()
@@ -1432,27 +1407,28 @@ jobs:
             exit 1
           }
 
-      # The VM runner's git user may only call this sudoers wrapper. The
-      # root-owned /etc/sessd/sandbox-vm.marker is staged by --stage, which
-      # routes --packages to sandbox_mac_vm.sh without any git-controlled
-      # marker or new sudo flag. Tee the combined output so the anti-SKIP gate
-      # below can parse the real "mac-test: ok (apparmor=1 selinux=0)" marker
-      # the standalone script prints - sandbox_mac_vm.sh builds under a
-      # temporary $WORK/source and cleans it up, so no meson testlog.json.
+      # Build the pam-harness unprivileged first so root never invokes Meson or
+      # Ninja on git-controlled meson.build. The root-owned
+      # /etc/sessd/sandbox-vm.marker is staged by --stage, which routes
+      # --packages to sandbox_mac_vm.sh with the staged build tree; no
+      # git-controlled marker and no new sudo flag. Tee the combined output so
+      # the anti-SKIP gate below can parse the real
+      # "mac-test: ok (apparmor=1 selinux=0)" marker.
       - name: Sandbox and MAC tests (sudoers wrapper)
         shell: bash
         run: |
           set -eo pipefail
-          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD" "$PWD" /etc/sessd/sandbox-vm.marker)
+          rm -rf build-mac
+          meson setup build-mac -Dtests=true -Dpam=enabled
+          ninja -C build-mac tests/integration/pam-harness
+          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD/build-mac" "$PWD" /etc/sessd/sandbox-vm.marker)
           sudo /usr/local/bin/live-state-systemd.sh --packages --staging "$stage" 2>&1 | tee sandbox-mac.out
 
       # The sandbox/MAC suite runs as standalone scripts under the sudoers
-      # wrapper, not through `meson test`, and the build tree lives inside a
-      # temporary $WORK/source that cleanup removes. There is no testlog.json:
-      # check the "mac-test: ok (...)" line that mac_test_vm.sh prints on
-      # success (with apparmor=/selinux= 1 or 0) in the tee'd output instead;
-      # a SKIP (script never reaching that line) or an unenforced LSM is not
-      # a pass.
+      # wrapper, not through `meson test`, so there is no testlog.json: check
+      # the "mac-test: ok (...)" line that mac_test_vm.sh prints on success
+      # (with apparmor=/selinux= 1 or 0) in the tee'd output instead; a SKIP
+      # (script never reaching that line) or an unenforced LSM is not a pass.
       - name: Anti-SKIP gate and emit mac-result.json
         shell: bash
         run: |
@@ -1712,15 +1688,24 @@ jobs:
 
       # --containerized is a mode of the sudoers wrapper implemented in
       # tests/integration/live-state-systemd.sh ("--containerized" ->
-      # run_containerized -> sessd_containerized.sh). It runs sessd in rootful
-      # Podman with --pid=host --network=host and checks the private-PID
-      # warning in a second container.
+      # run_containerized -> sessd_containerized.sh). It runs sessd in Podman
+      # with --pid=host --network=host and checks the private-PID warning in a
+      # second container. When infra opts in (SESSD_UNPRIVILEGED_MODES=1 plus
+      # /etc/sessd/unprivileged-modes.enabled), the same mode runs through the
+      # rootless helper as the git user; otherwise the 16-mode staged sudoers
+      # contract is unchanged.
       - name: Containerized sessd and host-PID close
         shell: bash
+        env:
+          SESSD_UNPRIVILEGED_MODES: ${{ vars.SESSD_UNPRIVILEGED_MODES || '0' }}
         run: |
           set -eo pipefail
-          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD/build-vm" "$PWD")
-          sudo /usr/local/bin/live-state-systemd.sh --containerized --staging "$stage" 2>&1 | tee containerized.out
+          if [ "${SESSD_UNPRIVILEGED_MODES:-0}" = "1" ]; then
+            /usr/local/bin/sessd-vm-unprivileged.sh --containerized "$PWD/build-vm" "$PWD" 2>&1 | tee containerized.out
+          else
+            stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD/build-vm" "$PWD")
+            sudo /usr/local/bin/live-state-systemd.sh --containerized --staging "$stage" 2>&1 | tee containerized.out
+          fi
 
       # Record the three observable contract properties and the pass flag. A
       # SKIP (script never reaching "all checks passed") is not a pass.

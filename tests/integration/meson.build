@@ -61,18 +61,20 @@ test(
 # The script controls the host's sessd.service, so it can only do real work
 # under the systemd VM's sudoers wrapper. Every environment-gated branch
 # exits 77, which Meson reports as SKIP instead of a false PASS.
-# The VM job supplies SESSD_SYSTEMD_TEST=1 through the wrapper's built-in
-# copy.
-test(
-	'systemd-privileges',
-	sh,
-	args: [
-		join_paths(meson.current_source_dir(), 'systemd_privileges.sh'),
-	],
-	env: {'SESSD_SYSTEMD_TEST': get_option('systemd') == 'enabled' ? '1' : '0'},
-	suite: 'integration',
-	timeout: 60,
-)
+# On the VM the wrapper runs the root-owned systemd_privileges.sh directly
+# (no `meson test` under root, so no REGENERATE_BUILD on git-controlled
+# meson.build) and sets SESSD_SYSTEMD_TEST=1 itself. The registration below
+# is the explicit SKIP case for builds without systemd (including the
+# unprivileged coverage lane's skip guard).
+if get_option('systemd') == 'disabled'
+	test(
+		'systemd-privileges',
+		sh,
+		args: ['-c', 'echo "systemd-privileges: SKIP requires systemd" >&2; exit 77'],
+		suite: 'integration',
+		timeout: 60,
+	)
+endif
 
 test(
 	'smoke',
