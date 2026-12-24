@@ -457,6 +457,35 @@ test_guards(void)
 	return 0;
 }
 
+static int
+test_fifo_target_does_not_hang(void)
+{
+	struct sessd_shadow_config config;
+	struct sessd_shadow       *shadow = NULL;
+	struct sessd_shadow_entry  entry = {
+		.user = "alice",
+		.tty = "pts/1",
+		.host = "",
+		.pid = 1,
+		.timestamp_us = INT64_C(1700000000000000),
+	};
+	char  template[] = "/tmp/sessd-shadow-fifo-XXXXXX";
+	char *directory = mkdtemp(template);
+	char  path[SESSD_MAX_PATH_LEN];
+
+	ASSERT_TRUE(directory != NULL);
+	ASSERT_EQ_INT(make_config(&config, directory, true, false), 0);
+	ASSERT_EQ_INT(join_path(directory, "wtmp", path, sizeof(path)), 0);
+	ASSERT_EQ_INT(mkfifo(path, 0600), 0);
+	ASSERT_EQ_INT(sessd_shadow_init(&config, &shadow), 0);
+	/* Opening a FIFO for writing with no reader must not block the daemon. */
+	ASSERT_EQ_INT(sessd_shadow_record_login(shadow, &entry), 0);
+	sessd_shadow_destroy(shadow);
+	ASSERT_EQ_INT(unlink(path), 0);
+	ASSERT_EQ_INT(rmdir(directory), 0);
+	return 0;
+}
+
 static const struct sessd_test_case cases[] = {
 	RUN_TEST(test_disabled),
 	RUN_TEST(test_login_logout),
@@ -465,6 +494,7 @@ static const struct sessd_test_case cases[] = {
 	RUN_TEST(test_logrotate),
 	RUN_TEST(test_unusable_target),
 	RUN_TEST(test_corrupt_existing),
+	RUN_TEST(test_fifo_target_does_not_hang),
 	RUN_TEST(test_guards),
 	RUN_TEST(test_long_tty_truncated_with_warning),
 };

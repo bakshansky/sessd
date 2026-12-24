@@ -140,11 +140,25 @@ add_watch(struct sessd_shadow *shadow, int fd, const char *path, int *watch)
 static int
 open_target(const char *path, bool warned)
 {
-	int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0664);
+	int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW,
+	              0664);
+	struct stat info;
 
 	if (fd < 0) {
 		if (!warned) {
 			sessd_log_warn("shadow: cannot open %s: %s\n", path, strerror(errno));
+		}
+		return -1;
+	}
+	/* O_NONBLOCK prevents a FIFO from blocking open(); reject any
+	 * non-regular target so writes never hang the single-threaded loop. */
+	if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode)) {
+		int saved = errno;
+
+		(void)close(fd);
+		if (!warned) {
+			sessd_log_warn("shadow: refusing non-regular target %s: %s\n", path,
+			               strerror(saved == 0 ? EIO : saved));
 		}
 		return -1;
 	}
