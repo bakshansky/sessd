@@ -114,8 +114,7 @@ install -d -o root -g sessd -m 2770 /var/lib/sessd/spool
 %systemd_postun_with_restart sessd.service
 if [ $1 -eq 0 ]; then
 	rm -f /var/lib/sessd/spool/*.json /var/lib/sessd/spool/*.state
-	rm -f /var/lib/sessd/history.db /var/lib/sessd/history.db-wal \
-		  /var/lib/sessd/history.db-shm /var/lib/sessd/.clean_shutdown
+	rm -f /var/lib/sessd/.clean_shutdown
 	rmdir /var/lib/sessd/spool /var/lib/sessd 2>/dev/null || :
 fi
 
