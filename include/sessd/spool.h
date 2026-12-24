@@ -223,7 +223,8 @@ int sessd_spool_cleanup(struct sessd_spool *spool, int64_t now_us, size_t *out_r
  * @param event receives the parsed event; zeroed fields are caller-owned.
  *
  * @return 0 on success, -EINVAL for malformed input, -ENOTSUP for a newer
- *         event version.
+ *         event version, -EAGAIN when timestamp_us is ahead of the local
+ *         clock (a wall-clock step: keep for later replay, not corrupt).
  */
 int sessd_spool_parse_event(const char *buffer, struct sessd_spool_event *event);
 

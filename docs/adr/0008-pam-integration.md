@@ -44,7 +44,10 @@ Implement `pam_sm_open_session`, `pam_sm_close_session`, and an `authfail`-only
 - `sessd_spool_cleanup()` removes an event older than 24 hours once a replay
   attempt is recorded, or older than 7 days when the last attempt found the
   daemon down. The age comes from the UUIDv7 timestamp in `event_id`.
-  Unattempted events are kept. Corrupt files are logged and removed.
+  Unattempted events are kept. Corrupt files are logged and removed. A
+  timestamp ahead of the local clock after a wall-clock step is not corrupt:
+  replay skips dispatch and both replay and cleanup keep the event until the
+  clock catches up.
 - PAM checks `GetInfo.api_version` and requires exactly the version it was built
   against (currently 1). A near-match can change field meanings silently, so a
   mismatch is treated as a protocol error. A mismatch spools the event and

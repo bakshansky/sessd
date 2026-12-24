@@ -1101,14 +1101,15 @@ test_spool_trust_adversarial(void)
 	ASSERT_EQ_INT(ctx.calls, 0);
 	ASSERT_EQ_INT((int)pc_count_json_files(directory), 0);
 
-	/* Negative pid, negative ticks and a far-future timestamp are corrupt. */
+	/* Negative pid and ticks are corrupt; a far-future timestamp is
+	 * clock skew (-EAGAIN), kept for later replay rather than dropped. */
 	ASSERT_EQ_INT(sessd_uuid_v7(event_id), 0);
 	pc_make_valid_json(json, sizeof(json), event_id, ",\"pid\":-1");
 	ASSERT_EQ_INT(sessd_spool_parse_event(json, &(struct sessd_spool_event){ 0 }), -EINVAL);
 	pc_make_valid_json(json, sizeof(json), event_id, ",\"pid_start_ticks\":-1");
 	ASSERT_EQ_INT(sessd_spool_parse_event(json, &(struct sessd_spool_event){ 0 }), -EINVAL);
 	pc_make_valid_json(json, sizeof(json), event_id, ",\"timestamp_us\":9999999999999999");
-	ASSERT_EQ_INT(sessd_spool_parse_event(json, &(struct sessd_spool_event){ 0 }), -EINVAL);
+	ASSERT_EQ_INT(sessd_spool_parse_event(json, &(struct sessd_spool_event){ 0 }), -EAGAIN);
 
 	/* Version 2 is kept for a newer daemon, not retried as a transient. */
 	{
@@ -1650,6 +1651,52 @@ test_negative_controls(void)
 	return 0;
 }
 
+static int
+test_clock_step_forward_keeps_event(void)
+{
+	char                           *directory = pc_make_directory();
+	char                            json[SESSD_MAX_PATH_LEN];
+	char                            name[SESSD_UUID_STR_LEN + 5U];
+	char                            event_id[SESSD_UUID_STR_LEN];
+	struct sessd_spool              spool;
+	struct pc_dispatch_ctx          ctx;
+	struct sessd_spool_replay_stats stats;
+	int64_t                         now_us = 0;
+	size_t                          removed = 0;
+
+	ASSERT_TRUE(directory != NULL);
+	pc_faults_reset();
+	ASSERT_EQ_INT(sessd_spool_init(&spool, directory), 0);
+	ASSERT_EQ_INT(sessd_time_now_us(&now_us), 0);
+	ASSERT_EQ_INT(sessd_uuid_v7(event_id), 0);
+	/* A wall-clock step forward puts a valid event's timestamp ahead of
+	 * local time. Replay must not dispatch it (that would write an
+	 * out-of-window event into history) and neither replay nor cleanup
+	 * may delete it as corrupt. */
+	(void)snprintf(json, sizeof(json),
+	               "{\"version\":1,\"kind\":\"login_confirmed\",\"event_id\":\"%s\","
+	               "\"user\":\"alice\",\"timestamp_us\":%lld}",
+	               event_id, (long long)(now_us + INT64_C(120) * SESSD_USEC_PER_SECOND));
+	(void)snprintf(name, sizeof(name), "%s.json", event_id);
+	ASSERT_EQ_INT(pc_write_raw_file(directory, name, json), 0);
+	ASSERT_EQ_INT(sessd_spool_parse_event(json, &(struct sessd_spool_event){ 0 }), -EAGAIN);
+	ctx.calls = 0;
+	ASSERT_EQ_INT(sessd_spool_replay(&spool, pc_counting_dispatch, &ctx, &stats), 0);
+	ASSERT_EQ_INT(ctx.calls, 0);
+	ASSERT_EQ_INT((int)pc_count_json_files(directory), 1);
+	ASSERT_EQ_INT(sessd_spool_cleanup(&spool, now_us, &removed), 0);
+	ASSERT_EQ_INT((int)removed, 0);
+	ASSERT_EQ_INT((int)pc_count_json_files(directory), 1);
+	{
+		char path[SESSD_MAX_PATH_LEN];
+
+		pc_join_path(path, sizeof(path), directory, name);
+		ASSERT_EQ_INT(unlink(path), 0);
+	}
+	ASSERT_EQ_INT(rmdir(directory), 0);
+	return 0;
+}
+
 static const struct sessd_test_case cases[] = {
 	/* T1 */
 	RUN_TEST(test_authfail_return_contract),
@@ -1669,6 +1716,7 @@ static const struct sessd_test_case cases[] = {
 	RUN_TEST(test_pid_provenance),
 	/* T6 */
 	RUN_TEST(test_replay_budget),
+	RUN_TEST(test_clock_step_forward_keeps_event),
 	RUN_TEST(test_replay_transient_other_continues),
 	/* T7 */
 	RUN_TEST(test_ruser_log_injection),

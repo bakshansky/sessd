@@ -187,7 +187,9 @@ list, matching the classic `who`/`last` model. See
 - Replay removes a file only after success or a permanent error. Transport
   errors, `DatabaseUnavailable`, and protocol-version skew keep it.
 - TTL is 24 hours after a replay attempt, or 7 days while the daemon is down.
-  Corrupt files are logged and removed.
+  Corrupt files are logged and removed. A future timestamp from a clock step
+  is not corruption: replay skips dispatch and the event is kept until the
+  clock catches up.
 - The PAM module never denies a login. It returns `PAM_SUCCESS` even when the
   daemon is unavailable; an `ENOSPC` spool failure is logged and the event may
   be lost.

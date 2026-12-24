@@ -741,7 +741,9 @@ sessd_spool_parse_event(const char *buffer, struct sessd_spool_event *event)
 			}
 			if (rc == 0 && sessd_time_now_us(&now_us) == 0 &&
 			    event->timestamp_us > now_us + SESSD_SPOOL_MAX_FUTURE_SKEW_US) {
-				rc = -EINVAL;
+				/* A wall-clock step is not corruption: keep the event for
+				 * later replay instead of deleting it as malformed. */
+				rc = -EAGAIN;
 			}
 		}
 	}
@@ -1053,6 +1055,13 @@ sessd_spool_replay(struct sessd_spool *spool, sessd_spool_dispatch_fn dispatch, 
 			stats.kept += 1U;
 			break;
 		}
+		if (rc == -EAGAIN) {
+			/* Future timestamp after a clock step: never dispatch (that
+			 * would write an out-of-window event into history) and never
+			 * delete; replay once the local clock catches up. */
+			stats.kept += 1U;
+			continue;
+		}
 		if (rc != 0 || strcmp(event.event_id, event_id) != 0) {
 			/* The in-file id must match the file name: otherwise one file
 			 * could impersonate another session and poison idempotency on replay.
@@ -1126,7 +1135,7 @@ sessd_spool_cleanup(struct sessd_spool *spool, int64_t now_us, size_t *out_remov
 		}
 		rc = sessd_spool_parse_event(buffer, &event);
 		free(buffer);
-		if (rc == -ENOTSUP) {
+		if (rc == -ENOTSUP || rc == -EAGAIN) {
 			continue;
 		}
 		if (rc != 0 || sessd_spool_event_time_us(event.event_id, &event_us) != 0) {
