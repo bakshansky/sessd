@@ -1,8 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Roman Bakshansky
 # SPDX-License-Identifier: MIT OR Apache-2.0
 
-# Build outputs; keep these out of the tree so status stays usable
-# after several build directories are created during a release.
+# Build outputs.
 build/
 build-*/
 builddir/
@@ -23,14 +22,18 @@ tests/results/
 *.gcov
 coverage/
 
-# Python development environment (local virtualenv is not part of the repo).
+# Python development environment.
 .venv/
 __pycache__/
 *.py[cod]
 
-# Editor and tooling state (per-user, would cause noise in every diff).
+# Editor and tooling state.
 .cache/
 .clangd/
 tags
 *.swp
 *.swo
+
+# Local AI working notes and scratch artifacts.
+HANDOFF.md
+ai/

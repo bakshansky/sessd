@@ -59,7 +59,7 @@ Allowed scopes include: `core`, `log`, `cli`, `daemon`, `db`, `session`,
 `config`, `tools`, `meson`, `deps`, `packaging`, `ci`, `quality`, `repo`,
 `legal`, `tests`, `integration`, `fuzz`, `envs`, `adr`, `docs`, `readme`, `man`,
 `arch`, `security`, `migration`, `build`, `install`, `license`, `release`,
-`chaos`, `load`, `void`, `gentoo`, `slackware`, `cross`, `abi`.
+`chaos`, `load`, `void`, `gentoo`, `slackware`, `cross`, `abi`, `ai`.
 
 Commit titles cannot end with a period; internal periods are allowed. Put
 version numbers in the body.

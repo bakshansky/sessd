@@ -276,6 +276,8 @@ gate_opt "NOLINT link check" tools/dev/check-nolint.py \
 	python3 tools/dev/check-nolint.py
 gate "SPDX headers" python3 tools/dev/check_spdx_headers.py
 gate "CI policy" python3 tools/dev/check_ci_policy.py
+gate "AI artifacts" python3 tools/dev/check_ai_artifacts.py
+gate "ASCII and LF" python3 tools/dev/check_text_encoding.py
 
 # -- full and ci gates -----------------------------------------------------
 if [ "$mode" = full ] || [ "$mode" = ci ]; then

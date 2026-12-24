@@ -47,6 +47,13 @@ mirror `.clang-format` in the repository root, which is authoritative.
 
 Keep the SPDX header first.
 
+## Line wrapping
+
+Wrap prose and Markdown at 100 columns, matching the C `ColumnLimit`. Do not
+break fixed-template code blocks or Markdown table rows; use `<br>` inside
+table cells when a row would otherwise exceed the limit. Keep ASCII-only text
+and LF endings.
+
 ## Naming
 
 | Kind | Convention | Example |
