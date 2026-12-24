@@ -4,17 +4,12 @@
 # Catch-all first: every new file has an owner until an explicit rule wins.
 * @bakshansky
 
-# Build and packaging surfaces.
 /meson.build @bakshansky
 /meson.options @bakshansky
 **/meson.build @bakshansky
 /packaging/ @bakshansky
 /contrib/ @bakshansky
 
-# Self-hosted runner infrastructure.
-/ops/runners/ @bakshansky
-
-# Code, headers and documentation.
 /src/ @bakshansky
 /include/ @bakshansky
 /docs/ @bakshansky
@@ -23,7 +18,6 @@
 /LICENSE* @bakshansky
 /NOTICE @bakshansky
 
-# CI policy, developer gates and tests.
 /.github/workflows/ @bakshansky
 /.github/CODEOWNERS @bakshansky
 /tools/dev/ @bakshansky

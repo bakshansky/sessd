@@ -30,6 +30,92 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ci-gate:
+    name: Verify CI fast, deep and fuzz for the release ref
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPOSITORY: ${{ github.repository }}
+      REF: ${{ github.ref }}
+      SHA: ${{ github.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # A release must not publish unless the exact tagged commit passed all
+      # three GitHub-hosted CI lanes: fast gates, deep checks and fuzzing.
+      # `ci-fast` already starts on tag push; `ci-deep` and `fuzz` are
+      # dispatch-only and are started here for this exact ref. Any failure,
+      # cancellation, timeout or missing run fails the gate and blocks publish.
+      - name: Require green ci-fast, ci-deep and fuzz
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$REF" in
+            refs/tags/v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "::error::release gate requires a v* version tag, got $REF" >&2; exit 1 ;;
+          esac
+
+          # Dispatch the two manual lanes on the exact release ref.
+          gh workflow run ci-deep.yml --repo "$REPOSITORY" --ref "$REF"
+          gh workflow run fuzz.yml --repo "$REPOSITORY" --ref "$REF"
+
+          # Deadline-based polling: ci-deep jobs can take up to 90 minutes and
+          # fuzz runs three 30-minute waves, so a fixed 15-minute poll loop
+          # would block every normal release. 210 minutes stays under the
+          # 240-minute job timeout and fails closed on timeout.
+          wait_for_run() {
+            local workflow="$1" event="$2" run_id="" status="" conclusion="" deadline=$((SECONDS + 210 * 60))
+            while [ "$SECONDS" -lt "$deadline" ]; do
+              run_id=$(gh api "repos/${REPOSITORY}/actions/workflows/${workflow}/runs?event=${event}&head_sha=${SHA}&per_page=10" \
+                --jq '.workflow_runs[0].id // empty')
+              [ -n "$run_id" ] && break
+              sleep 10
+            done
+            [ -n "$run_id" ] || { echo "::error::no ${workflow} run for ${SHA}/${REF}" >&2; return 1; }
+            echo "${workflow}: waiting on run ${run_id}"
+            while [ "$SECONDS" -lt "$deadline" ]; do
+              status=$(gh api "repos/${REPOSITORY}/actions/runs/${run_id}" --jq '.status')
+              [ "$status" = completed ] && break
+              sleep 10
+            done
+            [ "$status" = completed ] || { echo "::error::${workflow} ${run_id} did not finish before deadline" >&2; return 1; }
+            conclusion=$(gh api "repos/${REPOSITORY}/actions/runs/${run_id}" --jq '.conclusion // "null"')
+            [ "$conclusion" = success ] || { echo "::error::${workflow} ${run_id} concluded ${conclusion}; refusing to publish" >&2; return 1; }
+            echo "${workflow}: success"
+          }
+
+          wait_for_run ci-fast.yml push
+          wait_for_run ci-deep.yml workflow_dispatch
+          wait_for_run fuzz.yml workflow_dispatch
+
+          cat > ci-gate.json <<EOF
+          {
+            "ref": "${REF}",
+            "sha": "${SHA}",
+            "ci_fast": "success",
+            "ci_deep": "success",
+            "fuzz": "success",
+            "ok": true
+          }
+          EOF
+          echo "All release CI lanes passed"
+
+      - name: Upload CI gate result
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ci-gate
+          path: ci-gate.json
+          if-no-files-found: warn
+          retention-days: 30
+
   tarball:
     name: Build source tarball
     runs-on: ubuntu-latest
@@ -309,7 +395,7 @@ jobs:
     # ref guard is the decisive gate: a workflow_dispatch on a branch, a pull
     # request, or any fork event is refused before this job can run.
     if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
-    needs: [tarball, verify-tarball]
+    needs: [ci-gate, tarball, verify-tarball]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: release
@@ -376,42 +462,6 @@ jobs:
           EOF
           echo "Wrote publish-gate.json"
           test "$ok" = true
-
-      # A tag push starts ci.yml and release.yml in parallel. Refuse to
-      # publish unless the single required "CI - fast summary" check for the
-      # tagged commit is green, including when that run is still in progress,
-      # was cancelled or timed out.
-      - name: Require green CI - fast for the tagged commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPOSITORY: ${{ github.repository }}
-          SHA: ${{ github.sha }}
-          TAG: ${{ github.ref_name }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          run_id=""
-          for _ in $(seq 1 60); do
-            run_id=$(gh api "repos/${REPOSITORY}/actions/workflows/ci.yml/runs?event=push&head_sha=${SHA}&per_page=5" \
-              --jq '.workflow_runs[0].id // empty')
-            [ -n "$run_id" ] && break
-            sleep 10
-          done
-          [ -n "$run_id" ] || { echo "::error::no CI - fast run for ${SHA}/${TAG}" >&2; exit 1; }
-
-          status=""
-          for _ in $(seq 1 90); do
-            status=$(gh api "repos/${REPOSITORY}/actions/runs/${run_id}" --jq '.status')
-            [ "$status" = completed ] && break
-            sleep 10
-          done
-          [ "$status" = completed ] || { echo "::error::CI - fast ${run_id} did not finish in time" >&2; exit 1; }
-          conclusion=$(gh api "repos/${REPOSITORY}/actions/runs/${run_id}" --jq '.conclusion // "null"')
-          [ "$conclusion" = success ] || { echo "::error::CI - fast ${run_id} concluded ${conclusion}; refusing to publish" >&2; exit 1; }
-          summary=$(gh run view "$run_id" --repo "$REPOSITORY" --json jobs \
-            --jq '[.jobs[] | select(.name == "CI - fast summary") | .conclusion][0] // empty')
-          [ "$summary" = success ] || { echo "::error::CI - fast summary missing/failed (${summary:-absent})" >&2; exit 1; }
-          echo "CI - fast ${run_id} is green for ${SHA} (${TAG})"
 
       - name: Download verified tarball
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4

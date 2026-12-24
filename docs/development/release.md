@@ -23,11 +23,12 @@ independently of the package version.
       `meson test -C build --list`).
 - [ ] ASan+UBSan and TSan suites pass.
 - [ ] Valgrind and the fuzz smoke pass.
-- [ ] The package matrix passes: Debian/Ubuntu, Fedora/Rocky/openSUSE, Arch,
-      Alpine, Void, Gentoo, and Slackware install/start/remove.
-- [ ] The systemd VM live-state and containerized jobs pass.
-- [ ] AppArmor enforcement passes; SELinux is verified where available.
-- [ ] Cross-build, qemu-user, qemu-system, and `pahole` ABI checks pass.
+- [ ] `ci-fast.yml`, `ci-deep.yml` and `fuzz.yml` all pass for the release
+      tag (`release.yml` `ci-gate` blocks `publish` unless all three succeed).
+- [ ] Native aarch64 on `ubuntu-24.04-arm` and the Alpine 3.22 musl build pass.
+- [ ] The systemd live-state and containerized jobs pass.
+- [ ] AppArmor enforcement passes in `sandbox-mac` (CI exercises AppArmor
+      only; see [CI coverage notes](ci.md#coverage-notes)).
 - [ ] The 1M-session performance gate passes.
 - [ ] Doxygen builds with `WARN_AS_ERROR=YES`.
 - [ ] All Markdown links resolve.

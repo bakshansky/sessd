@@ -4,28 +4,28 @@
 # VM, AppArmor, and SELinux
 
 Rootful containers can run systemd as PID 1 and logind, but they cannot provide
-a full boot. The project keeps a private systemd VM for checks that need one:
-`machinectl`, idle hints, package installs, and MAC enforcement. The VM runs on
-a self-hosted runner. It is private to the CI infrastructure, NAT-only,
-and not exposed to the public network. VM jobs carry a per-job guard: fork
-pull requests skip them, so repository-controlled shell never runs under the
-runner's passwordless-sudo wrappers.
+a full boot. CI uses disposable GitHub-hosted `ubuntu-latest` VMs that run
+systemd as PID 1. They are ephemeral: each job gets a fresh VM, root is
+available via `sudo -n`, and there are no self-hosted runners, sudoers rules,
+or `ops/` provisioning tree.
 
 ## Systemd VM checks
 
-The VM runs Debian 13 with systemd and logind. It covers:
+The `ci-deep.yml` `live-systemd-vm` job runs on a disposable GitHub-hosted
+`ubuntu-latest` VM with systemd PID 1 and covers:
 
+- `systemd-privileges` -- exact capability-mask check with `sessd.service`
+  installed under the full unit sandbox;
 - `live-state-systemd` -- logind restart and kill/restore, `NameOwnerChanged`
   in both directions, PAM/logind deduplication, `machinectl`, and idle hints
-  where the environment supports them;
-- `coverage-vm-live-state` -- the per-file coverage gate for
-  `src/live_state_systemd.c`;
-- `containerized-sessd` -- a host-PID container login closed through netlink,
-  and the private-PID-namespace warning without `--pid=host`;
-- the package matrix -- Debian/Ubuntu, Fedora, Rocky, openSUSE, Arch, Alpine,
-  Void, Gentoo, and Slackware install/start/remove tests;
-- the sandbox check -- AppArmor or SELinux enforcement for the running daemon.
+  where the environment supports them.
 
+The `ci-deep.yml` `containerized-sessd` job checks a host-PID container login
+closed through netlink and the private-PID-namespace warning without
+`--pid=host`; the `sandbox-mac` job checks AppArmor enforcement for the running
+daemon. The package matrix (`matrix-manifest`, `aarch64-native`,
+`musl-build-test`) and the `coverage-vm-live-state` coverage of
+`src/live_state_systemd.c` also run in `ci-deep.yml` on GitHub-hosted runners.
 The tests restore the PAM files and transient units they touch in their cleanup
 paths. The checks are rootful and gated:
 
@@ -35,7 +35,9 @@ paths. The checks are rootful and gated:
 | `SESSD_SANDBOX_TEST=1` | `systemd_sandbox_vm.sh` | prints SKIP, exits 0 |
 | `SESSD_MAC_TEST=1` | `mac_test_vm.sh` | prints SKIP, exits 0 |
 
-The exact workflow is `.github/workflows/ci-slow.yml`; runner roles are in
+The exact workflow is
+[`.github/workflows/ci-deep.yml`](../../.github/workflows/ci-deep.yml);
+the workflow list and runner roles are in
 [../development/ci.md](../development/ci.md).
 
 ## AppArmor
@@ -51,9 +53,13 @@ The profile is `contrib/apparmor/usr.sbin.sessd`:
 - explicitly denies `/etc/shadow`, `/etc/gshadow`, `/etc/passwd`,
   `/etc/group`, `/proc/sys/kernel/modules_disabled`, and `/sys`.
 
-The Debian VM installs the profile in enforcing mode, restarts `sessd`, opens a
-real PAM session, and fails on any new `apparmor="DENIED"` record for the
-daemon. This is the AppArmor CI gate.
+The `ci-deep.yml` `sandbox-mac` job installs `apparmor` and `apparmor-utils`,
+enables AppArmor with `sudo -n systemctl enable --now apparmor.service`, and
+fails closed unless `aa-status --enabled` reports an enforcing AppArmor LSM. It
+then runs `systemd_sandbox_vm.sh` and `mac_test_vm.sh`, which opens a real PAM
+session and fails on any new `apparmor="DENIED"` record for the daemon. The
+`mac-result.json` / `sandbox-mac.out` anti-SKIP gate requires the
+`mac-test: ok` marker with `apparmor=1`. This is the AppArmor CI gate.
 
 ## SELinux
 
@@ -70,10 +76,12 @@ The policy module is in `contrib/selinux/`:
 
 The SELinux policy is an example that no package installs or enforces; see
 [limitations.md#selinux-policy-is-an-example](../limitations.md#selinux-policy-is-an-example).
+CI exercises AppArmor only; see
+[CI coverage notes](../development/ci.md#coverage-notes).
 
 ## Sandbox properties exercised
 
-The VM starts `sessd.service` with the unit sandbox:
+The `sandbox-mac` job starts `sessd.service` with the unit sandbox:
 
 - `ProtectSystem=strict`, `ProtectHome=read-only`, `StateDirectory=sessd`, and
   `RuntimeDirectory=sessd`;
@@ -87,5 +95,5 @@ The VM starts `sessd.service` with the unit sandbox:
 
 The full unit is `contrib/systemd/sessd.service`. A regression that makes the
 service abort under the sandbox, or that produces a new MAC denial, fails the
-VM job. The unit deliberately does not set `RuntimeMaxSec`; a runtime limit
-would terminate a healthy daemon.
+`sandbox-mac` job. The unit deliberately does not set `RuntimeMaxSec`; a runtime
+limit would terminate a healthy daemon.

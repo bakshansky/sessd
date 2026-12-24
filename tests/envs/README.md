@@ -3,11 +3,10 @@
 
 # CI environments
 
-Each directory holds a `Containerfile` for one runner role. CI builds them from
-`tests/envs/*/Containerfile`; roles such as `debian` and `alpine` select the
-images. One image per role keeps the toolchain identical between the build job
-and the test job, so a test cannot pass against a compiler different from the
-one the build used.
+Each directory holds a `Containerfile` for one local test environment
+(e.g. `debian` or `alpine`). Build an image per environment to keep the
+toolchain identical between the build and test steps, so a test cannot pass
+against a compiler different from the one the build used.
 
 | Directory | Base | Role |
 | :--- | :--- | :--- |

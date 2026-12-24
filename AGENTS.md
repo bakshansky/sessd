@@ -115,11 +115,11 @@ appears in the regenerated file before relying on it.
   directories via the test harness, not hardcoded machine-specific locations.
 - Do not edit protected paths such as `tests/fixtures/`, `tests/fuzz/corpus/`,
   `tests/skip-manifest.json`, `tests/coverage-baseline.json`,
-  `.github/workflows/*`, `.github/CODEOWNERS`, `ops/runners/**`,
-  `tools/dev/check*.sh`, `tools/dev/check*.py`, `tools/dev/check-nolint.py`,
+  `.github/workflows/*`, `.github/CODEOWNERS`, `tools/dev/check*.sh`,
+  `tools/dev/check*.py`, `tools/dev/check-nolint.py`,
   `tests/unit/test_docs_contract.py`, `tests/unit/harness.h`, or other baselines
-  and CI/contract scripts without approval (Section 2, item 3). Self-hosted
-  workflow changes must also pass `python3 tools/dev/check_ci_policy.py`.
+  and CI/contract scripts without approval (Section 2, item 3). Workflow
+  changes must also pass `python3 tools/dev/check_ci_policy.py`.
 - Do not weaken a test, flip `should_fail: true`, change `SKIP` into `exit 0`,
   or loosen a gate to make a run green. Integration skips must `exit 77`; the
   "Verify no expected failures" step in `.github/workflows/ci.yml` rejects

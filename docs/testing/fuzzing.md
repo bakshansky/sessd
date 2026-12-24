@@ -28,22 +28,30 @@ new units do not modify the checkout.
 
 ## CI
 
-- **Smoke (`fuzz-smoke` job in `.github/workflows/ci-slow.yml`):** the workflow
-  triggers only on manual `workflow_dispatch` on `main`; there is no `push`,
-  `schedule`, tag or pull-request trigger. The job
-  configures with `-Dfuzz=true`, builds, runs `clang-tidy -p build-fuzz` over
-  the harness sources (the main build's compilation database does not contain
-  them), then wraps each harness in `timeout 75` with `-max_total_time=60` and
-  a fresh copy of the committed seed corpus. Per-target `max_len` values come
-  from the workflow loop. A crash, sanitizer report, or leak fails the job.
-- **8h fuzz run (`.github/workflows/fuzz-nightly.yml`):** manual
-  `workflow_dispatch` on `main` only, no schedule. Each target runs for 8 hours
-  (`-max_total_time=28800`) with a per-target `max_len` from the matrix. The
-  grown corpus is uploaded on every run (`if: always()`) so coverage gains
-  survive runner recycling; the crash artifact directory is uploaded on failure
-  (`if: failure()`).
+- **Smoke (`fuzz-smoke` job in `.github/workflows/ci-deep.yml`):** the workflow
+  triggers only on manual `workflow_dispatch`; there is no `push`, `schedule`,
+  tag or pull-request trigger. The job runs on `ubuntu-latest`, configures with
+  `CC=clang meson setup build-fuzz -Dtests=false -Dfuzz=true -Dpam=disabled`,
+  builds, runs `clang-tidy -p build-fuzz` over the harness sources (the main
+  build's compilation database does not contain them), then wraps each of the
+  11 harnesses in `timeout 75` with `-max_total_time=60` and a fresh copy of the
+  committed seed corpus. Per-target `max_len` values come from the workflow
+  loop. A crash, sanitizer report, or leak fails the job; the per-target JSON
+  results are uploaded as `fuzz-smoke-results-slow`.
+- **30m fuzz run (`.github/workflows/fuzz.yml`):** manual
+  `workflow_dispatch` on `main` only, no schedule. The 11-target matrix runs on
+  `ubuntu-latest` with `max-parallel: 4`, a 45-minute job timeout, and
+  `-max_total_time=1800` (30m) per target with a per-target `max_len` from the
+  matrix. The corpus is restored from the most recent completed run with
+  `gh run download` (quarantining `crash-*`, `oom-*`, `timeout-*`, and `leak-*`
+  units before merging with the committed seed), and the grown corpus is
+  uploaded via `actions/upload-artifact` on every run (`if: always()`, 14-day
+  retention) so coverage gains survive runner recycling; the crash and
+  quarantine directory is uploaded on failure (`if: failure()`, 90-day
+  retention). There is no `systemd-run` resource cage and no shared host disk
+  requirement.
 
-For the exact smoke, 8h fuzz, corpus-lifecycle, and crash-to-seed-to-regression
+For the exact smoke, 30m fuzz, corpus-lifecycle, and crash-to-seed-to-regression
 steps, see the [Fuzzing section of ci.md](../development/ci.md#fuzzing).
 
 ## What is not fuzzed

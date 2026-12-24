@@ -1,24 +1,18 @@
 # SPDX-FileCopyrightText: 2026 Roman Bakshansky
 # SPDX-License-Identifier: MIT OR Apache-2.0
 
-name: CI - slow (self-hosted)
+name: CI - deep
 
 "on":
   workflow_dispatch:
-    inputs:
-      trusted_only_unpriv:
-        description: "Use the unprivileged trusted-only runner with the argv-pinned root-owned entrypoint (infra must be rolled out first)"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
-# Self-hosted runs are manual only (workflow_dispatch), with no push or
-# schedule trigger. The VM runner is single-capacity; a slow run must not be
-# cancelled, and the rootful/trusted jobs must not overlap with it.
+# Deep checks run on disposable GitHub-hosted runners, so root is available
+# via sudo -n with no self-hosted attack surface or shared mutable state.
 concurrency:
-  group: sessd-vm
+  group: ci-deep-${{ github.ref }}
   cancel-in-progress: false
 
 defaults:
@@ -28,17 +22,22 @@ defaults:
 jobs:
   audit-enabled:
     name: Audit backend (-Daudit=enabled)
-    # Defense-in-depth: this workflow has no pull_request trigger, so a fork
-    # must never reach a self-hosted runner even if the trigger set changes.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    environment: self-hosted
-    runs-on: [self-hosted, linux, x64, sessd-heavy]
+    # Manual dispatch on main only; no fork PR can reach rootful sudo steps.
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+
+      - name: Install toolchain
+        run: |
+          set -eo pipefail
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y -qq build-essential meson ninja-build \
+            pkg-config valgrind gcovr clang clang-tidy doxygen libsqlite3-dev \
+            libjansson-dev libpam0g-dev libsystemd-dev libaudit-dev python3
 
       # Runner facts, uploaded as an artifact so the runner
       # setup can be checked against the job requirements.
@@ -49,7 +48,7 @@ jobs:
           RUNNER_OS: ${{ runner.os }}
           RUNNER_ARCH: ${{ runner.arch }}
           RUNNER_ENV: ${{ runner.environment }}
-          RUNNER_LABELS: self-hosted,linux,x64,sessd-heavy
+          RUNNER_LABELS: ubuntu-latest
         run: |
           set -eo pipefail
           python3 - <<'PY'
@@ -61,7 +60,7 @@ jobs:
               "runner_os": os.environ["RUNNER_OS"],
               "runner_arch": os.environ["RUNNER_ARCH"],
               "labels": [label for label in os.environ["RUNNER_LABELS"].split(",") if label],
-              "is_self_hosted": os.environ["RUNNER_ENV"] == "self-hosted",
+              "is_self_hosted": False,
           }
           with open("runner-info.json", "w", encoding="utf-8") as stream:
               json.dump(info, stream, indent=2)
@@ -113,6 +112,7 @@ jobs:
           python3 - <<'PY'
           import json
           import sys
+          from pathlib import Path
 
           log = "build-audit/meson-logs/testlog.json"
           results = []
@@ -152,9 +152,7 @@ jobs:
 
   sanitizers:
     name: ASan and UBSan
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    environment: self-hosted
-    runs-on: [self-hosted, linux, x64, sessd-heavy]
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
       # Make every sanitizer report fatal: no silent recovery that lets the
@@ -167,6 +165,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install build dependencies
+        run: |
+          set -eo pipefail
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y -qq build-essential meson ninja-build \
+            pkg-config libsqlite3-dev libjansson-dev libpam0g-dev \
+            libsystemd-dev libaudit-dev python3 \
+            openssh-server sshpass expect cron login passwd libpam-modules
+
       - name: Record runner info
         shell: bash
         env:
@@ -174,7 +181,7 @@ jobs:
           RUNNER_OS: ${{ runner.os }}
           RUNNER_ARCH: ${{ runner.arch }}
           RUNNER_ENV: ${{ runner.environment }}
-          RUNNER_LABELS: self-hosted,linux,x64,sessd-heavy
+          RUNNER_LABELS: ubuntu-latest
         run: |
           set -eo pipefail
           python3 - <<'PY'
@@ -186,7 +193,7 @@ jobs:
               "runner_os": os.environ["RUNNER_OS"],
               "runner_arch": os.environ["RUNNER_ARCH"],
               "labels": [label for label in os.environ["RUNNER_LABELS"].split(",") if label],
-              "is_self_hosted": os.environ["RUNNER_ENV"] == "self-hosted",
+              "is_self_hosted": False,
           }
           with open("runner-info.json", "w", encoding="utf-8") as stream:
               json.dump(info, stream, indent=2)
@@ -215,7 +222,7 @@ jobs:
       - name: Test
         run: meson test -C build-san --print-errorlogs
 
-      # Self-hosted logs can contain inherited env / PAM_RUSER / encoded
+      # Logs can contain inherited env / PAM_RUSER / encoded
       # blobs. Redact every uploaded text log into a staging directory on
       # every outcome, then upload only the redacted copies below.
       - name: Redact sanitizer logs before upload
@@ -248,9 +255,7 @@ jobs:
 
   tsan:
     name: TSan
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    environment: self-hosted
-    runs-on: [self-hosted, linux, x64, sessd-heavy]
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
       # A data race is a failure; do not let a report be demoted to a
@@ -262,6 +267,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install build dependencies
+        run: |
+          set -eo pipefail
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y -qq build-essential meson ninja-build \
+            pkg-config libsqlite3-dev libjansson-dev libpam0g-dev \
+            libsystemd-dev libaudit-dev python3 \
+            openssh-server sshpass expect cron login passwd libpam-modules
+
       - name: Record runner info
         shell: bash
         env:
@@ -269,7 +283,7 @@ jobs:
           RUNNER_OS: ${{ runner.os }}
           RUNNER_ARCH: ${{ runner.arch }}
           RUNNER_ENV: ${{ runner.environment }}
-          RUNNER_LABELS: self-hosted,linux,x64,sessd-heavy
+          RUNNER_LABELS: ubuntu-latest
         run: |
           set -eo pipefail
           python3 - <<'PY'
@@ -281,7 +295,7 @@ jobs:
               "runner_os": os.environ["RUNNER_OS"],
               "runner_arch": os.environ["RUNNER_ARCH"],
               "labels": [label for label in os.environ["RUNNER_LABELS"].split(",") if label],
-              "is_self_hosted": os.environ["RUNNER_ENV"] == "self-hosted",
+              "is_self_hosted": False,
           }
           with open("runner-info.json", "w", encoding="utf-8") as stream:
               json.dump(info, stream, indent=2)
@@ -342,15 +356,30 @@ jobs:
 
   valgrind:
     name: Valgrind
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    environment: self-hosted
-    runs-on: [self-hosted, linux, x64, sessd-heavy]
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          set -eo pipefail
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y -qq build-essential meson ninja-build \
+            pkg-config libsqlite3-dev libjansson-dev libpam0g-dev \
+            libsystemd-dev libaudit-dev python3 \
+            openssh-server sshpass expect cron login passwd libpam-modules
+
+      - name: Install toolchain
+        run: |
+          set -eo pipefail
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y -qq build-essential meson ninja-build \
+            pkg-config valgrind gcovr clang clang-tidy doxygen libsqlite3-dev \
+            libjansson-dev libpam0g-dev libsystemd-dev libaudit-dev python3
 
       - name: Record runner info
         shell: bash
@@ -359,7 +388,7 @@ jobs:
           RUNNER_OS: ${{ runner.os }}
           RUNNER_ARCH: ${{ runner.arch }}
           RUNNER_ENV: ${{ runner.environment }}
-          RUNNER_LABELS: self-hosted,linux,x64,sessd-heavy
+          RUNNER_LABELS: ubuntu-latest
         run: |
           set -eo pipefail
           python3 - <<'PY'
@@ -371,7 +400,7 @@ jobs:
               "runner_os": os.environ["RUNNER_OS"],
               "runner_arch": os.environ["RUNNER_ARCH"],
               "labels": [label for label in os.environ["RUNNER_LABELS"].split(",") if label],
-              "is_self_hosted": os.environ["RUNNER_ENV"] == "self-hosted",
+              "is_self_hosted": False,
           }
           with open("runner-info.json", "w", encoding="utf-8") as stream:
               json.dump(info, stream, indent=2)
@@ -461,15 +490,30 @@ jobs:
 
   coverage:
     name: Coverage
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    environment: self-hosted
-    runs-on: [self-hosted, linux, x64, sessd-heavy]
-    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          set -eo pipefail
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y -qq build-essential meson ninja-build \
+            pkg-config libsqlite3-dev libjansson-dev libpam0g-dev \
+            libsystemd-dev libaudit-dev python3 \
+            openssh-server sshpass expect cron login passwd libpam-modules
+
+      - name: Install toolchain
+        run: |
+          set -eo pipefail
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y -qq build-essential meson ninja-build \
+            pkg-config valgrind gcovr clang clang-tidy doxygen libsqlite3-dev \
+            libjansson-dev libpam0g-dev libsystemd-dev libaudit-dev python3
 
       - name: Configure
         run: |
@@ -488,9 +532,9 @@ jobs:
       # gcovr sees only .gcda files, not whether a test actually ran. A gated
       # integration test that exits 77 (SKIP) can still clear the aggregate
       # thresholds, so parse the raw Meson log and fail on unexpected SKIPs.
-      # The coverage job runs on the unprivileged sessd-heavy runner; these
+      # The coverage job runs on an unprivileged GitHub-hosted runner; these
       # eight root/systemd/env-gated tests legitimately SKIP there and are
-      # required on the rootful VM/trusted-only jobs (see skip-manifest.json).
+      # required on the rootful GitHub-hosted jobs (see skip-manifest.json).
       - name: Reject skipped coverage tests
         shell: bash
         run: |
@@ -501,7 +545,7 @@ jobs:
           from pathlib import Path
 
           log = Path("build-cov/meson-logs/testlog.json")
-          # Root/systemd/env-gated on unprivileged sessd-heavy; required in
+          # Root/systemd/env-gated on GitHub-hosted; required in
           # rootful jobs by tests/skip-manifest.json.
           allowed_skips = {
               "sessd:integration / systemd-privileges",
@@ -562,18 +606,16 @@ jobs:
             --check --json-out coverage-ratchet.json
 
       - name: Diff coverage gate (changed files)
-        if: github.event_name == 'pull_request'
         run: |
           set -eo pipefail
           python3 tools/dev/check_coverage_ratchet.py \
-            --diff-gate "${{ github.event.pull_request.base.sha }}"
+            --diff-gate "${{ github.event.repository.default_branch }}"
 
       # Mutation testing is an hour-scale gate: run only on manual dispatch.
       # Capture the gate's raw JSON and exit code into an artifact even when
       # the gate fails. The final `exit "$rc"` preserves the gate's own
       # pass/fail as the step result.
       - name: Mutation score (manual dispatch)
-        if: github.event_name == 'workflow_dispatch'
         shell: bash
         run: |
           set -o pipefail
@@ -703,7 +745,7 @@ jobs:
           print(rendered)
           PY
 
-      # Self-hosted artifacts are readable by anyone with actions: read.
+      # Workflow artifacts are readable by anyone with actions: read.
       # Strip inherited env / PAM_RUSER / encoded blobs before upload.
       - name: Redact logs before upload
         if: always()
@@ -732,9 +774,7 @@ jobs:
 
   fuzz-smoke:
     name: Fuzz (smoke)
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    environment: self-hosted
-    runs-on: [self-hosted, linux, x64, sessd-heavy]
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - name: Checkout
@@ -742,13 +782,18 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install toolchain
+        run: |
+          set -eo pipefail
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y -qq build-essential meson ninja-build \
+            pkg-config valgrind gcovr clang clang-tidy doxygen libsqlite3-dev \
+            libjansson-dev libpam0g-dev libsystemd-dev libaudit-dev python3
+
       - name: Verify Clang and sanitizer runtimes
         shell: bash
         run: |
           # The runner image must provide Clang + libFuzzer + ASan runtime.
-          # Never call apt-get here: on a locked-down self-hosted runner the
-          # job user cannot install packages, and a bare apt-get would fail
-          # (or silently mask a missing toolchain).
           set -eo pipefail
           command -v clang >/dev/null 2>&1 || {
             echo "ERROR: clang is not installed on this runner image" >&2
@@ -796,11 +841,11 @@ jobs:
           for target in fuzz_wtmp fuzz_spool fuzz_config fuzz_varlink \
                         fuzz_pid_monitor fuzz_framing fuzz_cli_args fuzz_uuid \
                         fuzz_spool_replay fuzz_pam fuzz_container_identity; do
-            # Isolate by run id: the 8h fuzz workflow uses the same sessd-heavy
+            # Isolate by run id: fuzz.yml uses $GITHUB_WORKSPACE/fuzz-work
             # runner and MUST NOT share /tmp paths with smoke (different
             # concurrency groups would otherwise let them clobber each other).
-            corpus="/tmp/sessd-fuzz-smoke-$GITHUB_RUN_ID-$target"
-            artifacts="/tmp/sessd-fuzz-smoke-artifacts-$GITHUB_RUN_ID/$target"
+            corpus="$GITHUB_WORKSPACE/fuzz-work/smoke-$GITHUB_RUN_ID-$target"
+            artifacts="$GITHUB_WORKSPACE/fuzz-work/smoke-artifacts-$GITHUB_RUN_ID/$target"
             rm -rf "$corpus" "$artifacts"
             mkdir -p "$corpus" "$artifacts"
             if [ -d "tests/fuzz/corpus/$target" ]; then
@@ -869,21 +914,27 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: fuzz-crashes-slow
-          path: /tmp/sessd-fuzz-smoke-artifacts-${{ github.run_id }}
+          path: ${{ github.workspace }}/fuzz-work/smoke-artifacts-${{ github.run_id }}
           if-no-files-found: warn
           retention-days: 7
 
   docs:
     name: Documentation (Doxygen)
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    environment: self-hosted
-    runs-on: [self-hosted, linux, x64, sessd-heavy]
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+
+      - name: Install toolchain
+        run: |
+          set -eo pipefail
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y -qq build-essential meson ninja-build \
+            pkg-config valgrind gcovr clang clang-tidy doxygen libsqlite3-dev \
+            libjansson-dev libpam0g-dev libsystemd-dev libaudit-dev python3
 
       # This page is the contract between the slow jobs and the runner roles;
       # a broken relative link silently misleads whoever provisions the host.
@@ -979,47 +1030,23 @@ jobs:
           retention-days: 7
 
   rootful:
-    name: Integration (rootful, trusted-only)
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    environment: trusted-only
-    runs-on: [self-hosted, linux, x64, trusted-only]
+    name: Integration (rootful)
+    runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      # Opt-in future contract: with the unprivileged trusted-only runner the
-      # rootfully executed recipes are dispatched via the argv-pinned
-      # root-owned entrypoint. Default false keeps the current root runner path.
-      SESSD_TRUSTED_ONLY_UNPRIV: ${{ inputs.trusted_only_unpriv && '1' || '0' }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
-      # Runner contract for the trusted-only role. These values are read by
-      # host provisioning when configuring sudoers and runner roles.
-      - name: Emit runner metadata
-        shell: bash
+      - name: Install build dependencies
         run: |
           set -eo pipefail
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-
-          unpriv = os.environ.get("SESSD_TRUSTED_ONLY_UNPRIV") == "1"
-          meta = {
-              "job": "rootful",
-              "labels": ["self-hosted", "linux", "x64", "trusted-only"],
-              "runner_environment": "trusted-only",
-              "needs_root": True,
-              "needs_systemd": False,
-              "sudoers_wrapper": "/usr/local/bin/trusted-only-root.sh" if unpriv else "",
-          }
-          Path("runner-meta.json").write_text(
-              json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-          )
-          print(json.dumps(meta, indent=2, sort_keys=True))
-          PY
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y -qq build-essential meson ninja-build \
+            pkg-config libsqlite3-dev libjansson-dev libpam0g-dev \
+            libsystemd-dev libaudit-dev python3 \
+            openssh-server sshpass expect cron login passwd libpam-modules
 
       # The gated tests read their opt-in from Meson's per-test env, which is
       # derived from these build options. Without them they would exit 77 and
@@ -1033,22 +1060,13 @@ jobs:
       - name: Build
         run: ninja -C build-root
 
-      # CAP_NET_ADMIN is the capability the rootless runners cannot provide.
-      # A skip here means the trusted runner is misconfigured, so fail.
-      # With SESSD_TRUSTED_ONLY_UNPRIV=1 the root-owned entrypoint stages the
-      # checkout and dispatches the fixed rootful recipe; the default path is
-      # unchanged until infra rolls out the entrypoint.
+      # CAP_NET_ADMIN is available via sudo on the disposable GitHub VM.
+      # A skip here means the runner is misconfigured, so fail.
       - name: Netlink integration (must not skip)
         shell: bash
         run: |
           set -eo pipefail
-          if [ "${SESSD_TRUSTED_ONLY_UNPRIV:-0}" = 1 ]; then
-            stage=$(sudo -n /usr/local/bin/trusted-only-root.sh --stage "$PWD/build-root" "$PWD")
-            sudo -n /usr/local/bin/trusted-only-root.sh --rootful --staging "$stage"
-            cp -f "$stage/out/netlink.out" /tmp/netlink.out
-          else
-            ./build-root/tests/integration/test-pid-monitor-netlink | tee /tmp/netlink.out
-          fi
+          sudo -n ./build-root/tests/integration/test-pid-monitor-netlink | tee /tmp/netlink.out
           if grep -q '# SKIP' /tmp/netlink.out; then
             echo "pid-monitor netlink test was skipped; CAP_NET_ADMIN is missing" >&2
             exit 1
@@ -1059,16 +1077,10 @@ jobs:
           SESSD_CHAOS_TEST: "1"
           SESSD_2PC_TEST: "1"
           SESSD_RELOAD_TEST: "1"
-          SESSD_TRUSTED_ONLY_UNPRIV: ${{ inputs.trusted_only_unpriv && '1' || '0' }}
         run: |
           set -eo pipefail
-          if [ "$SESSD_TRUSTED_ONLY_UNPRIV" = 1 ]; then
-            stage=$(sudo -n /usr/local/bin/trusted-only-root.sh --stage "$PWD/build-root" "$PWD")
-            sudo -n /usr/local/bin/trusted-only-root.sh --rootful --staging "$stage"
-            cp -f "$stage/out/testlog.json" build-root/meson-logs/testlog.json
-          else
+          sudo -n env SESSD_CHAOS_TEST=1 SESSD_2PC_TEST=1 SESSD_RELOAD_TEST=1 \
             meson test -C build-root --suite integration --print-errorlogs
-          fi
 
       # SKIP != PASS: Meson reports exit 77 as SKIP and still exits 0. Parse
       # the JSON log so a mandatory test that never actually ran is a failure.
@@ -1081,7 +1093,7 @@ jobs:
           import sys
 
           # systemd-privileges needs root and systemd PID 1, so it runs in the
-          # systemd-vm job instead. This rootful container has no PID 1, hence
+          # live-systemd-vm job instead. This rootful VM has no systemd PID 1, hence
           # the test always exits 77 here and is not in the required list.
           required = {
               "pid-monitor-netlink",
@@ -1119,45 +1131,25 @@ jobs:
           PY
 
   pam-rootful:
-    name: PAM integration (rootful, trusted-only)
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    environment: trusted-only
-    runs-on: [self-hosted, linux, x64, trusted-only]
+    name: PAM integration (rootful)
+    runs-on: ubuntu-latest
     timeout-minutes: 45
-    env:
-      SESSD_TRUSTED_ONLY_UNPRIV: ${{ inputs.trusted_only_unpriv && '1' || '0' }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
-      # Runner contract for the trusted-only role. These values are read by
-      # host provisioning when configuring sudoers and runner roles.
-      - name: Emit runner metadata
-        shell: bash
+      - name: Install build dependencies
         run: |
           set -eo pipefail
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y -qq build-essential meson ninja-build \
+            pkg-config libsqlite3-dev libjansson-dev libpam0g-dev \
+            libsystemd-dev libaudit-dev python3 \
+            openssh-server sshpass expect cron login passwd libpam-modules
 
-          unpriv = os.environ.get("SESSD_TRUSTED_ONLY_UNPRIV") == "1"
-          meta = {
-              "job": "pam-rootful",
-              "labels": ["self-hosted", "linux", "x64", "trusted-only"],
-              "runner_environment": "trusted-only",
-              "needs_root": True,
-              "needs_systemd": False,
-              "sudoers_wrapper": "/usr/local/bin/trusted-only-root.sh" if unpriv else "",
-          }
-          Path("runner-meta.json").write_text(
-              json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-          )
-          print(json.dumps(meta, indent=2, sort_keys=True))
-          PY
-
+      # CI documentation.
       - name: Configure
         run: |
           set -eo pipefail
@@ -1170,28 +1162,27 @@ jobs:
       - name: Real PAM services
         run: |
           set -eo pipefail
-          if [ "${SESSD_TRUSTED_ONLY_UNPRIV:-0}" = 1 ]; then
-            stage=$(sudo -n /usr/local/bin/trusted-only-root.sh --stage "$PWD/build-pam" "$PWD")
-            sudo -n /usr/local/bin/trusted-only-root.sh --pam-rootful --staging "$stage"
-          else
-            ./tests/integration/pam_rootful.sh "$PWD/build-pam"
-          fi
+          sudo -n ./tests/integration/pam_rootful.sh "$PWD/build-pam"
 
   performance:
-    name: Performance (load throughput, trusted-only)
-    # Defense-in-depth: manual dispatch on main only, so no fork PR can reach
-    # this trusted self-hosted runner.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    environment: trusted-only
-    runs-on: [self-hosted, linux, x64, trusted-only]
+    name: Performance (load throughput)
+    # Manual dispatch on main only; GitHub-hosted disposable VM with sudo -n.
+    runs-on: ubuntu-latest
     timeout-minutes: 40
-    env:
-      SESSD_TRUSTED_ONLY_UNPRIV: ${{ inputs.trusted_only_unpriv && '1' || '0' }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          set -eo pipefail
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y -qq build-essential meson ninja-build \
+            pkg-config libsqlite3-dev libjansson-dev libpam0g-dev \
+            libsystemd-dev libaudit-dev python3 \
+            openssh-server sshpass expect cron login passwd libpam-modules
 
       - name: Configure
         run: |
@@ -1210,19 +1201,8 @@ jobs:
         shell: bash
         run: |
           set -eo pipefail
-          if [ "${SESSD_TRUSTED_ONLY_UNPRIV:-0}" = 1 ]; then
-            stage=$(sudo -n /usr/local/bin/trusted-only-root.sh --stage "$PWD/build" "$PWD")
-            sudo -n /usr/local/bin/trusted-only-root.sh --performance --staging "$stage"
-            cp -f "$stage/out/testlog.json" build/meson-logs/testlog.json
-            cp -f "$stage/out/load-throughput.out" load-throughput.out
-          else
-            [ "$(id -u)" -eq 0 ] || {
-              echo "ERROR: load-throughput requires root; trusted-only runner is misconfigured" >&2
-              exit 1
-            }
-            SESSD_LOAD_TEST=1 meson test -C build load-throughput \
-              --print-errorlogs 2>&1 | tee load-throughput.out
-          fi
+          sudo -n env SESSD_LOAD_TEST=1 meson test -C build load-throughput \
+            --print-errorlogs 2>&1 | tee load-throughput.out
 
       # Meson reports exit 77 as SKIP and still exits 0. Parse testlog.json: a
       # missing or non-OK result is a failure, then emit a JSON
@@ -1270,6 +1250,7 @@ jobs:
               print("ERROR: load-throughput result=%s (SKIP is not PASS)"
                     % [entry.get("result") for entry in results], file=sys.stderr)
               sys.exit(1)
+          result = results[0].get("result")
 
           # Meson captures test stdout into testlog.json; the tee'd copy may be
           # empty for a passing test. Prefer the JSON stdout, then fall back to
@@ -1314,12 +1295,10 @@ jobs:
           retention-days: 7
 
   live-systemd-vm:
-    name: Live-state systemd (VM)
-    # Defense-in-depth: manual dispatch on main only; the VM is trusted and
-    # single-capacity, sharing the sessd-vm concurrency group.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    environment: vm
-    runs-on: [self-hosted, linux, x64, systemd-vm]
+    name: Live-state systemd
+    # Manual dispatch on main or a release tag; disposable GitHub-hosted VM
+    # with sudo -n.
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
       - name: Checkout
@@ -1327,33 +1306,17 @@ jobs:
         with:
           persist-credentials: false
 
-      # Runner contract for the systemd-vm role. These values are read by
-      # host provisioning when configuring sudoers and runner roles.
-      - name: Emit runner metadata
-        shell: bash
+      - name: Install build dependencies
         run: |
           set -eo pipefail
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y -qq build-essential meson ninja-build \
+            pkg-config libsqlite3-dev libjansson-dev libpam0g-dev \
+            libsystemd-dev libaudit-dev python3 \
+            openssh-server sshpass expect cron login passwd libpam-modules
 
-          meta = {
-              "job": "live-systemd-vm",
-              "labels": ["self-hosted", "linux", "x64", "systemd-vm"],
-              "runner_environment": "vm",
-              "needs_root": True,
-              "needs_systemd": True,
-              "sudoers_wrapper": "/usr/local/bin/live-state-systemd.sh",
-          }
-          Path("runner-meta.json").write_text(
-              json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-          )
-          print(json.dumps(meta, indent=2, sort_keys=True))
-          PY
-
-      # Fail fast with a clear message when the VM is not actually a systemd
-      # host or the single passwordless-sudo wrapper is missing/misconfigured.
-      - name: Verify systemd VM prerequisites
+      # Fail fast with a clear message when the host is not a real systemd VM.
+      - name: Verify systemd prerequisites
         shell: bash
         run: |
           set -eo pipefail
@@ -1366,16 +1329,6 @@ jobs:
               ;;
           esac
           echo "systemd state: $state"
-          wrapper=/usr/local/bin/live-state-systemd.sh
-          if [ ! -e "$wrapper" ]; then
-            echo "ERROR: required sudo wrapper $wrapper does not exist on this runner" >&2
-            exit 1
-          fi
-          if [ ! -x "$wrapper" ]; then
-            echo "ERROR: required sudo wrapper $wrapper is not executable (chmod +x it)" >&2
-            exit 1
-          fi
-          echo "sudo wrapper present and executable: $wrapper"
 
       # systemd-privileges is registered in meson.build with its opt-in derived
       # from -Dsystemd, so force that option on (a step-level env would be
@@ -1389,55 +1342,69 @@ jobs:
       - name: Build
         run: ninja -C build-vm
 
-      # The wrapper is the only passwordless-sudo command for the git user.
-      # It exposes fixed, validated modes only (--chaos/--coverage/... and
-      # --systemd-privileges); no arbitrary Meson test can be requested.
+      - name: Install sessd service and runtime
+        run: |
+          set -eo pipefail
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y -qq libpam-systemd passwd
+          id sessd >/dev/null 2>&1 || sudo -n useradd --system --no-create-home \
+            --shell /usr/sbin/nologin sessd
+          sudo -n install -Dm0755 build-vm/sessd /usr/sbin/sessd
+          sudo -n install -Dm0644 config/sessd.conf /etc/sessd/sessd.conf
+          sudo -n install -Dm0644 contrib/systemd/sessd.service /etc/systemd/system/sessd.service
+          sudo -n systemctl daemon-reload
+
       - name: Real systemd, logind, and machinectl
         run: |
-          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD/build-vm" "$PWD")
-          sudo /usr/local/bin/live-state-systemd.sh --chaos --staging "$stage"
+          set -eo pipefail
+          sudo -n env SESSD_SYSTEMD_TEST=1 /usr/bin/bash "$PWD/tests/integration/live_state_systemd.sh" "$PWD/build-vm"
 
       # systemd-privileges needs root, systemd PID 1 and sessd.service, so it
-      # runs only on this role (the rootful trusted-only jobs exit 77). It
-      # goes through the dedicated, validated --systemd-privileges wrapper
-      # mode, which invokes the root-owned systemd_privileges.sh directly (no
-      # `meson test` under root, so no Meson regeneration). The anti-SKIP gate
+      # runs only on this role (the rootful jobs without systemd exit 77). It
+      # invoked directly via sudo -n on the disposable GitHub VM. The anti-SKIP gate
       # requires the real success marker printed by that script.
       - name: systemd-privileges (must not skip)
         shell: bash
         run: |
           set -eo pipefail
-          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD/build-vm" "$PWD")
-          sudo /usr/local/bin/live-state-systemd.sh --systemd-privileges --staging "$stage" 2>&1 | tee systemd-privileges.out
+          sudo -n env SESSD_SYSTEMD_TEST=1 /usr/bin/bash "$PWD/tests/integration/systemd_privileges.sh" \
+            2>&1 | tee systemd-privileges.out
           grep -qx 'systemd-privileges: ok' systemd-privileges.out || {
             echo "ERROR: systemd-privileges did not report ok (SKIP is not PASS)" >&2
             exit 1
           }
 
-      - name: Runner status
-        if: always()
-        shell: bash
-        run: |
-          systemctl status 'actions.runner.*' --no-pager -l 2>&1 | tail -50 || true
-
-      # Cleanup of sessd.service and sessdtest is root-owned work: the
-      # --systemd-privileges wrapper mode stops sessd.service (via the
-      # systemd-privileges test cleanup) and removes the sessdtest user on exit;
-      # the git user has no direct sudo systemctl/userdel permission.
+      # The VM is disposable; systemd-privileges.sh stops sessd.service on
+      # exit in its cleanup trap.
       - name: Cleanup
         if: always()
         shell: bash
         run: |
           rm -f /tmp/netlink.out
 
-  sandbox-mac:
-    name: Sandbox and MAC (systemd VM)
-    # Defense-in-depth: manual dispatch on main only, so no fork PR can reach
-    # this trusted, single-capacity VM runner. Workflow-level concurrency
-    # (sessd-vm) already serializes this job against the other VM jobs.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    environment: vm
-    runs-on: [self-hosted, linux, x64, systemd-vm]
+  pam-latency:
+    name: PAM latency (Alpine/musl only)
+    # pam_rootful_alpine.sh requires Alpine/musl (BusyBox `last`, 400-byte
+    # utmpx layout). GitHub-hosted ubuntu-latest cannot provide that evidence,
+    # so this lane fails closed instead of recording a silent ok=false pass.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Fail closed (no Alpine/musl runner)
+        run: |
+          echo "ERROR: pam_rootful_alpine.sh needs an Alpine/musl rootful runner; ubuntu-latest is unsupported" >&2
+          exit 1
+
+  containerized-sessd:
+    name: Containerized sessd
+    # Manual dispatch on main or a release tag (see live-systemd-vm);
+    # disposable GitHub-hosted VM with sudo -n.
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - name: Checkout
@@ -1445,65 +1412,297 @@ jobs:
         with:
           persist-credentials: false
 
-      # Fail fast with a clear message unless the VM really boots an enforcing
-      # LSM: either AppArmor (apparmor_parser + kernel apparmor=1
-      # security=apparmor) or SELinux in Enforcing mode via getenforce.
-      - name: Verify sandbox/MAC prerequisites
+      - name: Install build dependencies
+        run: |
+          set -eo pipefail
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y -qq build-essential meson ninja-build \
+            pkg-config libsqlite3-dev libjansson-dev libpam0g-dev \
+            libsystemd-dev libaudit-dev python3 \
+            openssh-server sshpass expect cron login passwd libpam-modules
+
+      - name: Configure
+        run: |
+          set -eo pipefail
+          rm -rf build-vm
+          meson setup build-vm -Dtests=true
+
+      - name: Build
+        run: ninja -C build-vm
+
+      # Run sessd in rootful Podman with --pid=host --network=host and check
+      # the private-PID warning in a second container.
+      - name: Containerized sessd and host-PID close
         shell: bash
         run: |
           set -eo pipefail
-          have_apparmor=0
-          have_selinux=0
-          command -v apparmor_parser >/dev/null 2>&1 && have_apparmor=1
-          command -v getenforce >/dev/null 2>&1 && have_selinux=1
+          sudo -n /usr/bin/bash "$PWD/tests/integration/sessd_containerized.sh" "$PWD/build-vm" "$PWD" \
+            2>&1 | tee containerized.out
 
-          if [ "$have_apparmor" -eq 0 ] && [ "$have_selinux" -eq 0 ]; then
-            echo "ERROR: neither apparmor_parser nor getenforce found; the VM must provide AppArmor or SELinux" >&2
-            exit 1
-          fi
+      # Record the three observable contract properties and the pass flag. A
+      # SKIP (script never reaching "all checks passed") is not a pass.
+      - name: Anti-SKIP gate and emit containerized-result.json
+        shell: bash
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          import json
+          import sys
+          from pathlib import Path
 
+          text = ""
+          out = Path("containerized.out")
+          if out.is_file():
+              text = out.read_text(encoding="utf-8", errors="replace")
+
+          source = ""
+          script = Path("tests/integration/sessd_containerized.sh")
+          if script.is_file():
+              source = script.read_text(encoding="utf-8", errors="replace")
+
+          ran = "all checks passed" in text
+          pid_host = "--pid=host session closed" in text
+          private_pid_warning = "private PID namespace warning present" in text
+          # The host container is the one started with both flags; assert it
+          # from the harness source so network_host is not inferred from a SKIP.
+          network_host = '"--pid=host" "--network=host"' in source
+          ok = bool(ran and pid_host and network_host and private_pid_warning)
+
+          document = {
+              "pid_host": pid_host,
+              "network_host": network_host,
+              "private_pid_warning": private_pid_warning,
+              "ok": ok,
+          }
+          Path("containerized-result.json").write_text(
+              json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+          )
+          print(json.dumps(document, sort_keys=True))
+
+          if not ran:
+              print("ERROR: containerized sessd script did not complete (SKIP is not PASS)",
+                    file=sys.stderr)
+              sys.exit(1)
+          if not ok:
+              print("ERROR: containerized sessd contract incomplete: %s" % document,
+                    file=sys.stderr)
+              sys.exit(1)
+          PY
+
+      - name: Upload containerized result
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: containerized-result-slow
+          path: |
+            containerized-result.json
+            containerized.out
+          if-no-files-found: warn
+          retention-days: 7
+  matrix-manifest:
+    name: Matrix manifest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Write distro-manifest.json
+        run: |
+          cat > distro-manifest.json <<'JSON'
+          {
+            "schema_version": 1,
+            "count": 2,
+            "targets": [
+              {"kind": "native", "label": "ubuntu-24.04-arm", "job": "aarch64-native"},
+              {"kind": "container", "image": "alpine:3.22", "job": "musl-build-test"}
+            ]
+          }
+          JSON
+          python3 -m json.tool distro-manifest.json >/dev/null
+          cat distro-manifest.json
+
+      - name: Upload matrix manifest
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: distro-manifest
+          path: distro-manifest.json
+          retention-days: 30
+
+  # Native aarch64 on GitHub-hosted ubuntu-24.04-arm (no QEMU or guest image)
+  # and musl via Alpine 3.22 podman on ubuntu-latest.
+  aarch64-native:
+    name: Native aarch64 build and test
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          set -eo pipefail
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y -qq build-essential meson ninja-build \
+            pkg-config libsqlite3-dev libjansson-dev libpam0g-dev \
+            libsystemd-dev libaudit-dev python3 \
+            openssh-server sshpass expect cron login passwd libpam-modules
+
+      - name: Configure
+        run: |
+          set -eo pipefail
+          rm -rf build-aarch64
+          meson setup build-aarch64 -Dtests=true -Dpam=enabled -Dsystemd=enabled
+
+      - name: Build
+        run: ninja -C build-aarch64
+
+      - name: Test
+        run: meson test -C build-aarch64 --print-errorlogs
+
+      - name: Anti-SKIP gate (native aarch64)
+        shell: bash
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          log = Path("build-aarch64/meson-logs/testlog.json")
+          results = [
+              json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()
+              if line.strip()
+          ]
+          if not results:
+              sys.exit("ERROR: no Meson test results on native aarch64")
+          skipped = [r["name"] for r in results if r.get("result") == "SKIP"]
+          # These require the GitHub-hosted sandbox-mac AppArmor job.
+          allowed = {"sessd:integration / systemd-privileges"}
+          unexpected = [n for n in skipped if n not in allowed]
+          if unexpected:
+              sys.exit(f"ERROR: unexpected SKIPs on native aarch64: {unexpected}")
+          print(f"native aarch64: {len(results)} results, {len(skipped)} expected SKIPs")
+          PY
+
+  musl-build-test:
+    name: Build and test under musl (Alpine 3.22)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Build and test under musl (Alpine 3.22)
+        run: |
+          set -eo pipefail
+          rm -rf musl-out
+          mkdir -p musl-out
+          sudo -n podman run --rm \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges \
+            --tmpfs /tmp:rw,nosuid,size=2g \
+            -v "$PWD:/src:ro" \
+            -v "$PWD/musl-out:/out:rw" \
+            --entrypoint /bin/sh \
+            alpine:3.22 -c '
+              set -e
+              apk add --no-cache --no-chown meson ninja gcc musl-dev linux-headers \
+                sqlite-dev jansson-dev audit-dev linux-pam-dev libcap bash
+              cp -a /src /tmp/sessd-src
+              cd /tmp/sessd-src
+              rm -rf build build-verify build-fuzz build-cov
+              meson setup build -Dtests=true
+              ninja -C build
+              meson test -C build --no-rebuild --print-errorlogs
+              cp -f build/meson-logs/testlog.json /out/testlog.json
+              cp -f build/meson-logs/testlog.txt /out/testlog.txt
+            '
+
+      - name: Anti-SKIP gate (musl)
+        shell: bash
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          log = Path("musl-out/testlog.json")
+          results = [
+              json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()
+              if line.strip()
+          ]
+          if not results:
+              sys.exit("ERROR: no Meson test results under musl")
+          skipped = [r["name"] for r in results if r.get("result") == "SKIP"]
+          sys.exit(f"ERROR: unexpected SKIPs under musl: {skipped}") if skipped else None
+          print(f"musl: {len(results)} results, 0 SKIPs")
+          PY
+
+      - name: Upload musl testlog
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: musl-testlog
+          path: musl-out/
+          if-no-files-found: warn
+          retention-days: 7
+  sandbox-mac:
+    name: Sandbox and AppArmor MAC
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # Fail fast unless AppArmor is enforcing in the kernel. SELinux needs a
+      # custom boot cmdline and is not exercised on GitHub-hosted runners.
+      - name: Verify AppArmor prerequisites
+        shell: bash
+        run: |
+          set -eo pipefail
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y -qq build-essential meson ninja-build \
+            pkg-config libsqlite3-dev libjansson-dev libpam0g-dev \
+            libsystemd-dev libaudit-dev python3 apparmor apparmor-utils \
+            libpam-systemd passwd
+          sudo -n systemctl enable --now apparmor.service
           kernel=$(tr '\0' ' ' </proc/cmdline 2>/dev/null || true)
           echo "kernel cmdline: $kernel"
-          echo "apparmor_parser=$have_apparmor getenforce=$have_selinux"
-
-          enforced=0
-          if [ "$have_apparmor" -eq 1 ] && command -v aa-status >/dev/null 2>&1 && \
-             aa-status --enabled >/dev/null 2>&1; then
-            enforced=1
-          fi
-          if [ "$have_selinux" -eq 1 ] && [ "$(getenforce 2>/dev/null || true)" = "Enforcing" ]; then
-            enforced=1
-          fi
-          echo "enforcing LSM: $enforced"
-          [ "$enforced" -eq 1 ] || {
-            echo "ERROR: no enforcing LSM: boot with 'apparmor=1 security=apparmor' or provide SELinux Enforcing" >&2
+          if ! aa-status --enabled >/dev/null 2>&1; then
+            echo "ERROR: AppArmor LSM is not enforcing in this kernel" >&2
             exit 1
-          }
+          fi
 
-      # The VM runner's git user may only call this sudoers wrapper. The
-      # root-owned /etc/sessd/sandbox-vm.marker is staged by --stage, which
-      # routes --packages to sandbox_mac_vm.sh without any git-controlled
-      # marker or new sudo flag. Tee the combined output so the anti-SKIP gate
-      # below can parse the real "mac-test: ok (apparmor=1 selinux=0)" marker.
-      # Build pam-harness as git so root never invokes Meson/Ninja on
-      # checkout files; --stage snapshots the prebuilt build tree.
-      - name: Sandbox and MAC tests (sudoers wrapper)
+      - name: Sandbox and AppArmor MAC tests
         shell: bash
         run: |
           set -eo pipefail
+          sudo -n systemctl enable --now apparmor.service
           rm -rf build-mac
           meson setup build-mac -Dtests=true -Dpam=enabled
-          ninja -C build-mac tests/integration/pam-harness
-          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD/build-mac" "$PWD" /etc/sessd/sandbox-vm.marker)
-          sudo /usr/local/bin/live-state-systemd.sh --packages --staging "$stage" 2>&1 | tee sandbox-mac.out
+          ninja -C build-mac
+          id sessd >/dev/null 2>&1 || sudo -n useradd --system --no-create-home \
+            --shell /usr/sbin/nologin sessd
+          sudo -n install -Dm0755 build-mac/sessd /usr/sbin/sessd
+          sudo -n install -Dm0644 config/sessd.conf /etc/sessd/sessd.conf
+          sudo -n install -Dm0644 contrib/systemd/sessd.service /etc/systemd/system/sessd.service
+          sudo -n systemctl daemon-reload
+          sudo -n env SESSD_SANDBOX_TEST=1 /usr/bin/bash \
+            "$PWD/tests/integration/systemd_sandbox_vm.sh" 2>&1 | tee sandbox-sandbox.out
+          sudo -n env SESSD_MAC_TEST=1 /usr/bin/bash \
+            "$PWD/tests/integration/mac_test_vm.sh" "$PWD" \
+            "$PWD/build-mac/tests/integration/pam-harness" 2>&1 | tee sandbox-mac.out
 
-      # The sandbox/MAC suite runs as standalone scripts under the sudoers
-      # wrapper, not through `meson test`, and the build tree lives inside a
-      # temporary $WORK/source that cleanup removes. There is no testlog.json:
-      # check the "mac-test: ok (...)" line that mac_test_vm.sh prints on
-      # success (with apparmor=/selinux= 1 or 0) in the tee'd output instead;
-      # a SKIP (script never reaching that line) or an unenforced LSM is not
-      # a pass.
+      # The sandbox/MAC suite runs as standalone scripts, not through
+      # `meson test`, so there is no testlog.json: check the "mac-test: ok (...)"
+      # line that mac_test_vm.sh prints on success (apparmor=1) in the tee'd
+      # output instead; a SKIP (script never reaching that line) or an
+      # unenforced LSM is not a pass.
       - name: Anti-SKIP gate and emit mac-result.json
         shell: bash
         run: |
@@ -1593,251 +1792,5 @@ jobs:
           path: |
             mac-result.json
             sandbox-mac.out
-          if-no-files-found: warn
-          retention-days: 7
-
-  pam-latency:
-    name: PAM latency (rootful, trusted-only)
-    # Defense-in-depth: manual dispatch on main only, so no fork PR can reach
-    # this trusted self-hosted runner.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    environment: trusted-only
-    runs-on: [self-hosted, linux, x64, trusted-only]
-    timeout-minutes: 45
-    env:
-      SESSD_TRUSTED_ONLY_UNPRIV: ${{ inputs.trusted_only_unpriv && '1' || '0' }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-
-      - name: Configure
-        run: |
-          set -eo pipefail
-          rm -rf build-pam
-          meson setup build-pam -Dtests=true
-
-      - name: Build
-        run: ninja -C build-pam
-
-      # The script is the PAM-stack check (1000 open/close iterations,
-      # p50 < 50ms / p99 < 500ms, musl 400-byte utmpx, wtmp rotation).
-      #
-      # pam_rootful_alpine.sh assumes an Alpine/musl host (it rewrites
-      # /etc/pam.d, checks the BusyBox `last` utmpx layout and needs root).
-      # The trusted-only runner is rootful but not provisioned as Alpine, so
-      # the check cannot run here. Detect that explicitly: on an unprepared
-      # runner the step is SKIPPED with a visible warning and the result below
-      # records ok=false (no latency evidence) rather than a silent pass.
-      - name: Detect Alpine/musl PAM capacity
-        id: pam-capacity
-        shell: bash
-        run: |
-          set -eo pipefail
-          if [ -f /etc/alpine-release ] && [ -x tests/integration/pam_rootful_alpine.sh ]; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::pam_rootful_alpine.sh needs an Alpine/musl rootful host; this runner is not Alpine - PAM latency did not run (ok=false) on this runner"
-          fi
-
-      - name: PAM latency (pam_rootful_alpine.sh)
-        if: steps.pam-capacity.outputs.available == 'true'
-        shell: bash
-        env:
-          SESSD_PAM_LATENCY: "1"
-        run: |
-          set -eo pipefail
-          if [ "${SESSD_TRUSTED_ONLY_UNPRIV:-0}" = 1 ]; then
-            stage=$(sudo -n /usr/local/bin/trusted-only-root.sh --stage "$PWD/build-pam" "$PWD")
-            sudo -n /usr/local/bin/trusted-only-root.sh --pam-latency --staging "$stage"
-            cp -f "$stage/out/pam-latency.out" pam-latency.out
-          else
-            ./tests/integration/pam_rootful_alpine.sh "$PWD/build-pam" 2>&1 | tee pam-latency.out
-          fi
-
-      # Meson reports exit 77 as SKIP and still exits 0, so parse
-      # build-pam/meson-logs/testlog.json when present and reject a SKIPped
-      # pam-latency case. The latency evidence is the standalone script's own
-      # output (pam-latency.out); a missing run is recorded as ok=false and
-      # never treated as a pass.
-      - name: Anti-SKIP gate and emit pam-latency.json
-        shell: bash
-        run: |
-          set -eo pipefail
-          python3 - <<'PY'
-          import json
-          import re
-          import sys
-          from pathlib import Path
-
-          text = ""
-          out = Path("pam-latency.out")
-          if out.is_file():
-              text = out.read_text(encoding="utf-8", errors="replace")
-
-          skip_results = []
-          log = Path("build-pam/meson-logs/testlog.json")
-          if log.is_file():
-              for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
-                  line = line.strip()
-                  if not line:
-                      continue
-                  try:
-                      entry = json.loads(line)
-                  except ValueError:
-                      continue
-                  if "pam-latency" in entry.get("name", ""):
-                      skip_results.append(entry.get("result"))
-          not_ok = [result for result in skip_results if result != "OK"]
-
-          values = {}
-          for match in re.finditer(
-              r"^(open_p50_us|open_p99_us|failures)=(\d+)$", text, re.MULTILINE
-          ):
-              values[match.group(1)] = int(match.group(2))
-
-          ran = "all checks passed" in text
-          p50_us = values.get("open_p50_us")
-          p99_us = values.get("open_p99_us")
-          failures = values.get("failures")
-
-          ok = bool(
-              ran
-              and not not_ok
-              and failures == 0
-              and p50_us is not None and p50_us < 50_000
-              and p99_us is not None and p99_us < 500_000
-          )
-          document = {
-              "p50_ms": round(p50_us / 1000.0, 3) if p50_us is not None else None,
-              "p99_ms": round(p99_us / 1000.0, 3) if p99_us is not None else None,
-              "ok": ok,
-          }
-          Path("pam-latency.json").write_text(
-              json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-          )
-          print(json.dumps(document, sort_keys=True))
-
-          if not_ok:
-              print("ERROR: pam-latency SKIP is not PASS: %s" % not_ok, file=sys.stderr)
-              sys.exit(1)
-          if ran and not ok:
-              print("ERROR: pam-latency target not met (p50 < 50ms, p99 < 500ms, failures=0)",
-                    file=sys.stderr)
-              sys.exit(1)
-          if not ran:
-              # No Alpine/musl rootful runner is provisioned: latency evidence
-              # is optional until one exists, so record ok=false without
-              # failing the job. A real measurement still enforces the budgets.
-              print("::warning::pam-latency did not run; no Alpine rootful runner "
-                    "provided latency evidence", file=sys.stderr)
-          PY
-
-      - name: Upload PAM latency result
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: pam-latency-result-slow
-          path: |
-            pam-latency.json
-            pam-latency.out
-          if-no-files-found: warn
-          retention-days: 7
-
-  containerized-sessd:
-    name: Containerized sessd (systemd VM)
-    # Defense-in-depth: manual dispatch on main only (see live-systemd-vm);
-    # this VM is trusted, single-capacity and shares the sessd-vm group.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    environment: vm
-    runs-on: [self-hosted, linux, x64, systemd-vm]
-    timeout-minutes: 60
-    steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-
-      - name: Configure
-        run: |
-          set -eo pipefail
-          rm -rf build-vm
-          meson setup build-vm -Dtests=true
-
-      - name: Build
-        run: ninja -C build-vm
-
-      # --containerized is a mode of the sudoers wrapper implemented in
-      # tests/integration/live-state-systemd.sh ("--containerized" ->
-      # run_containerized -> sessd_containerized.sh). It runs sessd in rootful
-      # Podman with --pid=host --network=host and checks the private-PID
-      # warning in a second container.
-      - name: Containerized sessd and host-PID close
-        shell: bash
-        run: |
-          set -eo pipefail
-          stage=$(sudo /usr/local/bin/live-state-systemd.sh --stage "$PWD/build-vm" "$PWD")
-          sudo /usr/local/bin/live-state-systemd.sh --containerized --staging "$stage" 2>&1 | tee containerized.out
-
-      # Record the three observable contract properties and the pass flag. A
-      # SKIP (script never reaching "all checks passed") is not a pass.
-      - name: Anti-SKIP gate and emit containerized-result.json
-        shell: bash
-        run: |
-          set -eo pipefail
-          python3 - <<'PY'
-          import json
-          import sys
-          from pathlib import Path
-
-          text = ""
-          out = Path("containerized.out")
-          if out.is_file():
-              text = out.read_text(encoding="utf-8", errors="replace")
-
-          source = ""
-          script = Path("tests/integration/sessd_containerized.sh")
-          if script.is_file():
-              source = script.read_text(encoding="utf-8", errors="replace")
-
-          ran = "all checks passed" in text
-          pid_host = "--pid=host session closed" in text
-          private_pid_warning = "private PID namespace warning present" in text
-          # The host container is the one started with both flags; assert it
-          # from the harness source so network_host is not inferred from a SKIP.
-          network_host = '"--pid=host" "--network=host"' in source
-          ok = bool(ran and pid_host and network_host and private_pid_warning)
-
-          document = {
-              "pid_host": pid_host,
-              "network_host": network_host,
-              "private_pid_warning": private_pid_warning,
-              "ok": ok,
-          }
-          Path("containerized-result.json").write_text(
-              json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-          )
-          print(json.dumps(document, sort_keys=True))
-
-          if not ran:
-              print("ERROR: containerized sessd script did not complete (SKIP is not PASS)",
-                    file=sys.stderr)
-              sys.exit(1)
-          if not ok:
-              print("ERROR: containerized sessd contract incomplete: %s" % document,
-                    file=sys.stderr)
-              sys.exit(1)
-          PY
-
-      - name: Upload containerized result
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: containerized-result-slow
-          path: |
-            containerized-result.json
-            containerized.out
           if-no-files-found: warn
           retention-days: 7

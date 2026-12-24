@@ -2,11 +2,10 @@
 # SPDX-FileCopyrightText: 2026 Roman Bakshansky
 # SPDX-License-Identifier: MIT OR Apache-2.0
 #
-# Root-only wrapper for the systemd VM runner. Only this script is allowed via
-# sudoers: the inner tests need root, but granting the git user a blanket sudo
-# would let a test escape into the host. Keep the privilege in one place, and
-# restore /etc/pam.d/su and remove the test user on every exit so a failed run
-# cannot leave the next one with a modified PAM stack.
+# Root-only entrypoint for the live-state checks in ci-deep.yml. The inner
+# tests need root, so the GitHub-hosted job invokes this script via sudo -n on
+# a disposable VM. Restore /etc/pam.d/su and remove the test user on every
+# exit so a failed run cannot leave a modified PAM stack.
 #
 # Root NEVER invokes Meson or Ninja here: `meson test` runs `ninja build.ninja`
 # -> `meson --internal regenerate` before any test, which parses and executes

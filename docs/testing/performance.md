@@ -46,7 +46,7 @@ Measured with the built binaries and
 The separate `load_throughput.py` harness enforces `avg < 50 ms` and
 `p99 < 200 ms` over 1000 `LoginConfirmed` requests through 64 connections. It
 requires root and runs in the rootful performance job. PAM latency runs in the
-Alpine rootful PAM job: `pam-latency` checks `open` and `close` p99 below
+Alpine rootful PAM job (not exercised on GitHub-hosted Ubuntu): `pam-latency` checks `open` and `close` p99 below
 500 ms, the same value as the module deadline. It is not part of the 1M-history
 harness.
 

@@ -1,9 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Roman Bakshansky
 # SPDX-License-Identifier: MIT OR Apache-2.0
 
-# Fast GitHub-hosted CI: local gates, a two-runner build/test matrix, and the
-# PAM documentation/stack gates. The self-hosted VM/package matrix lives in
-# ci-slow.yml and distro.yml.
 name: CI - fast
 
 "on":
@@ -296,7 +293,7 @@ jobs:
       - name: Static analysis (clang-tidy)
         if: matrix.os == 'ubuntu-24.04'
         # Fuzz harnesses are not in this build's compilation database; they
-        # are analyzed in the fuzz-smoke job of ci-slow.yml. Unit test
+        # are analyzed in the fuzz-smoke job of ci-deep.yml. Unit test
         # harnesses intentionally use __wrap_* reserved identifiers, system()
         # and fault-injection paths that the strict cert/bugprone/analyzer
         # profile forbids; production C code is fully checked.

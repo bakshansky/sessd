@@ -2,15 +2,10 @@
 # SPDX-FileCopyrightText: 2026 Roman Bakshansky
 # SPDX-License-Identifier: MIT OR Apache-2.0
 #
-# Root-only sandbox and MAC check for the systemd VM.
+# Root-only sandbox and MAC check for the ci-deep.yml sandbox-mac job.
 #
-# The VM runner's git user is allowed to run only
-# /usr/local/bin/live-state-systemd.sh through sudo. The CI job asks the
-# root-owned wrapper to stage /etc/sessd/sandbox-vm.marker, then calls
-# --packages with the resulting staging id. sessd_package_test.sh detects only
-# that root-owned staging-level marker and execs this script as root: apt,
-# dpkg, apparmor_parser, and systemctl need real root, and this routing keeps
-# sudoers narrow instead of granting the git user a blanket passwordless sudo.
+# Invoked via sudo -n on a disposable GitHub-hosted VM: apt, dpkg,
+# apparmor_parser, and systemctl need real root.
 
 set -eu
 

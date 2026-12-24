@@ -3,10 +3,11 @@
 
 # aarch64
 
-aarch64 validation has three layers. Physical aarch64 hardware is not part of
-release validation.
+CI validates aarch64 natively on GitHub-hosted `ubuntu-24.04-arm`. The local
+cross-build, qemu-user, qemu-system, and ABI scripts below are retained as
+developer tools; physical aarch64 hardware is not part of release validation.
 
-## 1. Cross-build and qemu-user
+## 1. Cross-build and qemu-user (local)
 
 Install the Debian aarch64 cross toolchain and arm64 development packages on a
 Debian 13 host, then configure with `contrib/cross/aarch64.ini`:
@@ -37,7 +38,7 @@ which qemu-user cannot attach to the netlink process connector. The passing
 count must equal the enumerated count. PAM modules for arm64 are installed so
 the `pam-stack` test loads real `pam_permit.so`/`pam_deny.so`.
 
-## 2. qemu-system integration
+## 2. qemu-system integration (local)
 
 `tests/integration/aarch64_qemu_system_test.sh`:
 
@@ -51,14 +52,14 @@ the `pam-stack` test loads real `pam_permit.so`/`pam_deny.so`.
    `meson test -C build --list`.
 
 The netlink test runs explicitly first and fails on `# SKIP` -- a TAP SKIP would
-otherwise be counted as a pass by Meson. The qemu-system job is the
-authoritative aarch64 integration gate: it exercises the process connector,
-`SO_PEERCRED`, PAM, the integration scripts, and the 1M-UUID unit test.
+otherwise be counted as a pass by Meson. The local qemu-system script exercises
+the process connector, `SO_PEERCRED`, PAM, the integration scripts, and the
+1M-UUID unit test.
 
 The guest uses TCG, so the build and suite are slower than native x86_64. The
-base image is cached on the VM runner; the script downloads it when absent.
+script downloads the base image when it is not cached locally.
 
-## 3. ABI check
+## 3. ABI check (local)
 
 `tests/integration/aarch64_abi_test.sh` builds x86_64 and aarch64 binaries with
 DWARF and compares the legacy structures:
@@ -78,15 +79,17 @@ prints the DWARF type, but requires non-empty, identical output.
 
 ## CI order
 
-In `.github/workflows/distro.yml` the three aarch64 jobs form a linear chain:
-`aarch64-cross -> aarch64-abi -> aarch64-qemu`. Each job waits for the previous
-one. The performance job is separate, runs from
-`.github/workflows/ci-slow.yml`, and has no dependency on the aarch64 jobs. See
-[../development/ci.md](../development/ci.md).
+There is no cross or QEMU chain in CI. The `aarch64-native` job in
+`.github/workflows/ci-deep.yml` runs natively on GitHub-hosted
+`ubuntu-24.04-arm` (no QEMU, no cross toolchain, no guest image), configures
+with `-Dtests=true -Dpam=enabled -Dsystemd=enabled`, runs the full Meson test
+suite under aarch64, and rejects unexpected SKIPs. The `matrix-manifest` and
+`performance` jobs are separate `ci-deep.yml` jobs with no dependency on it.
+See [../development/ci.md](../development/ci.md).
 
 ## Limitations
 
 Physical aarch64 hardware, firmware, and distribution packages are not tested.
-The QEMU evidence covers the ABI, the unit suite, and the full integration
-suite, not hardware-specific behavior. See
+The native aarch64 job and the local QEMU scripts cover the ABI, the unit
+suite, and the full integration suite, not hardware-specific behavior. See
 [../limitations.md](../limitations.md).

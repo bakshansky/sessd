@@ -8,9 +8,9 @@ The project uses four layers:
 | Layer | What it proves | Where it runs |
 | :--- | :--- | :--- |
 | Unit and integration | protocol, state machine, database, spool, clients | `meson test` locally and in rootless containers |
-| Rootful integration | real PAM, netlink PID monitor, chaos, load | rootful container |
-| VM and package tests | real systemd/logind, distribution installs, AppArmor/SELinux | self-hosted systemd VM and distribution containers |
-| Cross and fuzzing | aarch64 ABI and parser robustness | qemu-user, qemu-system, libFuzzer |
+| Rootful integration | real PAM, netlink PID monitor, chaos, load | disposable GitHub-hosted `ubuntu-latest` VM |
+| VM and MAC tests | real systemd/logind, containerized sessd, enforcing AppArmor | disposable GitHub-hosted `ubuntu-latest` VMs |
+| Cross and fuzzing | native aarch64 build and parser robustness | `ubuntu-24.04-arm`, libFuzzer |
 
 ## Meson suite
 
@@ -38,8 +38,8 @@ UBSan (`-Db_sanitize=address,undefined`), TSan (`-Db_sanitize=thread`, with a
 `tests/integration/valgrind-wrapper.sh`. The audit-enabled build sets
 `-Daudit=enabled`; the minimal build sets `-Dshadow=disabled`,
 `-Dsystemd=disabled`, and `-Dpam=disabled`. Coverage runs serialize test
-execution with `--num-processes 1`. The aarch64 `qemu-system` job runs the
-default Meson suite in a Debian 13 guest.
+execution with `--num-processes 1`. The `aarch64-native` job runs the
+default Meson suite on GitHub-hosted `ubuntu-24.04-arm`.
 
 See [unit-integration.md](unit-integration.md) for commands and the test
 inventory.
@@ -55,25 +55,26 @@ while checking state and PAM cleanup.
 
 ## Rootful and VM coverage
 
-Rootful containers provide `CAP_NET_ADMIN` for the netlink PID monitor and
-real PAM stacks for `sshd`, `su`, `login`, and `cron`. The systemd VM provides
-PID 1, logind, and the full sandbox; it runs the live-state, containerized, and
-package jobs. VM jobs run on self-hosted runners and are skipped for
-fork pull requests. AppArmor is verified on Debian. SELinux runtime
-verification is limited to Fedora environments, and the shipped SELinux
+Rootful GitHub-hosted VMs provide `CAP_NET_ADMIN` for the netlink PID monitor
+and real PAM stacks for `sshd`, `su`, `login`, and `cron`. The `live-systemd-vm`
+job provides systemd PID 1, logind, and the full sandbox; `containerized-sessd`
+and `sandbox-mac` are separate `ci-deep.yml` jobs. All of them run on
+disposable GitHub-hosted runners and are skipped for fork pull requests.
+AppArmor is verified by `sandbox-mac`; CI exercises AppArmor only (see
+[CI coverage notes](../development/ci.md#coverage-notes)). The shipped SELinux
 module is an example that no package installs or enforces; see
-[../limitations.md](../limitations.md).
+[limitations.md](../limitations.md).
 
 ## aarch64
 
-The cross-build, qemu-system, and ABI gates are described in
+The native aarch64 CI gate and the local cross/QEMU/ABI tools are described in
 [aarch64.md](aarch64.md).
 
 ## Fuzzing and performance
 
 libFuzzer covers the legacy wtmp/btmp parser, PAM spool JSON, INI configuration,
-and Varlink JSON/dispatch. A 60-second smoke pass runs in CI; a manual
-8-hour dispatch runs each harness. See [fuzzing.md](fuzzing.md).
+and Varlink JSON/dispatch. A 60-second smoke pass runs in `ci-deep.yml`; a manual
+30-minute dispatch runs each harness in `fuzz.yml`. See [fuzzing.md](fuzzing.md).
 
 The 1M-session fixture (2M wtmp records, about 768 MB) is the performance gate
 for query latency, startup, migration, and RSS. See

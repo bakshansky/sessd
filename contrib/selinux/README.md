@@ -3,8 +3,8 @@
 
 # SELinux policy
 
-This policy is a reference example. Build and load it yourself in a self-hosted
-VM. See [limitations.md](../../docs/limitations.md) and
+This policy is a reference example. Build and load it yourself on an
+SELinux-enabled host. See [limitations.md](../../docs/limitations.md) and
 [security.md](../../docs/security.md).
 
 The module defines the daemon domain (`sessd_t`), state types for

@@ -55,23 +55,18 @@ out of scope. See [ADR-0002](adr/0002-varlink-transport.md).
 The SELinux policy in `contrib/selinux/` is a reference example, not a policy
 that any package installs or enforces; the build does not compile `sessd.te`.
 On an SELinux system the daemon runs in the default domain until the operator
-builds and loads the module. CI verifies the AppArmor profile on Debian. SELinux
-runtime tests run only where SELinux is in enforcing mode, and the Debian CI
-path does not exercise SELinux enforcement. See
+builds and loads the module. CI verifies the AppArmor profile in the
+`ci-deep.yml` `sandbox-mac` job; see
+[CI coverage notes](development/ci.md#coverage-notes) and
 [testing/vm-mac.md](testing/vm-mac.md).
 
 ## aarch64
 
-aarch64 is tested through QEMU, not on physical aarch64 hardware:
-
-- cross-build and unit tests run under `qemu-user`;
-- integration tests run in a `qemu-system-aarch64` Debian 13 guest;
-- `pahole` compares the 384-byte legacy structures between x86_64 and aarch64.
-
-Physical aarch64 hardware is not part of release validation. No physical
-hardware outside the x86_64 platforms named in
-[development/release.md](development/release.md) have been part of it either.
-The cross-build and qemu results are in [testing/aarch64.md](testing/aarch64.md).
+CI tests aarch64 natively on GitHub-hosted `ubuntu-24.04-arm` (full Meson
+suite, no QEMU or guest image). Local developer tools for cross-building,
+`qemu-user`, `qemu-system-aarch64`, and `pahole` ABI comparison are retained;
+see [testing/aarch64.md](testing/aarch64.md). Physical aarch64 hardware outside
+that hosted runner is not part of release validation.
 
 ## Slackware service startup
 

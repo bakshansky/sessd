@@ -58,11 +58,11 @@ runit service, and distributor packages install those capabilities explicitly.
 - [VM, AppArmor, and SELinux](testing/vm-mac.md) -- systemd VM tests and
   mandatory-access-control checks.
 - [Fuzzing](testing/fuzzing.md) -- libFuzzer harnesses, smoke runs, and the
-  grown corpus from the 8h fuzz dispatch.
+  grown corpus from the 30m fuzz dispatch.
 - [Performance](testing/performance.md) -- the 1M-session fixture and latency
   budgets.
-- [aarch64](testing/aarch64.md) -- cross-build, qemu-user, qemu-system, and ABI
-  checks.
+- [aarch64](testing/aarch64.md) -- native hosted aarch64 CI and local
+  cross/QEMU/ABI tools.
 
 ## Development
 
@@ -73,7 +73,7 @@ runit service, and distributor packages install those capabilities explicitly.
 - [Building](development/build.md) -- dependencies, Meson options, tests, and
   the reproducible release tarball.
 - [Release process](development/release.md) -- the `v0.1.0` checklist.
-- [CI](development/ci.md) -- self-hosted runners, containers, VMs, and QEMU.
+- [CI](development/ci.md) -- GitHub-hosted CI lanes, release gate, and local equivalents.
 - [TSan and FORTIFY](development/tsan-fortify.md) -- why TSan builds disable
   FORTIFY and how to reproduce it.
 

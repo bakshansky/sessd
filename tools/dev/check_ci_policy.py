@@ -3,21 +3,14 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 """Blocking CI policy gate for the public repository.
 
-Enforces the invariants that keep external contributors off the self-hosted
-runner pool and keep privileged sudoers argv narrow:
+Enforces the invariants of the all-GitHub-hosted CI:
 
   P1  .github/CODEOWNERS has a catch-all rule and explicit rules for core
-      build, packaging, runner, workflow, source and docs paths;
-  P2  every workflow with self-hosted jobs has ONLY workflow_dispatch, and
-      the three named self-hosted workflows are present;
-  P3  every self-hosted job in every workflow pins the exact job-level guard
-      `github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'`;
-  P4  no workflow `run:` body contains direct sudo or `sh/bash -c`/`bash -c`
-      commands that would bypass the argv-pinned sudoers wrapper;
-  P5  ops/runners/roles/systemd-vm.sh does not generate `pull *` and resolves
-      all configuration constants in its unquoted generated-wrapper heredoc;
-  P6  ops/runners/staging/stage_validate.py has no development path and
-      points at /opt/sessd/staging.
+      build, packaging, workflow, source and docs paths;
+  P2  no workflow uses the self-hosted label;
+  P3  no workflow_call trigger is used;
+  P4  no workflow `run:` body contains `sh -c` or `bash -c` shell wrappers;
+  P5  no workflow grants direct root commands on a self-hosted runner.
 
 Workflows are parsed as YAML with duplicate-key rejection; guard expressions
 are compared for exact equality, so comments and disjunctions cannot bypass
@@ -37,7 +30,6 @@ ROOT = Path(__file__).resolve().parents[2]
 if len(sys.argv) > 1:
     ROOT = Path(sys.argv[1]).resolve()
 
-SELF_HOSTED_WORKFLOWS = ("ci-slow.yml", "distro.yml", "fuzz-nightly.yml")
 SELF_HOSTED_LABEL = "self-hosted"
 GUARD = (
     "github.event_name == 'workflow_dispatch' "
@@ -47,25 +39,15 @@ GUARD = (
 CODEOWNERS_REQUIRED = (
     "meson.build",
     "packaging/",
-    "ops/runners/",
     ".github/workflows/",
     "src/",
     "docs/",
 )
 
-# Forbidden direct root commands in workflow `run:` bodies. Sudo is allowed
-# only when the target is a root-owned argv-pinned wrapper under /usr/local/bin.
-# Every other sudo invocation (including sudo with flags) bypasses the wrapper.
-# Sudo is allowed only when the first non-flag token is a root-owned
-# argv-pinned wrapper under /usr/local/bin. Everything else is forbidden.
-SUDO_TARGET_RE = re.compile(
-    r"\bsudo(?:\s+-[nEHi])*\s+(\S+)"
-)
 FORBIDDEN_WORKFLOW = (
     ("sh -c", re.compile(r"\bsh\s+-c\b")),
     ("bash -c", re.compile(r"\bbash\s+-c\b")),
 )
-ALLOWED_SUDO_TARGET = re.compile(r"^/usr/local/bin/[A-Za-z0-9._-]+$")
 
 WRAPPER_CONSTANTS = (
     "REAL_WRAPPER",
@@ -196,7 +178,7 @@ def check_codeowners(report):
     if missing:
         report.fail(tag, "missing explicit ownership rules", missing)
     else:
-        report.ok(tag, "explicit rules for core build, packaging, runner, "
+        report.ok(tag, "explicit rules for core build, packaging, "
                   "workflow, source and docs paths")
 
 
@@ -231,12 +213,12 @@ def _run_bodies(obj):
 
 
 def check_self_hosted_triggers(report):
-    tag = "P2 self-hosted triggers"
+    tag = "P2 no self-hosted runners"
     paths = workflow_paths()
     if not paths:
         report.fail(tag, "no workflow files found")
         return
-    parsed = {}
+    findings = []
     for path in paths:
         rel = path.relative_to(ROOT).as_posix()
         text = read(rel)
@@ -248,30 +230,18 @@ def check_self_hosted_triggers(report):
         if data is None:
             report.fail(tag, f"cannot read {rel}")
             continue
-        parsed[rel] = data
-        try:
-            triggers = parsed_triggers(data)
-        except Exception as exc:
-            report.fail(tag, f"{rel}: invalid 'on': {exc}")
-            continue
         jobs = data.get("jobs") or {}
-        has_self_hosted = any(
-            _self_hosted_runs_on(job) for job in jobs.values()
-            if isinstance(job, dict)
-        )
-        if has_self_hosted or path.name in SELF_HOSTED_WORKFLOWS:
-            if triggers == {"workflow_dispatch"}:
-                report.ok(tag, f"{rel}: workflow_dispatch only")
-            else:
-                report.fail(tag, f"{rel}: triggers must be workflow_dispatch only",
-                            [f"triggers={sorted(triggers)}"])
-    for name in SELF_HOSTED_WORKFLOWS:
-        if f".github/workflows/{name}" not in parsed:
-            report.fail(tag, f"missing required self-hosted workflow {name}")
+        for job_name, job in jobs.items():
+            if isinstance(job, dict) and _self_hosted_runs_on(job):
+                findings.append(f"{rel}:{job_name}: self-hosted runs-on")
+    if findings:
+        report.fail(tag, "self-hosted jobs are forbidden", findings)
+    else:
+        report.ok(tag, f"0 self-hosted jobs in {len(paths)} workflow(s)")
 
 
 def check_self_hosted_guards(report):
-    tag = "P3 self-hosted guards"
+    tag = "P3 workflow_call forbidden"
     paths = workflow_paths()
     checked = 0
     for path in paths:
@@ -283,29 +253,17 @@ def check_self_hosted_guards(report):
             continue
         if data is None:
             continue
-        jobs = data.get("jobs") or {}
-        for job_name, job in jobs.items():
-            if not isinstance(job, dict):
-                continue
-            checked += 1
-            if not _self_hosted_runs_on(job):
-                continue
-            guard = job.get("if")
-            if isinstance(guard, str) and guard.strip() == GUARD:
-                report.ok(tag, f"{rel}:{job_name}: dispatch-on-main guard")
-            else:
-                report.fail(tag, f"{rel}:{job_name}: missing exact job-level guard",
-                            [f"if={guard!r}", f"expected: {GUARD}"])
+        checked += len(data.get("jobs") or {})
         if "workflow_call" in parsed_triggers(data):
             report.fail(tag, f"{rel}: workflow_call trigger is forbidden")
     if checked == 0:
         report.fail(tag, "zero jobs parsed across all workflows")
     else:
-        report.ok(tag, f"{checked} job(s) checked across {len(paths)} workflow(s)")
+        report.ok(tag, f"no workflow_call in {checked} job(s) across {len(paths)} workflow(s)")
 
 
 def check_forbidden_workflow_commands(report):
-    tag = "P4 forbidden root argv"
+    tag = "P4 forbidden shell wrappers"
     paths = workflow_paths()
     findings = []
     for path in paths:
@@ -317,136 +275,20 @@ def check_forbidden_workflow_commands(report):
             continue
         if data is None:
             continue
-        # Only self-hosted workflows carry the privileged sudoers boundary.
-        jobs = data.get("jobs") or {}
-        if not any(_self_hosted_runs_on(job) for job in jobs.values()
-                   if isinstance(job, dict)):
-            continue
         for body in _run_bodies(data):
             joined = re.sub(r"\\\n", " ", body)
             for line in joined.splitlines():
                 code = line.strip()
-                if not code or code.startswith(("#", "echo ", "printf ", "SUDO=")):
+                if not code or code.startswith("#"):
                     continue
                 code = re.sub(r"\s+#.*$", "", code)
-                for match in SUDO_TARGET_RE.finditer(code):
-                    target = match.group(1)
-                    if ALLOWED_SUDO_TARGET.match(target):
-                        continue
-                    if rel.endswith("/distro.yml") and re.match(
-                        r"^if (?:timeout \d+ )?sudo podman pull ", code.strip()):
-                        continue
-                    if rel.endswith("/fuzz-nightly.yml") and target in ("true", ">/dev/null"):
-                        continue
-                    findings.append(f"{rel}: sudo {target}: {code}")
                 for label, pattern in FORBIDDEN_WORKFLOW:
                     if pattern.search(code):
                         findings.append(f"{rel}: {label}: {code}")
     if findings:
-        report.fail(tag, f"{len(findings)} forbidden command(s) in workflows",
-                    findings)
+        report.fail(tag, f"{len(findings)} forbidden shell wrapper(s)", findings)
     else:
-        report.ok(tag, f"0 forbidden root commands in {len(paths)} workflow(s)")
-
-
-def heredoc_lines(text):
-    """Yield (line_no, line, expansion_active) for every heredoc body."""
-    pending = None
-    for number, line in enumerate(text.splitlines(), 1):
-        if pending is not None:
-            delimiter, expand = pending
-            if line.strip() == delimiter:
-                pending = None
-            else:
-                yield number, line, expand
-            continue
-        match = re.search(r"<<(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2", line)
-        if match:
-            pending = (match.group(3), not match.group(2))
-
-
-def check_systemd_vm_role(report):
-    tag = "P5 systemd-vm role"
-    rel = "ops/runners/roles/systemd-vm.sh"
-    text = read(rel)
-    if text is None:
-        report.fail(tag, f"missing {rel}")
-        return
-
-    pull_wild = [
-        number for number, line in enumerate(text.splitlines(), 1)
-        if not line.lstrip().startswith("#")
-        and re.search(r"\bpull\s+[\"']?\*", line)
-    ]
-    if pull_wild:
-        report.fail(tag, "role generates 'pull *'",
-                    [f"{rel}:{number}" for number in pull_wild])
-    else:
-        report.ok(tag, "no 'pull *' in role")
-
-    wrapper_heredoc = [
-        number for number, line in enumerate(text.splitlines(), 1)
-        if re.search(r"<<-?\s*['\"]?WRAPPER_EOF['\"]?", line)
-    ]
-    if not wrapper_heredoc or not any(
-        re.search(r"<<-?\s*WRAPPER_EOF\s*$", line)
-        for number, line in enumerate(text.splitlines(), 1)
-        if number in wrapper_heredoc
-    ):
-        report.fail(tag, "generated wrapper heredoc must be unquoted "
-                  "(<<WRAPPER_EOF) for constant expansion")
-    else:
-        report.ok(tag, "generated wrapper heredoc is unquoted")
-
-    bad_consts = []
-    for number, line, expand in heredoc_lines(text):
-        if not expand or line.lstrip().startswith("#"):
-            continue
-        for const in WRAPPER_CONSTANTS:
-            if re.search(r"\\\$(?:" + const + r"|\{" + const + r"\})\b", line):
-                bad_consts.append(f"{rel}:{number}: \\${const}: {line.strip()}")
-    if bad_consts:
-        report.fail(tag, "escaped constant in unquoted heredoc",
-                    bad_consts)
-    else:
-        report.ok(tag, "configuration constants resolve in unquoted heredoc")
-
-
-def check_stage_validate(report):
-    tag = "P6 staging validator"
-    rel = "ops/runners/staging/stage_validate.py"
-    text = read(rel)
-    if text is None:
-        report.fail(tag, f"missing {rel}")
-        return
-    try:
-        tree = ast.parse(text)
-    except SyntaxError as exc:
-        report.fail(tag, f"cannot parse {rel}: {exc}")
-        return
-
-    literals = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            literals.append(node.value)
-    if any(value.startswith("/tmp/") for value in literals):
-        report.fail(tag, "temporary path in staging validator")
-    else:
-        report.ok(tag, "no temporary path in staging validator")
-
-    parent = None
-    for node in tree.body:
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name) and target.id == "STAGING_PARENT":
-                    try:
-                        parent = ast.literal_eval(node.value)
-                    except (ValueError, SyntaxError):
-                        pass
-    if parent == "/opt/sessd/staging":
-        report.ok(tag, "points at /opt/sessd/staging")
-    else:
-        report.fail(tag, 'must set STAGING_PARENT = "/opt/sessd/staging"')
+        report.ok(tag, f"0 forbidden shell wrappers in {len(paths)} workflow(s)")
 
 
 def main():
@@ -455,8 +297,6 @@ def main():
     check_self_hosted_triggers(report)
     check_self_hosted_guards(report)
     check_forbidden_workflow_commands(report)
-    check_systemd_vm_role(report)
-    check_stage_validate(report)
     return report.emit()
 
 

@@ -1,0 +1,259 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+
+name: Fuzz
+
+"on":
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # gh run list / gh run download must read this repository's run artifacts.
+  actions: read
+
+concurrency:
+  group: fuzz
+  cancel-in-progress: false
+
+jobs:
+  fuzz:
+    name: Fuzz 30m (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    # Manual dispatch on main only; no fork PR can consume fuzz compute.
+    if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    # libFuzzer's -max_total_time (1800s = 30m) is the effective budget;
+    # the outer `timeout 2100` and this job timeout are hard backstops so a
+    # slow corpus replay is not a crash. 11 targets / max-parallel 4 = ~1.5h.
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UBSAN_OPTIONS: "print_stacktrace=1:halt_on_error=1"
+      LSAN_OPTIONS: "exitcode=1:print_suppressions=0"
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        target: [fuzz_wtmp, fuzz_spool, fuzz_config, fuzz_varlink,
+                 fuzz_pid_monitor, fuzz_framing, fuzz_cli_args, fuzz_uuid,
+                 fuzz_spool_replay, fuzz_pam, fuzz_container_identity]
+        # Input caps come from each harness's FUZZ_MAX_INPUT / protocol limit.
+        # A blanket 64 KiB max_len would silently cut some harnesses' coverage.
+        include:
+          - target: fuzz_wtmp
+            max_len: 1048576
+          - target: fuzz_spool
+            max_len: 1048576
+          - target: fuzz_config
+            max_len: 1048576
+          - target: fuzz_varlink
+            max_len: 65536
+          - target: fuzz_pid_monitor
+            max_len: 4096
+          - target: fuzz_framing
+            max_len: 65536
+          - target: fuzz_cli_args
+            max_len: 8192
+          - target: fuzz_uuid
+            max_len: 64
+          - target: fuzz_spool_replay
+            max_len: 4096
+          - target: fuzz_pam
+            max_len: 16384
+          - target: fuzz_container_identity
+            max_len: 16384
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # Inventory of every fuzz target, kept in sync with the matrix include
+      # and the Restore/Fuzz steps.
+      - name: Emit fuzz target manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > fuzz-targets.json <<'JSON'
+          [
+            {"target": "fuzz_wtmp", "max_len": 1048576, "corpus_path": "$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-fuzz_wtmp", "quarantine_path": "$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-quarantine/fuzz_wtmp"},
+            {"target": "fuzz_spool", "max_len": 1048576, "corpus_path": "$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-fuzz_spool", "quarantine_path": "$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-quarantine/fuzz_spool"},
+            {"target": "fuzz_config", "max_len": 1048576, "corpus_path": "$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-fuzz_config", "quarantine_path": "$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-quarantine/fuzz_config"},
+            {"target": "fuzz_varlink", "max_len": 65536, "corpus_path": "$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-fuzz_varlink", "quarantine_path": "$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-quarantine/fuzz_varlink"},
+            {"target": "fuzz_pid_monitor", "max_len": 4096, "corpus_path": "$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-fuzz_pid_monitor", "quarantine_path": "$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-quarantine/fuzz_pid_monitor"},
+            {"target": "fuzz_framing", "max_len": 65536, "corpus_path": "$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-fuzz_framing", "quarantine_path": "$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-quarantine/fuzz_framing"},
+            {"target": "fuzz_cli_args", "max_len": 8192, "corpus_path": "$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-fuzz_cli_args", "quarantine_path": "$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-quarantine/fuzz_cli_args"},
+            {"target": "fuzz_uuid", "max_len": 64, "corpus_path": "$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-fuzz_uuid", "quarantine_path": "$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-quarantine/fuzz_uuid"},
+            {"target": "fuzz_spool_replay", "max_len": 4096, "corpus_path": "$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-fuzz_spool_replay", "quarantine_path": "$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-quarantine/fuzz_spool_replay"},
+            {"target": "fuzz_pam", "max_len": 16384, "corpus_path": "$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-fuzz_pam", "quarantine_path": "$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-quarantine/fuzz_pam"},
+            {"target": "fuzz_container_identity", "max_len": 16384, "corpus_path": "$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-fuzz_container_identity", "quarantine_path": "$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-quarantine/fuzz_container_identity"}
+          ]
+          JSON
+          if command -v python3 >/dev/null 2>&1; then
+            python3 -m json.tool fuzz-targets.json >/dev/null
+          fi
+          cat fuzz-targets.json
+
+      - name: Upload fuzz target manifest
+        if: matrix.target == 'fuzz_wtmp'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fuzz-targets
+          path: fuzz-targets.json
+          if-no-files-found: warn
+          retention-days: 30
+
+      # GitHub guarantees ~14 GB free on ubuntu-latest, and Ubuntu 26.04
+      # mounts /tmp as a ~7.8 GB tmpfs. Keep all fuzz state under
+      # $GITHUB_WORKSPACE (disk) and reclaim preinstalled toolchain space.
+      - name: Free disk space
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo -n rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/lib/android /usr/share/swift /usr/local/share/boost
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Install Clang and sanitizer runtimes
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y -qq clang meson ninja-build \
+            libsqlite3-dev libjansson-dev libpam0g-dev libsystemd-dev \
+            libaudit-dev python3
+          probe_src="$(mktemp /tmp/asan-probe.XXXXXX.c)"
+          printf '#include <stddef.h>\n#include <stdint.h>\nint LLVMFuzzerTestOneInput(const uint8_t *d, size_t n){(void)d;(void)n;return 0;}\n' >"$probe_src"
+          if ! clang -fsanitize=fuzzer,address "$probe_src" -o "${probe_src%.c}" >/dev/null 2>&1; then
+            major="$(clang -dumpversion | cut -d. -f1)"
+            sudo -n apt-get install -y -qq "libclang-rt-${major}-dev"
+          fi
+          clang -fsanitize=fuzzer,address "$probe_src" -o "${probe_src%.c}" >/dev/null 2>&1 || {
+            echo "::error::ASan/libFuzzer runtime missing for clang" >&2
+            rm -f "$probe_src"
+            exit 1
+          }
+          rm -f "$probe_src" "${probe_src%.c}"
+
+      - name: Configure fuzz build
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf build-fuzz
+          # -Dfuzz=true requires Clang and an explicit -Dpam=disabled.
+          CC=clang meson setup build-fuzz -Dtests=false -Dfuzz=true -Dpam=disabled
+
+      - name: Build
+        shell: bash
+        run: |
+          set -euo pipefail
+          ninja -C build-fuzz
+
+      - name: Restore and merge previous corpus
+        shell: bash
+        run: |
+          set -euo pipefail
+          target='${{ matrix.target }}'
+          max_len='${{ matrix.max_len }}'
+          corpus="$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-$target"
+          artifacts="$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-artifacts/$target"
+          quarantine="$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-quarantine/$target"
+          seed="tests/fuzz/corpus/$target"
+          harness="./build-fuzz/tests/fuzz/$target"
+          previous="$(mktemp -d)"
+
+          [ -x "$harness" ] || { echo "missing harness: $harness" >&2; exit 1; }
+          rm -rf "$corpus" "$artifacts" "$quarantine"
+          mkdir -p "$corpus" "$artifacts" "$quarantine"
+
+          # GH_TOKEN comes from the job env. Take the most recent completed
+          # fuzz run; a failed run still uploaded its grown corpus
+          # (if: always()), and failure units are quarantined below.
+          if command -v gh >/dev/null 2>&1; then
+            run_id="$(
+              gh run list \
+                -w fuzz.yml \
+                --status completed \
+                --limit 15 \
+                --json databaseId,conclusion \
+                --jq '[.[] | select(.conclusion == "success" or .conclusion == "failure") | .databaseId][0] // empty' \
+                || true
+            )"
+            if [ -n "${run_id:-}" ]; then
+              echo "Restoring corpus from run $run_id"
+              if ! gh run download "$run_id" -n "fuzz-corpus-$target" -D "$previous"; then
+                echo "::warning::run $run_id has no corpus artifact; using seed corpus only"
+                rm -rf "$previous"
+                mkdir -p "$previous"
+              fi
+            else
+              echo "No prior completed fuzz run; using seed corpus only"
+            fi
+          else
+            echo "::warning::gh CLI not found; using seed corpus only"
+          fi
+
+          # A previous fuzz run may have leaked a libFuzzer failure unit into the
+          # uploaded corpus. Quarantine it instead of merging: a known
+          # crash/oom/timeout/leak seed must never be replayed as a new finding.
+          find "$previous" -maxdepth 1 -type f \
+            \( -name 'crash-*' -o -name 'oom-*' -o -name 'timeout-*' -o -name 'leak-*' \) \
+            -exec mv -t "$quarantine" {} +
+
+          # Merge downloaded + committed seed into the writable run corpus.
+          # -merge=1 deduplicates by coverage, keeping the corpus bounded.
+          merge_inputs=()
+          [ -n "$(ls -A "$previous" 2>/dev/null)" ] && merge_inputs+=("$previous")
+          [ -d "$seed" ] && [ -n "$(ls -A "$seed" 2>/dev/null)" ] && merge_inputs+=("$seed")
+          if [ "${#merge_inputs[@]}" -gt 0 ]; then
+            "$harness" -merge=1 -max_len="$max_len" \
+              -artifact_prefix="$artifacts/" "$corpus" "${merge_inputs[@]}"
+          fi
+          echo "merged corpus units: $(find "$corpus" -maxdepth 1 -type f | wc -l)"
+
+      - name: Fuzz for 30 minutes
+        shell: bash
+        run: |
+          set -euo pipefail
+          target='${{ matrix.target }}'
+          max_len='${{ matrix.max_len }}'
+          corpus="$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-$target"
+          artifacts="$GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-artifacts/$target"
+          mkdir -p "$corpus" "$artifacts"
+
+          # A multi-GB core dump from a crashing harness can fill a shared
+          # runner disk; libFuzzer already writes minimized inputs itself.
+          ulimit -c 0
+
+          timeout --signal=INT --kill-after=60s 2100 \
+            ./build-fuzz/tests/fuzz/"$target" \
+              -max_total_time=1800 -fork=1 -reload=0 -timeout=10 \
+              -ignore_ooms=0 -ignore_timeouts=0 \
+              -rss_limit_mb=1024 -max_len="$max_len" -error_exitcode=1 \
+              -artifact_prefix="$artifacts/" -close_fd_mask=3 \
+              -print_final_stats=1 "$corpus"
+
+      # Persist coverage gains across nightlies. A failed run still uploads so
+      # the minimized crashing input remains available for reproduction.
+      - name: Upload grown corpus
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fuzz-corpus-${{ matrix.target }}
+          path: $GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-${{ matrix.target }}
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload failures and quarantine
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fuzz-crash-${{ matrix.target }}
+          path: |
+            $GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-artifacts/${{ matrix.target }}
+            $GITHUB_WORKSPACE/fuzz-work/sessd-fuzz-quarantine/${{ matrix.target }}
+          if-no-files-found: warn
+          retention-days: 90
