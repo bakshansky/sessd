@@ -271,6 +271,16 @@ schema_is_current(sqlite3 *handle, bool *out_current)
 	return 0;
 }
 
+static void
+rollback_if_active(sqlite3 *handle)
+{
+	/* A failed COMMIT may already have closed the transaction; rolling back
+	 * unconditionally would mask the original error with a spurious one. */
+	if (sqlite3_get_autocommit(handle) == 0) {
+		(void)exec_sql(handle, "ROLLBACK");
+	}
+}
+
 /**
  * apply_migration() - apply one schema step in a transaction.
  *
@@ -293,13 +303,13 @@ apply_migration(sqlite3 *handle, const char *schema, const char *version_sql)
 		rc = exec_sql(handle, version_sql);
 	}
 	if (rc != 0) {
-		(void)exec_sql(handle, "ROLLBACK");
+		rollback_if_active(handle);
 		return rc;
 	}
 
 	rc = exec_sql(handle, "COMMIT");
 	if (rc != 0) {
-		(void)exec_sql(handle, "ROLLBACK");
+		rollback_if_active(handle);
 		return rc;
 	}
 	return 0;
@@ -329,10 +339,12 @@ sessd_db_migrate(sqlite3 *handle)
 	}
 
 	if (version == 0) {
-		return apply_migration(handle, schema_v1, "PRAGMA user_version = 1");
-	}
-
-	if (version != SESSD_DB_SCHEMA_VERSION) {
+		rc = apply_migration(handle, schema_v1, "PRAGMA user_version = 1");
+		if (rc != 0) {
+			return rc;
+		}
+		version = SESSD_DB_SCHEMA_VERSION;
+	} else if (version != SESSD_DB_SCHEMA_VERSION) {
 		return -ENOTSUP;
 	}
 	rc = schema_is_current(handle, &current);
