@@ -53,7 +53,9 @@
 #define FUZZ_CONTROL_REQUIRED 2U
 
 /* The linker --wrap ABI requires the __wrap_ prefix. */
-int  __wrap_pam_get_item(const pam_handle_t *pamh, int item_type, const void **item);
+/* NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) https://github.com/llvm/llvm-project/issues/64027 */
+int __wrap_pam_get_item(const pam_handle_t *pamh, int item_type, const void **item);
+/* NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) https://github.com/llvm/llvm-project/issues/64027 */
 void __wrap_pam_syslog(const pam_handle_t *pamh, int priority, const char *fmt, ...);
 
 static const char *fuzz_user;
@@ -264,14 +266,12 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		 * auth results reach the same transport adapter, so the only
 		 * Observable difference is the spool durability modelled below. */
 		FUZZ_CHECK(fuzz_call_count >= 1);
-		if (fail_write != 0U) {
-			FUZZ_CHECK(count_json_files(directory) == 0U);
-		} else if (fuzz_daemon_down) {
+		if (fuzz_daemon_down && fail_write == 0U) {
 			/* Daemon unreachable: PAM_IGNORE (success from the module's
 			 * point of view) but the durable event remains. */
 			FUZZ_CHECK(count_json_files(directory) == 1U);
 		} else {
-			/* Live success: idempotent commit removes the event. */
+			/* Failed spool write or live success: no durable event. */
 			FUZZ_CHECK(count_json_files(directory) == 0U);
 		}
 	}

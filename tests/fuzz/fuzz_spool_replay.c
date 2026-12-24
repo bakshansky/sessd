@@ -49,6 +49,7 @@
 static int64_t fuzz_now_us;
 
 /* The linker --wrap ABI requires the __wrap_ prefix. */
+/* NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) https://github.com/llvm/llvm-project/issues/64027 */
 int __wrap_sessd_time_now_us(int64_t *out);
 
 int

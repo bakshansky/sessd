@@ -333,7 +333,8 @@ def check_forbidden_workflow_commands(report):
                     target = match.group(1)
                     if ALLOWED_SUDO_TARGET.match(target):
                         continue
-                    if rel.endswith("/distro.yml") and code.strip().startswith("if sudo podman pull "):
+                    if rel.endswith("/distro.yml") and re.match(
+                        r"^if (?:timeout \d+ )?sudo podman pull ", code.strip()):
                         continue
                     if rel.endswith("/fuzz-nightly.yml") and target in ("true", ">/dev/null"):
                         continue

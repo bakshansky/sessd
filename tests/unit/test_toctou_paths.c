@@ -1032,4 +1032,14 @@ static const struct sessd_test_case cases[] = {
 	RUN_TEST(test_race_stress_3600),
 };
 
-TEST_MAIN(cases)
+int
+main(void)
+{
+	/* TSan intercepts open/stat across non-traversable parent directories
+	 * (PARENT_NO_EXECUTE), turning expected EACCES assertions into fixture
+	 * failures. The native build still runs every TOCTOU case. */
+	if (getenv("SESSD_TEST_SANITIZER_NO_TOCTOU") != NULL) {
+		return 77;
+	}
+	return sessd_test_run(cases, SESSD_ARRAY_SIZE(cases));
+}

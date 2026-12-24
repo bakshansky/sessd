@@ -8,6 +8,7 @@
 set -u
 
 export SESSD_UNDER_VALGRIND=1
+SESSD_VALGRIND_SUPP="$(dirname -- "$0")/valgrind-sqlite.supp"
 log_dir=$(mktemp -d "${TMPDIR:-/tmp}/sessd-valgrind.XXXXXX") || exit 1
 cleanup() {
 	rm -rf "$log_dir"
@@ -15,6 +16,7 @@ cleanup() {
 trap cleanup 0 1 2 15
 
 valgrind --trace-children=yes --child-silent-after-fork=no \
+	--suppressions="$SESSD_VALGRIND_SUPP" \
 	--leak-check=full --show-leak-kinds=all --error-exitcode=99 \
 	--log-file="$log_dir/%p.log" "$@"
 rc=$?

@@ -197,7 +197,7 @@ jobs:
             echo "pre-pull: $image"
             attempt=1
             while [ "$attempt" -le 3 ]; do
-              if sudo podman pull "$image"; then
+              if timeout 600 sudo podman pull "$image"; then
                 break
               fi
               if [ "$attempt" -eq 3 ]; then

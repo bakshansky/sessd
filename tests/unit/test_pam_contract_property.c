@@ -792,7 +792,6 @@ test_logout_empty_session_uses_login_event_id(void)
 	struct sessd_pam_session_data data;
 	char                          boot_id[SESSD_MAX_BOOT_ID_LEN];
 
-	ASSERT_TRUE(directory != NULL);
 	pc_faults_reset();
 	pc_fake_reset(&pc_ops_state);
 	config = (struct sessd_pam_config){
@@ -1412,9 +1411,8 @@ pc_now_ns(void)
 }
 
 static int
-pc_check_replay_budget(size_t n_events)
+pc_check_replay_budget_body(char *directory, size_t n_events)
 {
-	char                         *directory = pc_make_directory();
 	struct sessd_pam_config       config;
 	struct sessd_pam_identity     identity;
 	struct sessd_pam_session_data data;
@@ -1446,9 +1444,20 @@ pc_check_replay_budget(size_t n_events)
 	ASSERT_TRUE(elapsed <= PC_BUDGET_NS);
 	ASSERT_EQ_INT(pc_ops_state.dispatch_total, (int)n_events + 1);
 	ASSERT_EQ_INT((int)pc_count_json_files(directory), 0);
+	return 0;
+}
+
+static int
+pc_check_replay_budget(size_t n_events)
+{
+	char *directory = pc_make_directory();
+
+	ASSERT_TRUE(directory != NULL);
+	int rc = pc_check_replay_budget_body(directory, n_events);
+
 	pc_remove_directory(directory);
 	free(directory);
-	return 0;
+	return rc;
 }
 
 static int

@@ -116,15 +116,29 @@ jobs:
 
           log = "build-audit/meson-logs/testlog.json"
           results = []
-          with open(log, encoding="utf-8") as stream:
-              for line in stream:
-                  line = line.strip()
-                  if not line:
-                      continue
-                  entry = json.loads(line)
-                  name = entry.get("name", "")
-                  if name == "log" or name.endswith(":log"):
-                      results.append(entry.get("result"))
+          try:
+              with open(log, encoding="utf-8") as stream:
+                  for line in stream:
+                      line = line.strip()
+                      if not line:
+                          continue
+                      entry = json.loads(line)
+                      name = entry.get("name", "")
+                      if name == "log" or name.endswith(":log"):
+                          results.append(entry.get("result"))
+          except (OSError, ValueError):
+              pass
+
+          if not results:
+              # Older Meson builds may omit testlog.json; require the same OK
+              # result from testlog.txt rather than accepting a missing test.
+              txt = Path("build-audit/meson-logs/testlog.txt")
+              if txt.is_file():
+                  for line in txt.read_text(encoding="utf-8").splitlines():
+                      if "sessd:unit / log " in line or "sessd:unit / log\t" in line:
+                          parts = line.split()
+                          if len(parts) >= 4:
+                              results.append(parts[3])
 
           if not results:
               print("ERROR: audit 'log' test missing from %s" % log, file=sys.stderr)
@@ -528,11 +542,13 @@ jobs:
         shell: bash
         run: |
           set -eo pipefail
-          gcovr --gcov-ignore-parse-errors=negative_hits.warn_once_per_file \
+          gcovr --root . --object-directory build-cov \
+            --gcov-ignore-parse-errors=negative_hits.warn_once_per_file \
             --gcov-ignore-errors=no_working_dir_found \
             --xml --fail-under-line 85 --fail-under-branch 50 \
             --exclude '.*live_state_systemd\.c$' -o coverage.xml
-          gcovr --gcov-ignore-parse-errors=negative_hits.warn_once_per_file \
+          gcovr --root . --object-directory build-cov \
+            --gcov-ignore-parse-errors=negative_hits.warn_once_per_file \
             --gcov-ignore-errors=no_working_dir_found \
             --txt --exclude '.*live_state_systemd\.c$' \
             --fail-under-line 85 --fail-under-branch 50
@@ -1235,14 +1251,21 @@ jobs:
                       if name == "load-throughput" or name.endswith(":load-throughput"):
                           results.append(entry)
                           stdout_text += str(entry.get("stdout", ""))
-          except OSError as error:
-              print("ERROR: cannot read %s: %s" % (log, error), file=sys.stderr)
-              sys.exit(1)
+          except (OSError, ValueError):
+              pass
+
+          if not results:
+              txt = Path("build/meson-logs/testlog.txt")
+              if txt.is_file():
+                  for line in txt.read_text(encoding="utf-8").splitlines():
+                      if "sessd:integration / load-throughput" in line:
+                          parts = line.split()
+                          if len(parts) >= 4:
+                              results.append({"result": parts[3]})
 
           if not results:
               print("ERROR: load-throughput missing from %s" % log, file=sys.stderr)
               sys.exit(1)
-          result = results[0].get("result")
           if any(entry.get("result") != "OK" for entry in results):
               print("ERROR: load-throughput result=%s (SKIP is not PASS)"
                     % [entry.get("result") for entry in results], file=sys.stderr)

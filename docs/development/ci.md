@@ -8,7 +8,7 @@ Privileged checks run on self-hosted runners; see
 [Runner requirements](#runner-requirements) and [Coverage notes](#coverage-notes)
 for the role split and runner setup.
 
-The workflows under [`.github/workflows/`](../../.github/workflows/) are:
+The workflows under [`.github/workflows/`](../../.github/workflows/README.md) are:
 
 | Workflow | Purpose |
 | :--- | :--- |
@@ -391,7 +391,7 @@ The smoke run and the 8h fuzz run serve different purposes; both are required.
   `build-fuzz/compile_commands.json`, then runs each harness for 60 seconds
   with `-seed=1 -runs=10000 -max_total_time=60 -timeout=10 -rss_limit_mb=2048
   -error_exitcode=1` over a fresh copy of the committed seed corpus from
-  [`tests/fuzz/corpus/`](../../tests/fuzz/corpus/). `max_len` and the authoritative
+  [`tests/fuzz/corpus/`](../../tests/fuzz/meson.build). `max_len` and the authoritative
   target list come from the `fuzz-nightly.yml` matrix and `fuzz-targets.json`.
   A crash, sanitizer report, or leak fails the job; crashes are uploaded as
   `fuzz-crashes-slow`. The harnesses named in that matrix are listed as a
@@ -510,7 +510,7 @@ by `ops/runners/roles/systemd-vm.sh` and documented in
    gate only when its baseline is clean.
 2. **Keep the fuzz surface complete.** Every harness is registered in
    `tests/fuzz/meson.build` and runs in both the smoke loop and the 8h fuzz
-   matrix. Committed seed corpora live in [`tests/fuzz/corpus/`](../../tests/fuzz/corpus/),
+   matrix. Committed seed corpora live in [`tests/fuzz/corpus/`](../../tests/fuzz/meson.build),
    one directory per target; the target list and `max_len` come from
    `fuzz-targets.json` and the `fuzz-nightly.yml` matrix. Any future target must
    be added to that matrix `include`, `fuzz-targets.json`, and the smoke loop with

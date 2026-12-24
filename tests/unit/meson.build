@@ -282,7 +282,10 @@ test_toctou_paths = executable(
 		'-Wl,--wrap=link',
 	],
 )
-test('toctou-paths', test_toctou_paths, suite: 'unit')
+tsan_toctou_env = get_option('b_sanitize').contains('thread') ? {
+	'SESSD_TEST_SANITIZER_NO_TOCTOU': '1',
+} : {}
+test('toctou-paths', test_toctou_paths, suite: 'unit', env: tsan_toctou_env)
 
 test_signal_races = executable(
 	'test-signal-races',
@@ -303,7 +306,10 @@ test_signal_races = executable(
 		'-Wl,--wrap=sessd_shadow_process_events',
 	],
 )
-test('signal-races', test_signal_races, suite: 'unit')
+sanitizer_sigbus_env = get_option('b_sanitize') == 'none' ? {} : {
+	'SESSD_TEST_SANITIZER_NO_SIGBUS': '1',
+}
+test('signal-races', test_signal_races, suite: 'unit', env: sanitizer_sigbus_env)
 
 test_varlink_frame_sm = executable(
 	'test-varlink-frame-sm',

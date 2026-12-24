@@ -561,6 +561,11 @@ crash_reloader(void *userdata)
 static int
 test_sigbus_crash_consistency(void)
 {
+	/* Sanitizers intercept SIGBUS and convert it into their own abort,
+	 * so the native signal-disposition assertion is not meaningful there. */
+	if (getenv("SESSD_TEST_SANITIZER_NO_SIGBUS") != NULL) {
+		return 77;
+	}
 	char              directory[] = "/tmp/sessd-signal-races-XXXXXX";
 	char              marker[SESSD_MAX_PATH_LEN + 32U];
 	int               ready[2];

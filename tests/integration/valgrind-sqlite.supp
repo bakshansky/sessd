@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 Roman Bakshansky
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# SQLite's internal statement/page cache can remain "possibly lost" in a
+# forked test child that terminates via _exit() without sqlite3_shutdown().
+# Only SQLite-internal possibly-lost blocks are suppressed; all definite
+# leaks and invalid memory accesses remain fatal.
+{
+   sqlite_fork_possibly_lost
+   Memcheck:Leak
+   match-leak-kinds: possible
+   ...
+   fun:sqlite3*
+}
