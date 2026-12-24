@@ -90,8 +90,11 @@ depth beyond the non-root account and the capability check:
   set. `RestrictAddressFamilies=AF_UNIX AF_NETLINK` prevents INET sockets.
 - `NoNewPrivileges=yes`, `RestrictRealtime=yes`, `RestrictSUIDSGID=yes`, and
   `LockPersonality=yes` block common escalation paths.
-- `UMask=0077` keeps new database, WAL, and SHM files private even if the
-  daemon is started outside systemd.
+- `UMask=0077` protects the daemon from process start until its own
+  `umask(SESSD_DAEMON_UMASK)` takes effect (and covers any executed helpers);
+  outside systemd, that daemon umask and `restrict_database_permissions()`
+  keep the database, WAL, and SHM private. PAM spool files get `0640` from
+  an explicit `fchmod()` in `src/pam/spool.c` and do not depend on any umask.
 - `LimitCORE=0` prevents a crash from writing memory to disk. `LimitNOFILE`,
   `MemoryMax`, and `MemoryHigh` bound resource use; `OOMScoreAdjust=-500`
   makes the sessd daemon less likely to be killed before ordinary user

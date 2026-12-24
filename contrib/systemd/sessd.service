@@ -56,9 +56,9 @@ LimitCORE=0
 MemoryMax=256M
 MemoryHigh=192M
 # Defense in depth for history.db, WAL, and SHM: without 0077, the database
-# inherit a too-wide umask from the service manager and leak login history.
-# The daemon also sets this umask itself, so the database stay private even
-# when it run outside systemd.
+# inherits a too-wide umask from the service manager and leaks login history.
+# The daemon also sets this umask itself, so the database stays private even
+# when it runs outside systemd.
 UMask=0077
 
 [Install]
