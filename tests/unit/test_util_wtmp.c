@@ -69,6 +69,7 @@ struct warning_counts {
 	int btmp_userless;
 	int btmp_invalid_time;
 	int btmp_unsupported;
+	int invalid_timeval;
 };
 
 static void
@@ -95,6 +96,9 @@ count_warning(void *userdata, const struct sessd_wtmp_warning *warning)
 		break;
 	case SESSD_WTMP_WARN_INVALID_LOGIN_TIME:
 		counts->invalid_login_time += 1;
+		break;
+	case SESSD_WTMP_WARN_INVALID_TIMEVAL:
+		counts->invalid_timeval += 1;
 		break;
 	case SESSD_WTMP_WARN_BTMP_OVERSIZED:
 		counts->btmp_oversized += 1;
@@ -823,10 +827,10 @@ test_warning_format_all_kinds(void)
 	static const enum sessd_wtmp_warning_kind kinds[] = {
 		SESSD_WTMP_WARN_TRUNCATED,          SESSD_WTMP_WARN_OVERSIZED_LOGIN,
 		SESSD_WTMP_WARN_OVERSIZED_LOGOUT,   SESSD_WTMP_WARN_USERLESS_LOGIN,
-		SESSD_WTMP_WARN_INVALID_LOGIN_TIME, SESSD_WTMP_WARN_ORPHAN_LOGOUT,
-		SESSD_WTMP_WARN_CLOCK_REGRESSION,   SESSD_WTMP_WARN_BTMP_OVERSIZED,
-		SESSD_WTMP_WARN_BTMP_USERLESS,      SESSD_WTMP_WARN_BTMP_INVALID_TIME,
-		SESSD_WTMP_WARN_BTMP_UNSUPPORTED,
+		SESSD_WTMP_WARN_INVALID_LOGIN_TIME, SESSD_WTMP_WARN_INVALID_TIMEVAL,
+		SESSD_WTMP_WARN_ORPHAN_LOGOUT,      SESSD_WTMP_WARN_CLOCK_REGRESSION,
+		SESSD_WTMP_WARN_BTMP_OVERSIZED,     SESSD_WTMP_WARN_BTMP_USERLESS,
+		SESSD_WTMP_WARN_BTMP_INVALID_TIME,  SESSD_WTMP_WARN_BTMP_UNSUPPORTED,
 	};
 	struct sessd_wtmp_warning warning = {
 		.path = "/tmp/wtmp",
@@ -1092,6 +1096,96 @@ test_copy_field_sanitizes_controls(void)
 	return 0;
 }
 
+/* A ':' in user or tty must not let two distinct records produce the same
+ * UUIDv5 identity name. */
+static int
+test_make_name_escapes_colon(void)
+{
+	char a[512];
+	char b[512];
+
+	ASSERT_EQ_INT(sessd_wtmp_make_name("wtmp:", "alice:x", 1705314600000000, "pts/0", 100, a,
+	                                   sizeof(a)),
+	              0);
+	ASSERT_EQ_INT(sessd_wtmp_make_name("wtmp:", "alice", 1705314600000000,
+	                                   "x:1705314600000000:pts/0", 100, b, sizeof(b)),
+	              0);
+	ASSERT_TRUE(strcmp(a, b) != 0);
+	ASSERT_EQ_INT(sessd_wtmp_make_name("btmp:", "alice", 1705314600000000, "x\\x3ay", 100, a,
+	                                   sizeof(a)),
+	              0);
+	ASSERT_TRUE(strcmp(a, "btmp:alice:1705314600000000:x\\x3ay:100") == 0);
+	return 0;
+}
+
+static int
+test_legacy_time_us_rejects_bad_usec(void)
+{
+	int64_t timestamp_us = 0;
+
+	ASSERT_EQ_INT(sessd_wtmp_legacy_time_us(1705314600U, 0, &timestamp_us), 0);
+	ASSERT_TRUE(timestamp_us == INT64_C(1705314600000000));
+	ASSERT_EQ_INT(sessd_wtmp_legacy_time_us(1705314600U, 999999, &timestamp_us), 0);
+	ASSERT_TRUE(timestamp_us == INT64_C(1705314600999999));
+	ASSERT_EQ_INT(sessd_wtmp_legacy_time_us(1705314600U, -1, &timestamp_us), -EINVAL);
+	ASSERT_EQ_INT(sessd_wtmp_legacy_time_us(1705314600U, 1000000, &timestamp_us), -EINVAL);
+	ASSERT_EQ_INT(sessd_wtmp_legacy_time_us(0U, 0, &timestamp_us), -EINVAL);
+	return 0;
+}
+
+/* Invalid tv_usec must not silently shift a login time. */
+static int
+test_wtmp_bad_usec(void)
+{
+	struct sessd_legacy_utmp   records[3] = { { 0 }, { 0 }, { 0 } };
+	struct sessd_wtmp_session *sessions = NULL;
+	struct sessd_wtmp_stats    stats;
+	struct warning_counts      warnings = { 0 };
+	char                       path[] = "/tmp/sessd-util-wtmp-usec-XXXXXX";
+	size_t                     count = 0;
+
+	records[0] = record(USER_PROCESS, "good", "pts/0", "", 10, 1705314600U);
+	records[1] = record(USER_PROCESS, "badusec", "pts/1", "", 11, 1705314600U);
+	records[1].tv_usec = 1500000;
+	ASSERT_EQ_INT(write_records(path, records, 2U), 0);
+	ASSERT_EQ_INT(
+		sessd_wtmp_read_file(path, count_warning, &warnings, &sessions, &count, &stats), 0);
+	(void)unlink(path);
+	ASSERT_EQ_INT((int)count, 1);
+	ASSERT_EQ_INT((int)stats.corrupted_records, 1);
+	ASSERT_EQ_INT(warnings.invalid_timeval, 1);
+	ASSERT_TRUE(strcmp(sessions[0].user, "good") == 0);
+	sessd_wtmp_sessions_free(sessions);
+	return 0;
+}
+
+static int
+test_btmp_bad_usec(void)
+{
+	struct sessd_legacy_utmp        records[3] = { { 0 }, { 0 }, { 0 } };
+	struct sessd_wtmp_failure      *failures = NULL;
+	struct sessd_wtmp_failure_stats stats;
+	struct warning_counts           warnings = { 0 };
+	char                            path[] = "/tmp/sessd-util-wtmp-btmp-usec-XXXXXX";
+	size_t                          count = 0;
+
+	records[0] = record(USER_PROCESS, "good", "ssh", "", 10, 1705314600U);
+	records[1] = record(USER_PROCESS, "badusec", "ssh", "", 11, 1705314600U);
+	records[1].tv_usec = -1;
+	ASSERT_EQ_INT(write_records(path, records, 2U), 0);
+	ASSERT_EQ_INT(sessd_wtmp_read_btmp_file(path, count_warning, &warnings, &failures, &count,
+	                                        &stats),
+	              0);
+	(void)unlink(path);
+	ASSERT_EQ_INT((int)count, 1);
+	ASSERT_EQ_INT((int)stats.corrupted_records, 1);
+	ASSERT_EQ_INT((int)stats.failures, 1);
+	ASSERT_EQ_INT(warnings.invalid_timeval, 1);
+	ASSERT_TRUE(strcmp(failures[0].user, "good") == 0);
+	sessd_wtmp_failures_free(failures);
+	return 0;
+}
+
 static const struct sessd_test_case cases[] = {
 	RUN_TEST(test_empty),
 	RUN_TEST(test_one_login),
@@ -1127,6 +1221,10 @@ static const struct sessd_test_case cases[] = {
 	RUN_TEST(test_read_null_arguments),
 	RUN_TEST(test_y2038_timestamp),
 	RUN_TEST(test_copy_field_sanitizes_controls),
+	RUN_TEST(test_make_name_escapes_colon),
+	RUN_TEST(test_legacy_time_us_rejects_bad_usec),
+	RUN_TEST(test_wtmp_bad_usec),
+	RUN_TEST(test_btmp_bad_usec),
 };
 
 int

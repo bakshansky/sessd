@@ -129,9 +129,11 @@ struct sessd_wtmp_stats {
  * TRUNCATED is a short final record. OVERSIZED_LOGIN/OVERSIZED_LOGOUT are
  * fixed-width fields that do not fit. USERLESS_LOGIN and INVALID_LOGIN_TIME
  * reject malformed login records. ORPHAN_LOGOUT has no matching login and
- * CLOCK_REGRESSION has a logout earlier than its login. The BTMP_* values are
- * the equivalent btmp failures: BTMP_OVERSIZED, BTMP_USERLESS,
- * BTMP_INVALID_TIME, and BTMP_UNSUPPORTED for an unsupported record type.
+ * CLOCK_REGRESSION has a logout earlier than its login. INVALID_TIMEVAL means
+ * an out-of-range tv_usec, whose raw int32 value would shift the timestamp.
+ * The BTMP_* values are the equivalent btmp failures: BTMP_OVERSIZED,
+ * BTMP_USERLESS, BTMP_INVALID_TIME, and BTMP_UNSUPPORTED for an unsupported
+ * record type.
  */
 enum sessd_wtmp_warning_kind {
 	SESSD_WTMP_WARN_TRUNCATED,
@@ -139,6 +141,7 @@ enum sessd_wtmp_warning_kind {
 	SESSD_WTMP_WARN_OVERSIZED_LOGOUT,
 	SESSD_WTMP_WARN_USERLESS_LOGIN,
 	SESSD_WTMP_WARN_INVALID_LOGIN_TIME,
+	SESSD_WTMP_WARN_INVALID_TIMEVAL,
 	SESSD_WTMP_WARN_ORPHAN_LOGOUT,
 	SESSD_WTMP_WARN_CLOCK_REGRESSION,
 	SESSD_WTMP_WARN_BTMP_OVERSIZED,
@@ -185,7 +188,11 @@ typedef void (*sessd_wtmp_warn_fn)(void *userdata, const struct sessd_wtmp_warni
  * @param out receives a malloc'ed array, or NULL when no sessions were found.
  *        The caller frees it with sessd_wtmp_sessions_free().
  * @param out_count receives the number of sessions.
- * @param out_stats receives the counters; never NULL.
+ * @param out_stats receives the counters; never NULL. Its contents are
+ *        meaningful only when this function returns 0: an I/O or allocation
+ *        failure leaves @p *out unchanged (NULL) and partial counters.
+ *        Callers must supply @p src_size readable bytes and check @p rc before
+ *        using @p *out.
  *
  * @return 0 on success, -EINVAL for a bad argument, or a negative errno when
  *         the file cannot be opened or read.
@@ -214,7 +221,7 @@ void sessd_wtmp_sessions_free(struct sessd_wtmp_session *sessions);
  * @param out receives a malloc'ed array, or NULL when no failures were found.
  *        The caller frees it with sessd_wtmp_failures_free().
  * @param out_count receives the number of failures.
- * @param out_stats receives the counters.
+ * @param out_stats receives the counters; meaningful only on a 0 return.
  *
  * @return 0 on success, -EINVAL for a bad argument, or a negative errno when
  *         the file cannot be opened or read.
@@ -248,9 +255,10 @@ int sessd_wtmp_copy_field(char *dst, size_t dst_size, const char *src, size_t sr
 /**
  * sessd_wtmp_make_name() - format a deterministic migration name.
  *
- * Produces "{prefix}{user}:{login_us}:{tty}:{pid}", used as the UUIDv5 name for
- * event ids. sessd-migrate and last2 -f must agree on this string so an
- * offline view and a later import describe the same sessions.
+ * Produces "{prefix}{user}:{login_us}:{escaped_tty}:{pid}", where ':' inside
+ * tty is escaped as "\x3a"; this is the UUIDv5 name for event ids.
+ * sessd-migrate and last2 -f must agree on this string so an offline view and
+ * a later import describe the same sessions.
  *
  * @param prefix non-NULL prefix such as "wtmp:".
  * @param user NUL-terminated user.
@@ -264,6 +272,21 @@ int sessd_wtmp_copy_field(char *dst, size_t dst_size, const char *src, size_t sr
  */
 int sessd_wtmp_make_name(const char *prefix, const char *user, int64_t login_us, const char *tty,
                          pid_t pid, char *out, size_t size);
+
+/**
+ * sessd_wtmp_legacy_time_us() - convert a legacy timeval to microseconds.
+ *
+ * @param tv_sec unsigned 32-bit seconds from the on-disk record.
+ * @param tv_usec signed 32-bit microseconds from the on-disk record.
+ * @param out receives the microsecond timestamp on success.
+ *
+ * A valid legacy timeval has 0 <= tv_usec < 1000000 and a positive microsecond
+ * result; garbage in tv_usec would otherwise silently shift the timestamp by
+ * up to ~35 minutes (and forge colliding identity names).
+ *
+ * @return 0 on success, -EINVAL for an invalid timeval.
+ */
+int sessd_wtmp_legacy_time_us(uint32_t tv_sec, int32_t tv_usec, int64_t *out);
 
 /**
  * sessd_wtmp_warning_format() - render a diagnostic without a program prefix.

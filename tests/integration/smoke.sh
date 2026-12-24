@@ -35,6 +35,27 @@ wait_ready() {
 	[ "$ready_byte" = "R" ] || fail "sessd did not signal readiness"
 }
 
+pid_cmdline() {
+	# /proc/PID/cmdline is NUL-separated and present on both glibc and musl.
+	# BusyBox pgrep -f does not match full argv reliably, so read it directly.
+	# The process may exit while we scan /proc.
+	if [ -r "/proc/$1/cmdline" ]; then
+		tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null || true
+	fi
+}
+
+find_daemon_pid() {
+	candidate=""
+	for proc in /proc/[0-9]*; do
+		pid=${proc##*/}
+		[ "$pid" = "$$" ] && continue
+		case "$(pid_cmdline "$pid")" in
+			*"$CONFIG"*) candidate=$pid ;;
+		esac
+	done
+	printf '%s' "$candidate"
+}
+
 "$SESSD" --version >"$TMPDIR/version" 2>"$TMPDIR/version.err" ||
 	fail "--version failed"
 [ "$(cat "$TMPDIR/version")" = "sessd 0.1.0" ] ||
@@ -76,7 +97,6 @@ exec 3>&-
 grep -q "shutting down" "$TMPDIR/foreground.err" ||
 	fail "--foreground did not log shutdown"
 
-command -v pgrep >/dev/null 2>&1 || fail "pgrep is required for the daemon test"
 exec 3<>"$READY_FIFO"
 SESSD_READY_FD=3 "$SESSD" --config "$CONFIG" \
 	>"$TMPDIR/daemon.out" 2>"$TMPDIR/daemon.err" 3>&3 &
@@ -87,8 +107,9 @@ status=$?
 set -e
 [ "$status" -eq 0 ] || fail "daemon parent exit code is $status, expected 0"
 wait_ready
-DAEMON_PID=$(pgrep -n -f "$CONFIG" || true)
+DAEMON_PID=$(find_daemon_pid)
 [ -n "$DAEMON_PID" ] || fail "daemon process was not found"
+kill -0 "$DAEMON_PID" 2>/dev/null || fail "cannot signal daemon sessd"
 kill -TERM "$DAEMON_PID" 2>/dev/null || fail "cannot signal daemon sessd"
 
 daemon_exited=0

@@ -305,7 +305,7 @@ attempt=1
 while [ "$attempt" -le 3 ]; do
 	if expect -c '
 set timeout 20
-spawn login
+spawn script -qec "login" /dev/null
 expect {
 	"login:" {}
 	timeout { puts stderr "login: timed out waiting for login:"; exit 1 }

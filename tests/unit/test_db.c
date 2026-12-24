@@ -1785,6 +1785,7 @@ test_empty_database_prepare_failures(void)
 	size_t                       rows = 0;
 
 	entry.user[0] = 'a';
+	entry.last_login_us = 1700000000000000;
 	ASSERT_EQ_INT(make_temp_path(path), 0);
 	ASSERT_EQ_INT(create_empty_file(path), 0);
 	ASSERT_EQ_INT(sessd_db_open_readonly(path, &db), 0);

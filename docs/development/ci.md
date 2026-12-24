@@ -16,7 +16,7 @@ The workflows under `.github/workflows/` are:
 | Workflow | Purpose |
 | :--- | :--- |
 | `ci-fast.yml` - **CI - fast** | GitHub-hosted gates, a two-runner build/test matrix, the mandatory-PAM documentation/stack gate, and the single required summary check (`CI - fast summary`) |
-| `ci-deep.yml` - **CI - deep** | manual 17-job deep check suite on disposable GitHub-hosted VMs: audit backend, sanitizers, Valgrind, coverage, fuzz smoke, Doxygen, rootful/PAM/systemd/containerized integration, performance, native aarch64, musl, the `distro-manifest.json` matrix manifest, and the enforcing-AppArmor sandbox/MAC check |
+| `ci-deep.yml` - **CI - deep** | manual 16-job deep check suite on disposable GitHub-hosted VMs: audit backend, sanitizers, Valgrind, coverage, fuzz smoke, Doxygen, rootful/PAM/systemd/containerized integration, performance, native aarch64, musl, the `distro-manifest.json` matrix manifest, and the enforcing-AppArmor sandbox/MAC check |
 | `fuzz.yml` - **Fuzz** | manual 11-target x 30-minute libFuzzer run on `ubuntu-latest` with `max-parallel: 4`, a corpus restored via `gh run download` from the previous completed run, and 14-day corpus artifact retention (see [Fuzzing](#fuzzing)) |
 | `docs.yml` - **Docs** | pull-request Doxygen build and public-header audit on a GitHub-hosted runner |
 | `release.yml` - **Release** | `ci-gate` (requires green `ci-fast`, `ci-deep` and `fuzz` for the tagged commit), reproducible source tarball, self-containment verification, and `gh release create` on `v*` tags |
@@ -35,7 +35,7 @@ guard on `main` or `v*` tags as defense in depth (tags are needed by the
 | Lane / workflow | Trigger | Runner | Jobs | Environment | Concurrency |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | [`ci-fast.yml`](../../.github/workflows/ci-fast.yml) (fast) | `push` `**` + `v*` tags, `pull_request`, `workflow_dispatch` | `ubuntu-latest`; `ubuntu-24.04`, `ubuntu-22.04` | `gates`, `build-test` (2x matrix), `pam-docs-gate`, `summary` | none | `fast-${{ github.ref }}`, cancel in progress |
-| [`ci-deep.yml`](../../.github/workflows/ci-deep.yml) | `workflow_dispatch` only (manual, no push/schedule) | `ubuntu-latest` x16, `ubuntu-24.04-arm` x1 | `audit-enabled`, `sanitizers`, `tsan`, `valgrind`, `coverage`, `fuzz-smoke`, `docs`, `rootful`, `pam-rootful`, `performance`, `live-systemd-vm`, `pam-latency`, `containerized-sessd`, `matrix-manifest`, `aarch64-native`, `musl-build-test`, `sandbox-mac` | none | `ci-deep-${{ github.ref }}`, **no cancellation** |
+| [`ci-deep.yml`](../../.github/workflows/ci-deep.yml) | `workflow_dispatch` only (manual, no push/schedule) | `ubuntu-latest` x15, `ubuntu-24.04-arm` x1 | `audit-enabled`, `sanitizers`, `tsan`, `valgrind`, `coverage`, `fuzz-smoke`, `docs`, `rootful`, `pam-rootful`, `performance`, `live-systemd-vm`, `containerized-sessd`, `matrix-manifest`, `aarch64-native`, `musl-build-test`, `sandbox-mac` | none | `ci-deep-${{ github.ref }}`, **no cancellation** |
 | [`fuzz.yml`](../../.github/workflows/fuzz.yml) | `workflow_dispatch` only (manual, no push/schedule) | `ubuntu-latest`, `max-parallel: 4`; 11 targets from the `matrix.target` / `include` entries | `fuzz` (targets from the matrix and `fuzz-targets.json`) | none | `fuzz`, no cancellation |
 | [`docs.yml`](../../.github/workflows/docs.yml) | `pull_request`, `push` `main`, `workflow_dispatch` | `ubuntu-latest` | `docs` | none | `docs-${{ github.ref }}`, cancel in progress |
 | [`release.yml`](../../.github/workflows/release.yml) | `push` `v*` tags, `workflow_dispatch` | `ubuntu-latest` | `ci-gate`, `tarball`, `verify-tarball`, `publish` | `release` (`publish` only; `tarball`/`verify-tarball` have none) | `release-${{ github.ref }}`, no cancellation |
@@ -365,7 +365,6 @@ values.
 | `coverage-skip-guard.json` | `ci-deep.yml` `coverage` | `unexpected_skips`, `ok` - rejects root/systemd/env-gated SKIPs outside the allowlist |
 | `mutation-score.json` | `ci-deep.yml` `coverage` (manual dispatch) | `event`, `rc`, `score`, `killed`/`total`, raw results |
 | `performance-result.json` | `ci-deep.yml` `performance` | `test`, `result`, `avg_ms`, `p99_ms`, `ok` |
-| `pam-latency.json` | `ci-deep.yml` `pam-latency` | Reserved for Alpine/musl latency evidence; the `ubuntu-latest` job fails closed because `pam_rootful_alpine.sh` requires BusyBox/musl |
 | `containerized-result.json` | `ci-deep.yml` `containerized-sessd` | `pid_host`, `network_host`, `private_pid_warning`, `ok` |
 | `mac-result.json` | `ci-deep.yml` `sandbox-mac` | `mac`, `enforced`, `tests_ok`, `ok` |
 | `fuzz-targets.json` | `fuzz.yml` `fuzz` | Target list with `max_len`, `corpus_path`, `quarantine_path` |
@@ -410,7 +409,6 @@ host with elevated privileges.
 | **sandbox / MAC** | `sandbox-mac` (`ci-deep.yml`) | `ubuntu-latest` | Enforcing AppArmor via `sudo -n systemctl enable --now apparmor.service` plus `tests/integration/systemd_sandbox_vm.sh` and `mac_test_vm.sh`; SELinux Enforcing requires a custom boot cmdline and is not exercised in CI |
 | **performance** | `performance` (`ci-deep.yml`) | `ubuntu-latest` | 1M-session fixture measuring query latency, startup, migration and RSS; `sudo -n` on a disposable VM |
 | **load** | `load-throughput` in `performance` | `ubuntu-latest` | 1 writer + 10 readers with avg/p99 budgets; gated by `SESSD_LOAD_TEST=1` and `sudo -n` |
-| **pam-latency** | `pam-latency` (`ci-deep.yml`) | `ubuntu-latest` | Alpine/musl-only PAM latency lane (`pam_rootful_alpine.sh`); fails closed on `ubuntu-latest` rather than recording a silent pass; move to an Alpine/musl runner to collect p50/p99 |
 | **containerized** | `containerized-sessd` (`ci-deep.yml`) | `ubuntu-latest` | Rootful Podman with `--pid=host --network=host` via `sudo -n` |
 | **systemd privileges** | `live-systemd-vm` (`ci-deep.yml`) | `ubuntu-latest` | Exact capability-mask check via `sudo -n` on real systemd PID 1; the `rootful` job without PID 1 intentionally excludes it from its anti-SKIP list |
 

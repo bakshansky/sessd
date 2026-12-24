@@ -1,4 +1,4 @@
-lastb2: unknown option
+lastb2: unknown option (short options are not supported here): '--bogus' (try --help)
 Usage: lastb2 [options]
 
 Show failed-login history from the sessd daemon or a legacy btmp file.

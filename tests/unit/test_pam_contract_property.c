@@ -36,7 +36,9 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <limits.h>
+#include <pwd.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -67,8 +69,15 @@
 #define PC_HEX_A "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 #define PC_HEX_B "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
 /* The 10000-event replay must finish within a bounded wall-clock budget,
- * with headroom for a busy CI host while still catching a stalled pass. */
-#define PC_BUDGET_NS (INT64_C(10) * (int64_t)SESSD_PAM_TIMEOUT_MS * INT64_C(1000000))
+ * with headroom for a busy CI host while still catching a stalled pass.
+ * Valgrind amplifies the CPU-bound spin delay by ~20-50x, so the wall-clock
+ * budget scales with the instrumentation while the workload stays identical. */
+#define PC_BUDGET_FACTOR_DEFAULT INT64_C(10)
+#define PC_BUDGET_FACTOR_VALGRIND INT64_C(50)
+#define PC_BUDGET_NS                                                                               \
+	((getenv("SESSD_UNDER_VALGRIND") != NULL ? PC_BUDGET_FACTOR_VALGRIND                       \
+	                                         : PC_BUDGET_FACTOR_DEFAULT) *                     \
+	 (int64_t)SESSD_PAM_TIMEOUT_MS * INT64_C(1000000))
 #define PC_LOG_CAP ((size_t)4096)
 #define PC_LOG_SLOTS 32
 
@@ -494,6 +503,53 @@ pc_faults_reset(void)
 }
 
 /* Filesystem helpers.                                                        */
+
+/* The "nobody" uid is 65534 on glibc and 99 on Alpine/musl; a host without
+ * that account cannot construct foreign-uid files. */
+static bool
+pc_nobody_ids(uid_t *uid, gid_t *gid)
+{
+	struct passwd *account = getpwnam("nobody");
+
+	if (account == NULL) {
+		return false;
+	}
+	if (uid != NULL) {
+		*uid = account->pw_uid;
+	}
+	if (gid != NULL) {
+		*gid = account->pw_gid;
+	}
+	return true;
+}
+
+/* Foreign-uid chown() needs CAP_CHOWN; an unprivileged container (e.g. a
+ * rootless podman run with --cap-drop=ALL) runs as euid 0 without it. */
+static bool
+pc_can_chown_to_nobody(void)
+{
+	uid_t uid = 0;
+	gid_t gid = 0;
+
+	if (!pc_nobody_ids(&uid, &gid)) {
+		return false;
+	}
+	if (setegid(gid) != 0) {
+		return false;
+	}
+	{
+		bool ok = seteuid(uid) == 0;
+
+		if (ok) {
+			ok = seteuid(0) == 0 && setegid(0) == 0 && geteuid() == 0;
+		} else {
+			int restored = setegid(0);
+
+			(void)restored;
+		}
+		return ok;
+	}
+}
 
 static char *
 pc_make_directory(void)
@@ -1079,7 +1135,11 @@ test_spool_trust_adversarial(void)
 	ASSERT_EQ_INT(pc_write_raw_file(directory, name, json), 0);
 	pc_join_path(path, sizeof(path), directory, name);
 	if (geteuid() == 0U) {
-		ASSERT_EQ_INT(chown(path, 65534, 65534), 0);
+		uid_t uid = 0;
+		gid_t gid = 0;
+
+		TEST_SKIP_IF(!pc_nobody_ids(&uid, &gid) || !pc_can_chown_to_nobody());
+		ASSERT_EQ_INT(chown(path, uid, gid), 0);
 	} else {
 		ASSERT_EQ_INT(chmod(path, 0000), 0);
 	}
@@ -1165,7 +1225,11 @@ test_state_sidecar_trust(void)
 		0);
 	pc_join_path(state_path, sizeof(state_path), directory, state_name);
 	if (is_root) {
-		ASSERT_EQ_INT(chown(state_path, 65534, 65534), 0);
+		uid_t uid = 0;
+		gid_t gid = 0;
+
+		TEST_SKIP_IF(!pc_nobody_ids(&uid, &gid) || !pc_can_chown_to_nobody());
+		ASSERT_EQ_INT(chown(state_path, uid, gid), 0);
 	}
 
 	/* A valid event is dispatched on replay regardless of its state sidecar;
@@ -1694,6 +1758,130 @@ test_clock_step_forward_keeps_event(void)
 		ASSERT_EQ_INT(unlink(path), 0);
 	}
 	ASSERT_EQ_INT(rmdir(directory), 0);
+	free(directory);
+	return 0;
+}
+
+static int
+test_stale_state_does_not_drop_live_event(void)
+{
+	char              *directory;
+	char               name[SESSD_UUID_STR_LEN + 5U];
+	char               state_name[SESSD_UUID_STR_LEN + 6U];
+	char               state_path[SESSD_MAX_PATH_LEN];
+	char               json[SESSD_MAX_PATH_LEN];
+	char               event_id[SESSD_UUID_STR_LEN];
+	struct sessd_spool spool;
+	size_t             removed = 0;
+	int64_t            event_time = 0;
+
+	pc_faults_reset();
+
+	/* A garbage sidecar containing the attempted marker only inside a string
+	 * value must not make cleanup delete a 2-day-old event under the 7-day
+	 * outage TTL. */
+	directory = pc_make_directory();
+	ASSERT_TRUE(directory != NULL);
+	ASSERT_EQ_INT(sessd_spool_init(&spool, directory), 0);
+	ASSERT_EQ_INT(sessd_uuid_v7(event_id), 0);
+	pc_make_valid_json(json, sizeof(json), event_id, "");
+	(void)snprintf(name, sizeof(name), "%s.json", event_id);
+	(void)snprintf(state_name, sizeof(state_name), "%s.state", event_id);
+	ASSERT_EQ_INT(pc_write_raw_file(directory, name, json), 0);
+	ASSERT_EQ_INT(pc_write_raw_file(directory, state_name,
+	                                "{\"note\":\"\\\"replay_attempted\\\":true\","
+	                                "\"last_result\":\"transient_down\"}"),
+	              0);
+	ASSERT_EQ_INT(sessd_spool_event_time_us(event_id, &event_time), 0);
+	ASSERT_EQ_INT(
+		sessd_spool_cleanup(&spool, event_time + INT64_C(2) * SESSD_USEC_PER_DAY, &removed),
+		0);
+	ASSERT_EQ_INT((int)removed, 0);
+	ASSERT_EQ_INT((int)pc_count_json_files(directory), 1);
+	pc_join_path(state_path, sizeof(state_path), directory, state_name);
+	ASSERT_EQ_INT(unlink(state_path), 0);
+	/* A well-formed state object with last_result "transient_other" must use
+	 * the 24-hour TTL, not the 7-day outage TTL from a substring lookalike. */
+	ASSERT_EQ_INT(pc_write_raw_file(
+			      directory, state_name,
+			      "{\"replay_attempted\":true,\"last_result\":\"transient_other\"}"),
+	              0);
+	ASSERT_EQ_INT(
+		sessd_spool_cleanup(&spool, event_time + INT64_C(2) * SESSD_USEC_PER_DAY, &removed),
+		0);
+	ASSERT_EQ_INT((int)removed, 1);
+	pc_join_path(state_path, sizeof(state_path), directory, state_name);
+	ASSERT_TRUE(access(state_path, F_OK) != 0);
+	pc_remove_directory(directory);
+	free(directory);
+
+	/* A valid attempted sidecar with an unknown result must NOT downgrade the
+	 * 24-hour TTL to the 7-day outage TTL (strstr only looks for the literal
+	 * "transient_down", so a future/unknown result silently gets the long TTL).
+	 * Cleanup must also remove the .state sidecar with the event. */
+	directory = pc_make_directory();
+	ASSERT_TRUE(directory != NULL);
+	ASSERT_EQ_INT(sessd_spool_init(&spool, directory), 0);
+	ASSERT_EQ_INT(sessd_uuid_v7(event_id), 0);
+	pc_make_valid_json(json, sizeof(json), event_id, "");
+	(void)snprintf(name, sizeof(name), "%s.json", event_id);
+	(void)snprintf(state_name, sizeof(state_name), "%s.state", event_id);
+	ASSERT_EQ_INT(pc_write_raw_file(directory, name, json), 0);
+	ASSERT_EQ_INT(pc_write_raw_file(
+			      directory, state_name,
+			      "{\"replay_attempted\":true,\"last_result\":\"transient_other\"}"),
+	              0);
+	ASSERT_EQ_INT(sessd_spool_event_time_us(event_id, &event_time), 0);
+	ASSERT_EQ_INT(
+		sessd_spool_cleanup(&spool, event_time + INT64_C(2) * SESSD_USEC_PER_DAY, &removed),
+		0);
+	ASSERT_EQ_INT((int)removed, 1);
+	pc_join_path(state_path, sizeof(state_path), directory, state_name);
+	ASSERT_TRUE(access(state_path, F_OK) != 0);
+	pc_remove_directory(directory);
+	free(directory);
+
+	/* A well-formed state sidecar with whitespace or a different key order
+	 * must still be understood by cleanup: strstr("\"replay_attempted\":true")
+	 * misses it, so the event is never aged out and stalls the spool forever. */
+	directory = pc_make_directory();
+	ASSERT_TRUE(directory != NULL);
+	ASSERT_EQ_INT(sessd_spool_init(&spool, directory), 0);
+	ASSERT_EQ_INT(sessd_uuid_v7(event_id), 0);
+	pc_make_valid_json(json, sizeof(json), event_id, "");
+	(void)snprintf(name, sizeof(name), "%s.json", event_id);
+	(void)snprintf(state_name, sizeof(state_name), "%s.state", event_id);
+	ASSERT_EQ_INT(pc_write_raw_file(directory, name, json), 0);
+	ASSERT_EQ_INT(pc_write_raw_file(directory, state_name,
+	                                "{\"last_result\": \"transient_other\", "
+	                                "\"replay_attempted\": true}"),
+	              0);
+	ASSERT_EQ_INT(sessd_spool_event_time_us(event_id, &event_time), 0);
+	ASSERT_EQ_INT(
+		sessd_spool_cleanup(&spool, event_time + INT64_C(2) * SESSD_USEC_PER_DAY, &removed),
+		0);
+	ASSERT_EQ_INT((int)removed, 1);
+	pc_remove_directory(directory);
+	free(directory);
+
+	/* A corrupt/foreign sidecar must not keep an otherwise expired event stuck
+	 * forever (no attempted marker -> no age-based expiry). */
+	directory = pc_make_directory();
+	ASSERT_TRUE(directory != NULL);
+	ASSERT_EQ_INT(sessd_spool_init(&spool, directory), 0);
+	ASSERT_EQ_INT(sessd_uuid_v7(event_id), 0);
+	pc_make_valid_json(json, sizeof(json), event_id, "");
+	(void)snprintf(name, sizeof(name), "%s.json", event_id);
+	(void)snprintf(state_name, sizeof(state_name), "%s.state", event_id);
+	ASSERT_EQ_INT(pc_write_raw_file(directory, name, json), 0);
+	ASSERT_EQ_INT(pc_write_raw_file(directory, state_name, "not json at all"), 0);
+	ASSERT_EQ_INT(sessd_spool_event_time_us(event_id, &event_time), 0);
+	ASSERT_EQ_INT(sessd_spool_cleanup(&spool, event_time + INT64_C(30) * SESSD_USEC_PER_DAY,
+	                                  &removed),
+	              0);
+	ASSERT_EQ_INT((int)removed, 0);
+	pc_remove_directory(directory);
+	free(directory);
 	return 0;
 }
 
@@ -1717,6 +1905,7 @@ static const struct sessd_test_case cases[] = {
 	/* T6 */
 	RUN_TEST(test_replay_budget),
 	RUN_TEST(test_clock_step_forward_keeps_event),
+	RUN_TEST(test_stale_state_does_not_drop_live_event),
 	RUN_TEST(test_replay_transient_other_continues),
 	/* T7 */
 	RUN_TEST(test_ruser_log_injection),

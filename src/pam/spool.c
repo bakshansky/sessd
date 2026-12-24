@@ -32,9 +32,6 @@
 #define SESSD_SPOOL_STATE_RESULT "last_result"
 #define SESSD_SPOOL_STATE_TRANSIENT_DOWN "transient_down"
 #define SESSD_SPOOL_STATE_TRANSIENT_OTHER "transient_other"
-/* A replayed event too far in the future would poison age-based cleanup and
- * look like it never expires; a small skew is fine for clock drift. */
-#define SESSD_SPOOL_MAX_FUTURE_SKEW_US (INT64_C(60) * SESSD_USEC_PER_SECOND)
 
 static bool
 is_hex_digit(char value)
@@ -763,6 +760,7 @@ sessd_spool_parse_event(const char *buffer, struct sessd_spool_event *event)
 static int
 write_state(const struct sessd_spool *spool, const char *event_id, enum sessd_spool_result result)
 {
+	struct stat info;
 	char        path[SESSD_MAX_PATH_LEN];
 	char        tmp[SESSD_MAX_PATH_LEN];
 	const char *name = result == SESSD_SPOOL_TRANSIENT_DOWN ? SESSD_SPOOL_STATE_TRANSIENT_DOWN
@@ -786,6 +784,14 @@ write_state(const struct sessd_spool *spool, const char *event_id, enum sessd_sp
 		free(data);
 		return rc;
 	}
+	/* A sidecar planted by a foreign uid is a cleanup hint we must not trust
+	 * or take ownership of: read_state() ignores it, and overwriting it here
+	 * would promote it to root-owned and make the event eligible for TTL
+	 * deletion. */
+	if (lstat(path, &info) == 0 && info.st_uid != 0 && info.st_uid != geteuid()) {
+		free(data);
+		return -EACCES;
+	}
 	rc = make_path(spool, event_id, SESSD_SPOOL_STATE_SUFFIX SESSD_SPOOL_TMP_SUFFIX ".XXXXXX",
 	               tmp, sizeof(tmp));
 	if (rc != 0) {
@@ -806,6 +812,14 @@ write_state(const struct sessd_spool *spool, const char *event_id, enum sessd_sp
 	return 0;
 }
 
+/**
+ * read_state() - decode the replay state sidecar for cleanup.
+ *
+ * The sidecar is a cleanup hint, not proof of delivery: a missing, corrupt, or
+ * foreign-uid sidecar must never by itself delete a valid event. Parse it as
+ * JSON (never strstr) so key order, whitespace, and string values cannot forge
+ * "attempted" or silently extend the 24-hour TTL to the 7-day outage TTL.
+ */
 static void
 read_state(const struct sessd_spool *spool, const char *event_id, bool *attempted,
            bool *transient_down)
@@ -813,6 +827,8 @@ read_state(const struct sessd_spool *spool, const char *event_id, bool *attempte
 	char        path[SESSD_MAX_PATH_LEN];
 	char        buffer[512];
 	struct stat info;
+	json_t     *object;
+	json_t     *value;
 	int         fd;
 	ssize_t     count;
 
@@ -825,7 +841,10 @@ read_state(const struct sessd_spool *spool, const char *event_id, bool *attempte
 	if (fd < 0) {
 		return;
 	}
-	if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode)) {
+	if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) ||
+	    (info.st_uid != 0 && info.st_uid != geteuid())) {
+		/* A state sidecar written by another unprivileged uid must never
+		 * influence cleanup of a root- or self-owned event. */
 		(void)close(fd);
 		return;
 	}
@@ -835,8 +854,19 @@ read_state(const struct sessd_spool *spool, const char *event_id, bool *attempte
 		return;
 	}
 	buffer[count] = '\0';
-	*attempted = strstr(buffer, "\"replay_attempted\":true") != NULL;
-	*transient_down = strstr(buffer, "\"transient_down\"") != NULL;
+	object = json_loads(buffer, JSON_REJECT_DUPLICATES, NULL);
+	if (object == NULL || !json_is_object(object)) {
+		json_decref(object);
+		return;
+	}
+	value = json_object_get(object, SESSD_SPOOL_STATE_ATTEMPTED);
+	if (json_is_true(value)) {
+		*attempted = true;
+	}
+	value = json_object_get(object, SESSD_SPOOL_STATE_RESULT);
+	*transient_down = json_is_string(value) &&
+	                  strcmp(json_string_value(value), SESSD_SPOOL_STATE_TRANSIENT_DOWN) == 0;
+	json_decref(object);
 }
 
 int
@@ -1052,8 +1082,10 @@ sessd_spool_replay(struct sessd_spool *spool, sessd_spool_dispatch_fn dispatch, 
 		rc = sessd_spool_parse_event(buffer, &event);
 		free(buffer);
 		if (rc == -ENOTSUP) {
+			/* A newer format version may be understood by a later daemon:
+			 * keep the event and continue with the remaining v1 events. */
 			stats.kept += 1U;
-			break;
+			continue;
 		}
 		if (rc == -EAGAIN) {
 			/* Future timestamp after a clock step: never dispatch (that
@@ -1155,6 +1187,9 @@ sessd_spool_cleanup(struct sessd_spool *spool, int64_t now_us, size_t *out_remov
 				       "sessd-pam: dropping orphaned logout %s after %lld seconds",
 				       event_id, (long long)(age_us / INT64_C(1000000)));
 			}
+			/* sessd_spool_remove() also unlinks the .state sidecar: leaving
+			 * it would count against the byte quota and could re-anchor the
+			 * 7-day TTL if an event with the same id were ever replayed. */
 			(void)sessd_spool_remove(spool, event_id);
 			removed += 1U;
 		}

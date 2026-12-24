@@ -20,9 +20,9 @@ UTMP = struct.Struct("<h2xi32s4s32s256s2hiii4i20s")
 LASTLOG = 292
 
 
-def utmp(kind, user, line, host, pid, sec):
+def utmp(kind, user, line, host, pid, sec, usec=0):
     return UTMP.pack(kind, pid, line.encode(), b"", user.encode(), host.encode(), 0, 0, 0, sec,
-                     0, 0, 0, 0, 0, b"")
+                     usec, 0, 0, 0, 0, b"")
 
 
 def lastlog(sec, line, host):
@@ -150,6 +150,52 @@ def main():
         result = migrate(db, wtmp=wtmp)
         data = inspect(db)
         check(result.returncode == 0 and data["events_total"] == 5, "re-run duplicate")
+
+        # Out-of-range tv_usec must not forge a shifted or extra login.
+        fidelity_wtmp = os.path.join(directory, "fidelity.wtmp")
+        with open(fidelity_wtmp, "wb") as handle:
+            handle.write(utmp(7, "good", "pts/0", "", 10, 1700000100))
+            handle.write(utmp(7, "badusec", "pts/1", "", 11, 1700000100, -1))
+            handle.write(utmp(7, "overusec", "pts/2", "", 12, 1700000100, 1500000))
+        fidelity_db = os.path.join(directory, "fidelity.db")
+        make_db(fidelity_db)
+        result = migrate(fidelity_db, wtmp=fidelity_wtmp)
+        check(result.returncode == 0, "fidelity migration rc")
+        check("sessions_paired = 1" in result.stdout, "fidelity paired count")
+        check("corrupted_records = 2" in result.stdout, "fidelity corrupted count")
+        check("invalid microseconds" in result.stderr, "fidelity timeval warning")
+        with sqlite3.connect(fidelity_db) as handle:
+            fidelity_rows = dict(handle.execute("SELECT user, timestamp_us FROM events"))
+        check(fidelity_rows == {"good": 1700000100000000},
+              f"fidelity timestamps: {fidelity_rows}")
+
+        # btmp must share the canonical parser with lastb2 -f: non-USER_PROCESS
+        # records are not fabricated as FAILED events.
+        fidelity_btmp = os.path.join(directory, "fidelity.btmp")
+        with open(fidelity_btmp, "wb") as handle:
+            handle.write(utmp(8, "faked", "pts/0", "", 10, 1700000100))
+            handle.write(utmp(7, "real", "ssh", "", 11, 1700000100))
+        fidelity_btmp_db = os.path.join(directory, "fidelity-btmp.db")
+        make_db(fidelity_btmp_db)
+        result = migrate(fidelity_btmp_db, btmp=fidelity_btmp)
+        check(result.returncode == 0, "btmp parser parity rc")
+        check("failed_records = 1" in result.stdout, "btmp parser parity count")
+        with sqlite3.connect(fidelity_btmp_db) as handle:
+            btmp_users = [row[0] for row in handle.execute("SELECT user FROM events")]
+        check(btmp_users == ["real"], f"btmp parser parity users: {btmp_users}")
+
+        # A truncated lastlog must fail the whole transaction, never commit a
+        # partial import as a clean success.
+        truncated_lastlog = os.path.join(directory, "truncated.lastlog")
+        with open(truncated_lastlog, "wb") as handle:
+            handle.write(lastlog(1700003000, "pts/5", "last.example"))
+            handle.write(b"x" * 100)
+        trunc_ll_db = os.path.join(directory, "truncated-lastlog.db")
+        make_db(trunc_ll_db)
+        result = migrate(trunc_ll_db, wtmp=wtmp, lastlog_path=truncated_lastlog)
+        check(result.returncode == 1, "truncated lastlog rc")
+        check("truncated lastlog record" in result.stderr, "truncated lastlog warning")
+        check(inspect(trunc_ll_db)["events_total"] == 0, "truncated lastlog rolled back")
 
         same_tty = os.path.join(directory, "same-tty.wtmp")
         with open(same_tty, "wb") as handle:

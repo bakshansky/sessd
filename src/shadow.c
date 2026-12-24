@@ -5,6 +5,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -282,6 +283,12 @@ sessd_shadow_process_events(struct sessd_shadow *shadow, int revents)
 	if (shadow == NULL || shadow->inotify_fd < 0 || revents == 0) {
 		return 0;
 	}
+	/* A poll error on the inotify fd means its watch state may be gone even
+	 * when no event is readable; reopen is best-effort and keeps the legacy
+	 * writer harmless. */
+	if (((unsigned int)revents & (unsigned int)(POLLERR | POLLHUP | POLLNVAL)) != 0U) {
+		reopen = true;
+	}
 	for (;;) {
 		ssize_t count = read(shadow->inotify_fd, buffer, sizeof(buffer));
 
@@ -328,6 +335,8 @@ sessd_shadow_process_events(struct sessd_shadow *shadow, int revents)
 		}
 	}
 	if (reopen) {
+		/* Reopen is best-effort: a hostile or unwritable target must not
+		 * turn into an error that aborts the daemon's poll loop. */
 		(void)sessd_shadow_reopen(shadow);
 	}
 	return 0;

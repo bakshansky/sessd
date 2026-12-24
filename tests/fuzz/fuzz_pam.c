@@ -53,10 +53,10 @@
 #define FUZZ_CONTROL_REQUIRED 2U
 
 /* The linker --wrap ABI requires the __wrap_ prefix. */
-/* NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) https://github.com/llvm/llvm-project/issues/64027 */
-int __wrap_pam_get_item(const pam_handle_t *pamh, int item_type, const void **item);
-/* NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) https://github.com/llvm/llvm-project/issues/64027 */
+/* NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp): the linker --wrap ABI requires the __wrap_ prefix. */
+int  __wrap_pam_get_item(const pam_handle_t *pamh, int item_type, const void **item);
 void __wrap_pam_syslog(const pam_handle_t *pamh, int priority, const char *fmt, ...);
+/* NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) */
 
 static const char *fuzz_user;
 static const char *fuzz_tty;

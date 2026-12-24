@@ -176,21 +176,23 @@ ensure_event(struct sessd_db *db, const struct sessd_event_t *event,
              char session_id[SESSD_UUID_STR_LEN])
 {
 	struct sessd_event_lookup_t lookup;
+	char                        resolved[SESSD_UUID_STR_LEN];
 	int                         rc = sessd_db_event_insert(db, event, NULL);
 
 	if (rc == 0) {
-		return sessd_wtmp_copy_field(session_id, SESSD_UUID_STR_LEN, event->session_id,
-		                             strlen(event->session_id));
+		rc = sessd_wtmp_copy_field(resolved, sizeof(resolved), event->session_id,
+		                           strlen(event->session_id));
+	} else if (rc == -EEXIST) {
+		rc = sessd_db_event_find_by_event_id(db, event->event_id, &lookup);
+		if (rc == 0) {
+			rc = sessd_wtmp_copy_field(resolved, sizeof(resolved), lookup.session_id,
+			                           strlen(lookup.session_id));
+		}
 	}
-	if (rc != -EEXIST) {
-		return rc;
-	}
-	rc = sessd_db_event_find_by_event_id(db, event->event_id, &lookup);
 	if (rc != 0) {
 		return rc;
 	}
-	return sessd_wtmp_copy_field(session_id, SESSD_UUID_STR_LEN, lookup.session_id,
-	                             strlen(lookup.session_id));
+	return sessd_wtmp_copy_field(session_id, SESSD_UUID_STR_LEN, resolved, strlen(resolved));
 }
 
 static int
@@ -247,44 +249,17 @@ import_wtmp_session(struct sessd_db *db, bool dry_run, const struct sessd_wtmp_s
 }
 
 static int
-handle_failed_login(struct sessd_db *db, bool dry_run, const struct sessd_legacy_utmp *record,
-                    struct migrate_stats *stats)
+handle_failed_login(struct sessd_db *db, bool dry_run, const struct sessd_wtmp_failure *failure)
 {
-	char    user[SESSD_MAX_USER_LEN];
-	char    tty[SESSD_MAX_TTY_LEN];
-	char    host[SESSD_MAX_HOST_LEN];
-	char    name[512];
-	char    event_id[SESSD_UUID_STR_LEN];
-	char    session_id[SESSD_UUID_STR_LEN];
-	int64_t timestamp_us =
-		(int64_t)(uint32_t)record->tv_sec * INT64_C(1000000) + (int64_t)record->tv_usec;
+	char                 name[512];
+	char                 event_id[SESSD_UUID_STR_LEN];
+	char                 session_id[SESSD_UUID_STR_LEN];
 	struct sessd_event_t event = { 0 };
 	int                  rc;
 
-	if (sessd_wtmp_copy_field(user, sizeof(user), record->ut_user, sizeof(record->ut_user)) !=
-	            0 ||
-	    sessd_wtmp_copy_field(tty, sizeof(tty), record->ut_line, sizeof(record->ut_line)) !=
-	            0 ||
-	    sessd_wtmp_copy_field(host, sizeof(host), record->ut_host, sizeof(record->ut_host)) !=
-	            0) {
-		stats->corrupted_records += 1;
-		sessd_tool_errf("%s: oversized failed-login field skipped\n", program_name);
-		return 0;
-	}
-	if (user[0] == '\0') {
-		stats->corrupted_records += 1;
-		sessd_tool_errf("%s: userless failed-login record skipped\n", program_name);
-		return 0;
-	}
-	if (timestamp_us <= 0) {
-		stats->corrupted_records += 1;
-		sessd_tool_errf("%s: failed-login record with invalid time skipped\n",
-		                program_name);
-		return 0;
-	}
-	stats->failed_records += 1;
-	rc = sessd_wtmp_make_name("btmp:", user, timestamp_us, tty, (pid_t)record->ut_pid, name,
-	                          sizeof(name));
+	/* Same identity name as lastb2 -f, so the imported UUID set matches. */
+	rc = sessd_wtmp_make_name("btmp:", failure->user, failure->timestamp_us, failure->tty,
+	                          failure->pid, name, sizeof(name));
 	if (rc == 0) {
 		rc = sessd_uuid_v5(name, event_id);
 	}
@@ -294,27 +269,21 @@ handle_failed_login(struct sessd_db *db, bool dry_run, const struct sessd_legacy
 	if (rc == 0) {
 		rc = sessd_uuid_v5(name, session_id);
 	}
-	if (rc != 0) {
+	if (rc != 0 || dry_run || db == NULL) {
 		return rc;
 	}
-	if (!dry_run && db != NULL) {
-		event.event_id = event_id;
-		event.session_id = session_id;
-		event.timestamp_us = timestamp_us;
-		event.type = SESSD_EVENT_FAILED;
-		event.status = SESSD_EVENT_CLOSED;
-		event.user = user;
-		event.tty = tty;
-		event.host = host;
-		event.service = "imported";
-		event.pid = (pid_t)record->ut_pid;
-		event.logout_us = timestamp_us;
-		rc = ensure_event(db, &event, session_id);
-		if (rc != 0) {
-			return rc;
-		}
-	}
-	return 0;
+	event.event_id = event_id;
+	event.session_id = session_id;
+	event.timestamp_us = failure->timestamp_us;
+	event.type = SESSD_EVENT_FAILED;
+	event.status = SESSD_EVENT_CLOSED;
+	event.user = failure->user;
+	event.tty = failure->tty;
+	event.host = failure->host;
+	event.service = "imported";
+	event.pid = failure->pid;
+	event.logout_us = failure->timestamp_us;
+	return ensure_event(db, &event, session_id);
 }
 
 static int
@@ -328,16 +297,18 @@ process_wtmp_file(const char *path, struct sessd_db *db, bool dry_run, struct mi
 		sessd_wtmp_read_file(path, migration_warning, NULL, &sessions, &count, &wtmp_stats);
 
 	if (rc != 0) {
-		if (!required) {
+		if (!required && rc == -ENOENT) {
 			return 0;
 		}
-		if (rc == -EIO) {
-			sessd_tool_errf("%s: cannot read %s: %s\n", program_name, path,
-			                strerror(EIO));
+		if (rc == -ENOENT) {
+			sessd_tool_errf("%s: cannot open %s: %s\n", program_name, path,
+			                strerror(ENOENT));
 			return rc;
 		}
-		sessd_tool_errf("%s: cannot open %s: %s\n", program_name, path, strerror(-rc));
-		return -ENOENT;
+		/* Never downgrade -ENOMEM/-EIO to "file missing": that would commit
+		 * a truncated import as a clean success. */
+		sessd_tool_errf("%s: cannot read %s: %s\n", program_name, path, strerror(-rc));
+		return rc;
 	}
 	stats->records_read += wtmp_stats.records_read;
 	stats->sessions_paired += wtmp_stats.sessions_paired;
@@ -351,7 +322,7 @@ process_wtmp_file(const char *path, struct sessd_db *db, bool dry_run, struct mi
 			break;
 		}
 	}
-	free(sessions);
+	sessd_wtmp_sessions_free(sessions);
 	return rc;
 }
 
@@ -359,43 +330,35 @@ static int
 process_btmp_file(const char *path, struct sessd_db *db, bool dry_run, struct migrate_stats *stats,
                   bool required)
 {
-	FILE                    *file = fopen(path, "rb");
-	struct sessd_legacy_utmp record;
+	struct sessd_wtmp_failure      *failures = NULL;
+	struct sessd_wtmp_failure_stats btmp_stats;
+	size_t                          count = 0;
+	int rc = sessd_wtmp_read_btmp_file(path, migration_warning, NULL, &failures, &count,
+	                                   &btmp_stats);
 
-	if (file == NULL) {
-		if (!required) {
+	if (rc != 0) {
+		if (!required && rc == -ENOENT) {
 			return 0;
 		}
-		sessd_tool_errf("%s: cannot open %s: %s\n", program_name, path, strerror(errno));
-		return -ENOENT;
+		if (rc == -ENOENT) {
+			sessd_tool_errf("%s: cannot open %s: %s\n", program_name, path,
+			                strerror(ENOENT));
+			return rc;
+		}
+		sessd_tool_errf("%s: cannot read %s: %s\n", program_name, path, strerror(-rc));
+		return rc;
 	}
-	for (;;) {
-		size_t count = fread(&record, 1U, sizeof(record), file);
-
-		if (count == 0U) {
-			if (ferror(file) != 0) {
-				(void)fclose(file);
-				return -EIO;
-			}
+	stats->records_read += btmp_stats.records_read;
+	stats->corrupted_records += btmp_stats.corrupted_records;
+	stats->failed_records += btmp_stats.failures;
+	for (size_t index = 0; index < count; ++index) {
+		rc = handle_failed_login(db, dry_run, &failures[index]);
+		if (rc != 0) {
 			break;
 		}
-		if (count != sizeof(record)) {
-			stats->corrupted_records += 1;
-			sessd_tool_errf("%s: truncated record at end of %s\n", program_name, path);
-			break;
-		}
-		stats->records_read += 1;
-		{
-			int rc = handle_failed_login(db, dry_run, &record, stats);
-
-			if (rc != 0) {
-				(void)fclose(file);
-				return rc;
-			}
-		}
 	}
-	(void)fclose(file);
-	return 0;
+	sessd_wtmp_failures_free(failures);
+	return rc;
 }
 
 static int
@@ -479,7 +442,9 @@ process_lastlog(const struct migrate_options *options, struct sessd_db *db,
 		sessd_tool_errf("%s: truncated lastlog record at end of %s\n", program_name,
 		                options->lastlog_path);
 		(void)fclose(file);
-		return 0;
+		/* A truncated source must not be committed as a clean import; the
+		 * whole transaction rolls back and the operator repairs the file. */
+		return -EIO;
 	}
 	if (fseeko(file, 0, SEEK_SET) != 0) {
 		(void)fclose(file);
@@ -998,8 +963,11 @@ import_lastlog2_row(struct sessd_db *db, bool dry_run, sqlite3_stmt *statement,
 		if (rc != 0) {
 			return rc;
 		}
+		/* Only the winning row counts as imported. */
+		stats->lastlog2_entries += 1;
+	} else {
+		stats->lastlog2_entries += 1;
 	}
-	stats->lastlog2_entries += 1;
 	return 0;
 }
 

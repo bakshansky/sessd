@@ -352,7 +352,7 @@ test_pending_sigterm_before_run(void)
 
 	if (getenv("SESSD_UNDER_VALGRIND") != NULL) {
 		/* Valgrind virtualizes signals and can leave the pending TERM blocked. */
-		return 0;
+		TEST_SKIP();
 	}
 	ASSERT_EQ_INT(fixture_start(&fixture, 1000), 0);
 	pid = fork();

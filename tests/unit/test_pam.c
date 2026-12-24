@@ -6,6 +6,8 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -1256,6 +1258,26 @@ test_spool_edge_cases(void)
 	return 0;
 }
 
+/* The "nobody" uid is 65534 on glibc and 99 on Alpine/musl. A host without
+ * that account cannot exercise foreign-uid trust checks, so the dedicated
+ * cases skip explicitly instead of asserting on a hardcoded uid. */
+static bool
+nobody_ids(uid_t *uid, gid_t *gid)
+{
+	struct passwd *account = getpwnam("nobody");
+
+	if (account == NULL) {
+		return false;
+	}
+	if (uid != NULL) {
+		*uid = account->pw_uid;
+	}
+	if (gid != NULL) {
+		*gid = account->pw_gid;
+	}
+	return true;
+}
+
 static int
 test_spool_directory_security(void)
 {
@@ -1280,7 +1302,11 @@ test_spool_directory_security(void)
 	 * chmod-ing a directory it does not own. Root creates a foreign-owned
 	 * directory here; non-root uses a root-owned read-only one. */
 	if (geteuid() == 0) {
-		ASSERT_EQ_INT(chown(directory, 65534, 65534), 0);
+		uid_t uid = 0;
+		gid_t gid = 0;
+
+		TEST_SKIP_IF(!nobody_ids(&uid, &gid));
+		ASSERT_EQ_INT(chown(directory, uid, gid), 0);
 		ASSERT_EQ_INT(sessd_spool_init(&spool, directory), -EACCES);
 		ASSERT_EQ_INT(chown(directory, 0, 0), 0);
 	} else {
@@ -1330,7 +1356,10 @@ test_spool_trust_boundary(void)
 	if (geteuid() == 0) {
 		char        path[SESSD_MAX_PATH_LEN];
 		struct stat info;
+		uid_t       uid = 0;
+		gid_t       gid = 0;
 
+		TEST_SKIP_IF(!nobody_ids(&uid, &gid));
 		ASSERT_EQ_INT(sessd_uuid_v7(event_id), 0);
 		(void)snprintf(json, sizeof(json),
 		               "{\"version\":1,\"kind\":\"login_confirmed\",\"event_id\":\"%s\","
@@ -1338,9 +1367,9 @@ test_spool_trust_boundary(void)
 		               event_id);
 		ASSERT_EQ_INT(write_raw_file(directory, "foreign.json", json), 0);
 		join_path(path, sizeof(path), directory, "foreign.json");
-		ASSERT_EQ_INT(chown(path, 65534, 65534), 0);
+		ASSERT_EQ_INT(chown(path, uid, gid), 0);
 		(void)stat(path, &info);
-		ASSERT_EQ_INT((int)info.st_uid, 65534);
+		ASSERT_EQ_INT((int)info.st_uid, (int)uid);
 		ASSERT_EQ_INT(sessd_spool_replay(&spool, order_dispatch, &fake, &stats), 0);
 		ASSERT_EQ_INT((int)count_json_files(directory), 1); /* kept, not dispatched */
 	}

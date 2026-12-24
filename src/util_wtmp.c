@@ -14,6 +14,7 @@
 
 #define SESSD_LEGACY_USER_PROCESS 7
 #define SESSD_LEGACY_DEAD_PROCESS 8
+#define SESSD_LEGACY_USEC_PER_SEC 1000000
 
 /* The Linux x86_64 legacy ABI. The static assertions below pin every offset;
  * a layout change must fail the build instead of misreading a wtmp file and
@@ -134,22 +135,99 @@ sessd_wtmp_copy_field(char *dst, size_t dst_size, const char *src, size_t src_si
 }
 
 int
+sessd_wtmp_legacy_time_us(uint32_t tv_sec, int32_t tv_usec, int64_t *out)
+{
+	int64_t timestamp_us;
+
+	if (out == NULL || tv_usec < 0 || tv_usec >= SESSD_LEGACY_USEC_PER_SEC) {
+		return -EINVAL;
+	}
+	/* Widen the unsigned field first: multiplying a signed 32-bit value would
+	 * reintroduce the 2038 sign bug even after the field type change. */
+	timestamp_us = (int64_t)tv_sec * INT64_C(1000000) + (int64_t)tv_usec;
+	if (timestamp_us <= 0) {
+		return -EINVAL;
+	}
+	*out = timestamp_us;
+	return 0;
+}
+
+/* Escape the ':' delimiter so distinct (user, tty) pairs cannot hash to the
+ * same UUIDv5 name. The encoding is injective on strings without C0/DEL (which
+ * the legacy readers already neutralize): every literal ':' becomes "\x3a"
+ * (three bytes), so no escaped character can be mistaken for a delimiter. */
+static int
+append_escaped(char *out, size_t size, size_t *position, const char *value)
+{
+	if (value == NULL) {
+		return 0;
+	}
+	for (size_t index = 0; value[index] != '\0'; ++index) {
+		char   byte = value[index];
+		char   chunk[4];
+		size_t chunk_len;
+		size_t available;
+
+		if (byte == ':') {
+			chunk[0] = '\\';
+			chunk[1] = 'x';
+			chunk[2] = '3';
+			chunk[3] = 'a';
+			chunk_len = 4U;
+		} else {
+			chunk[0] = byte;
+			chunk_len = 1U;
+		}
+		available = size - *position;
+		if (chunk_len >= available) {
+			out[0] = '\0';
+			return -ENAMETOOLONG;
+		}
+		memcpy(out + *position, chunk, chunk_len);
+		*position += chunk_len;
+	}
+	return 0;
+}
+
+int
 sessd_wtmp_make_name(const char *prefix, const char *user, int64_t login_us, const char *tty,
                      pid_t pid, char *out, size_t size)
 {
-	int written;
+	int    written;
+	size_t position;
 
 	if (prefix == NULL || out == NULL || size == 0U) {
 		return -EINVAL;
 	}
-	written = snprintf(out, size, "%s%s:%" PRIdMAX ":%s:%" PRIdMAX, prefix,
-	                   user == NULL ? "" : user, (intmax_t)login_us, tty == NULL ? "" : tty,
-	                   (intmax_t)pid);
+	written = snprintf(out, size, "%s%s", prefix, user == NULL ? "" : user);
 	if (written < 0) {     /* LCOV_EXCL_LINE: snprintf cannot fail for these conversions */
 		out[0] = '\0'; /* LCOV_EXCL_LINE */
 		return -EIO;   /* LCOV_EXCL_LINE */
 	}
 	if ((size_t)written >= size) {
+		out[0] = '\0';
+		return -ENAMETOOLONG;
+	}
+	position = (size_t)written;
+	written = snprintf(out + position, size - position, ":%" PRIdMAX ":", (intmax_t)login_us);
+	if (written < 0) {     /* LCOV_EXCL_LINE: snprintf cannot fail for these conversions */
+		out[0] = '\0'; /* LCOV_EXCL_LINE */
+		return -EIO;   /* LCOV_EXCL_LINE */
+	}
+	if ((size_t)written >= size - position) {
+		out[0] = '\0';
+		return -ENAMETOOLONG;
+	}
+	position += (size_t)written;
+	if (append_escaped(out, size, &position, tty) != 0) {
+		return -ENAMETOOLONG;
+	}
+	written = snprintf(out + position, size - position, ":%" PRIdMAX, (intmax_t)pid);
+	if (written < 0) {     /* LCOV_EXCL_LINE: snprintf cannot fail for these conversions */
+		out[0] = '\0'; /* LCOV_EXCL_LINE */
+		return -EIO;   /* LCOV_EXCL_LINE */
+	}
+	if ((size_t)written >= size - position) {
 		out[0] = '\0';
 		return -ENAMETOOLONG;
 	}
@@ -201,13 +279,13 @@ handle_login(const struct sessd_legacy_utmp *record, struct session_store *store
 		emit_warning(warn, userdata, SESSD_WTMP_WARN_USERLESS_LOGIN, path, NULL, NULL, 0);
 		return 0;
 	}
-	/* Widen the unsigned field first; multiplying a signed 32-bit value would
-	 * reintroduce the 2038 sign bug even after the field type change. */
-	login_us = (int64_t)(uint32_t)record->tv_sec * INT64_C(1000000) + (int64_t)record->tv_usec;
-	if (login_us <= 0) {
+	if (sessd_wtmp_legacy_time_us(record->tv_sec, record->tv_usec, &login_us) != 0) {
 		stats->corrupted_records += 1;
-		emit_warning(warn, userdata, SESSD_WTMP_WARN_INVALID_LOGIN_TIME, path, NULL, NULL,
-		             0);
+		emit_warning(warn, userdata,
+		             record->tv_usec < 0 || record->tv_usec >= SESSD_LEGACY_USEC_PER_SEC
+				     ? SESSD_WTMP_WARN_INVALID_TIMEVAL
+				     : SESSD_WTMP_WARN_INVALID_LOGIN_TIME,
+		             path, NULL, NULL, 0);
 		return 0;
 	}
 	session.pid = (pid_t)record->ut_pid;
@@ -264,8 +342,12 @@ handle_logout(const struct sessd_legacy_utmp *record, struct session_store *stor
 		if (user[0] != '\0' && strcmp(session->user, user) != 0) {
 			continue;
 		}
-		logout_us = (int64_t)(uint32_t)record->tv_sec * INT64_C(1000000) +
-		            (int64_t)record->tv_usec;
+		if (sessd_wtmp_legacy_time_us(record->tv_sec, record->tv_usec, &logout_us) != 0) {
+			stats->corrupted_records += 1;
+			emit_warning(warn, userdata, SESSD_WTMP_WARN_INVALID_TIMEVAL, path, user,
+			             tty, pid);
+			return;
+		}
 		if (logout_us < session->login_us) {
 			stats->clock_regressions += 1;
 			emit_warning(warn, userdata, SESSD_WTMP_WARN_CLOCK_REGRESSION, path, user,
@@ -406,8 +488,7 @@ sessd_wtmp_read_btmp_file(const char *path, sessd_wtmp_warn_fn warn, void *userd
 		}
 		{
 			struct sessd_wtmp_failure failure = { 0 };
-			int64_t timestamp_us = (int64_t)(uint32_t)record.tv_sec * INT64_C(1000000) +
-			                       (int64_t)record.tv_usec;
+			int64_t                   timestamp_us;
 
 			/* Only the 256-byte host field can overflow its destination. */
 			(void)sessd_wtmp_copy_field(failure.user, sizeof(failure.user),
@@ -427,9 +508,14 @@ sessd_wtmp_read_btmp_file(const char *path, sessd_wtmp_warn_fn warn, void *userd
 				             NULL, NULL, 0);
 				continue;
 			}
-			if (timestamp_us <= 0) {
+			if (sessd_wtmp_legacy_time_us(record.tv_sec, record.tv_usec,
+			                              &timestamp_us) != 0) {
 				out_stats->corrupted_records += 1;
-				emit_warning(warn, userdata, SESSD_WTMP_WARN_BTMP_INVALID_TIME,
+				emit_warning(warn, userdata,
+				             record.tv_usec < 0 || record.tv_usec >=
+				                                           SESSD_LEGACY_USEC_PER_SEC
+						     ? SESSD_WTMP_WARN_INVALID_TIMEVAL
+						     : SESSD_WTMP_WARN_BTMP_INVALID_TIME,
 				             path, NULL, NULL, 0);
 				continue;
 			}
@@ -500,6 +586,9 @@ sessd_wtmp_warning_format(const struct sessd_wtmp_warning *warning, char *out, s
 		break;
 	case SESSD_WTMP_WARN_INVALID_LOGIN_TIME:
 		sessd_copy_truncate(out, size, "login record with invalid time skipped");
+		break;
+	case SESSD_WTMP_WARN_INVALID_TIMEVAL:
+		sessd_copy_truncate(out, size, "record with invalid microseconds skipped");
 		break;
 	case SESSD_WTMP_WARN_ORPHAN_LOGOUT:
 		(void)snprintf(out, size,

@@ -949,7 +949,7 @@ sessd_db_lastlog_upsert(struct sessd_db *db, const struct sessd_lastlog_info_t *
 	sqlite3_stmt *statement = NULL;
 	int           rc;
 
-	if (db == NULL || entry == NULL || entry->user[0] == '\0') {
+	if (db == NULL || entry == NULL || entry->user[0] == '\0' || entry->last_login_us <= 0) {
 		return -EINVAL;
 	}
 	if (!text_fits(entry->user, SESSD_MAX_USER_LEN) ||

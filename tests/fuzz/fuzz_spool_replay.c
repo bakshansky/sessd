@@ -49,8 +49,9 @@
 static int64_t fuzz_now_us;
 
 /* The linker --wrap ABI requires the __wrap_ prefix. */
-/* NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) https://github.com/llvm/llvm-project/issues/64027 */
+/* NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp): the linker --wrap ABI requires the __wrap_ prefix. */
 int __wrap_sessd_time_now_us(int64_t *out);
+/* NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp) */
 
 int
 __wrap_sessd_time_now_us(int64_t *out)
@@ -271,7 +272,7 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	 *   [8..11] little-endian uint32 -> pid (biased to [0,100000])
 	 *   [12..19] little-endian uint64 -> start ticks (biased to [0,999])
 	 */
-	scenario = data[0] & 3U;
+	scenario = data[0] % 3U;
 	kind = ((data[0] >> 2) & 3U) == 0U
 	               ? "login_confirmed"
 	               : (((data[0] >> 2) & 3U) == 1U ? "login_failed" : "logout");

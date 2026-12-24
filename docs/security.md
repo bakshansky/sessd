@@ -230,7 +230,7 @@ If compromise is suspected:
 The daemon's security model depends on root being trusted on the production
 host. That premise is **not true on CI runners** that execute
 repository-controlled code as root. Every CI job runs on a disposable
-GitHub-hosted VM; the 17-job `ci-deep.yml` deep lane runs rootful tests via
+GitHub-hosted VM; the 16-job `ci-deep.yml` deep lane runs rootful tests via
 direct `sudo -n`, and the payload comes from the checkout of `main`
 (`meson.build`, `tests/integration/*.sh`, and the `run:` blocks of the
 workflow itself).

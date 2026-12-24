@@ -22,6 +22,9 @@
 #define SESSD_SPOOL_DEFAULT_DIR "/var/lib/sessd/spool"
 #define SESSD_SPOOL_TTL_US SESSD_USEC_PER_DAY
 #define SESSD_SPOOL_DOWN_TTL_US (INT64_C(7) * SESSD_USEC_PER_DAY)
+/* Future-timestamp tolerance shared by the spool parser, daemon replay, and
+ * the session layer's failed-login window. */
+#define SESSD_SPOOL_MAX_FUTURE_SKEW_US (INT64_C(60) * SESSD_USEC_PER_SECOND)
 
 /**
  * enum sessd_spool_kind - operation stored in a spool file.
@@ -183,7 +186,9 @@ int sessd_spool_remove(struct sessd_spool *spool, const char *event_id);
  * Success and permanent results remove the file. Transient results update the
  * \<event_id\>.state sidecar and keep the event; only TRANSIENT_DOWN stops the
  * pass, while TRANSIENT_OTHER continues with later events. Corrupt files are
- * removed.
+ * removed; events written by a newer format version and files with a timestamp
+ * ahead of the local clock are skipped without dispatch and kept until a newer
+ * daemon or the clock catches up.
  *
  * @param spool initialized spool.
  * @param dispatch callback that classifies one event.

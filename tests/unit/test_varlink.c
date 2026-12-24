@@ -5,7 +5,9 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <grp.h>
 #include <poll.h>
+#include <pwd.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -487,11 +489,13 @@ test_permission_denied(void)
 		child = fork();
 		ASSERT_TRUE(child >= 0);
 		if (child == 0) {
-			char response_buffer[SESSD_MAX_MESSAGE_SIZE];
-			int  rc = -1;
+			char           response_buffer[SESSD_MAX_MESSAGE_SIZE];
+			int            rc = -1;
+			struct passwd *account = getpwnam("nobody");
 
 			(void)close(pipe_fd[0]);
-			if (setgid(65534) != 0 || setuid(65534) != 0) {
+			if (account == NULL || setgid(account->pw_gid) != 0 ||
+			    setuid(account->pw_uid) != 0) {
 				_exit(1);
 			}
 			fd = connect_client(fixture.socket_path);

@@ -1043,7 +1043,63 @@ test_atomic_event_write(void)
 	return 0;
 }
 
+/* A logout referring to a session created by a later (UUIDv7-greater) spool
+ * login must be kept for another pass, not deleted as permanent. */
+static int
+test_early_logout_kept_for_later_login(void)
+{
+	struct sessd_db             *db = NULL;
+	struct sessd_session_manager manager;
+	struct sessd_spool           spool;
+	char                         template[] = "/tmp/sessd-spool-early-XXXXXX";
+	char                        *directory = mkdtemp(template);
+	char                         logout[SESSD_UUID_STR_LEN];
+	char                         login[SESSD_UUID_STR_LEN];
+	char                         session_id[SESSD_UUID_STR_LEN];
+	int64_t                      now_us = 0;
+	size_t                       count = 0;
+	struct sessd_session_t      *active = NULL;
+
+	ASSERT_TRUE(directory != NULL);
+	ASSERT_EQ_INT(sessd_db_open(":memory:", &db), 0);
+	ASSERT_EQ_INT(sessd_session_init(&manager, db, SESSD_SESSION_DEFAULT_TIMEOUT_US), 0);
+	ASSERT_EQ_INT(sessd_time_now_us(&now_us), 0);
+	ASSERT_EQ_INT(sessd_spool_init(&spool, directory), 0);
+	ASSERT_EQ_INT(sessd_uuid_v7(logout), 0);
+	ASSERT_EQ_INT(sessd_uuid_v7(login), 0);
+	if (strcmp(logout, login) > 0) {
+		char swap[SESSD_UUID_STR_LEN];
+
+		memcpy(swap, logout, sizeof(swap));
+		memcpy(logout, login, sizeof(swap));
+		memcpy(login, swap, sizeof(swap));
+	}
+	/* The logout's session_id equals the login's event_id (the PAM
+	 * no-session-id convention). */
+	for (size_t index = 0; index <= strlen(login); ++index) {
+		session_id[index] = login[index];
+	}
+	ASSERT_EQ_INT(write_event(&spool, logout, SESSD_SPOOL_LOGOUT, session_id, "alice", "pts/a",
+	                          now_us),
+	              0);
+	ASSERT_EQ_INT(write_event(&spool, login, SESSD_SPOOL_LOGIN_CONFIRMED, "", "alice", "pts/a",
+	                          now_us),
+	              0);
+	ASSERT_EQ_INT((int)count_json(directory), 2);
+
+	ASSERT_EQ_INT(sessd_daemon_spool_replay(db, &manager, NULL, directory), 0);
+	ASSERT_EQ_INT((int)count_json(directory), 1);
+	ASSERT_EQ_INT(sessd_db_session_list_active(db, &active, &count), 0);
+	ASSERT_EQ_INT((int)count, 1);
+	sessd_db_sessions_free(active);
+
+	remove_directory(directory);
+	ASSERT_EQ_INT(sessd_db_close(db), 0);
+	return 0;
+}
+
 static const struct sessd_test_case cases[] = {
+	RUN_TEST(test_early_logout_kept_for_later_login),
 	RUN_TEST(test_startup_replay),
 	RUN_TEST(test_startup_replay_login_failed_keeps_session),
 	RUN_TEST(test_startup_replay_login_pid_zero),

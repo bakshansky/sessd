@@ -114,6 +114,9 @@ encode_lastlog(uint32_t seconds, const char *line, const char *host,
 static int64_t
 expected_login_us(uint32_t sec, int32_t usec)
 {
+	if (usec < 0 || usec >= 1000000) {
+		return -1;
+	}
 	return (int64_t)sec * INT64_C(1000000) + (int64_t)usec;
 }
 
@@ -235,7 +238,7 @@ check_pairing(uint32_t login_sec, int32_t login_usec, uint32_t logout_sec, int32
 	size_t                     count = 0;
 	int                        rc;
 
-	if (login_expected <= 0) {
+	if (login_expected <= 0 || logout_expected < 0) {
 		/* Covered by the invalid-time property; skip pairing here. */
 		return 0;
 	}
@@ -672,7 +675,7 @@ test_random_records(void)
 		if (rc != 0) {
 			return rc;
 		}
-		if (expected <= 0) {
+		if (expected < 0) {
 			ASSERT_TRUE(login_us == 0);
 			invalid_count += 1;
 		} else {

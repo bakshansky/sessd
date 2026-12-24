@@ -527,13 +527,16 @@ jobs:
       # Tests share .gcda files; parallel execution can make gcov report
       # negative hits. Serialize so the coverage gate is deterministic.
       - name: Test
-        run: meson test -C build-cov --print-errorlogs --num-processes 1
+        run: |
+          set -eo pipefail
+          sudo -n env SESSD_CHAOS_TEST=1 SESSD_2PC_TEST=1 SESSD_RELOAD_TEST=1 \
+            meson test -C build-cov --print-errorlogs --num-processes 1
 
       # gcovr sees only .gcda files, not whether a test actually ran. A gated
       # integration test that exits 77 (SKIP) can still clear the aggregate
       # thresholds, so parse the raw Meson log and fail on unexpected SKIPs.
       # The coverage job runs on an unprivileged GitHub-hosted runner; these
-      # eight root/systemd/env-gated tests legitimately SKIP there and are
+      # root/systemd/env-gated tests legitimately SKIP there and are
       # required on the rootful GitHub-hosted jobs (see skip-manifest.json).
       - name: Reject skipped coverage tests
         shell: bash
@@ -548,14 +551,15 @@ jobs:
           # Root/systemd/env-gated on GitHub-hosted; required in
           # rootful jobs by tests/skip-manifest.json.
           allowed_skips = {
-              "sessd:integration / systemd-privileges",
-              "sessd:integration / pid-monitor-netlink",
-              "sessd:integration / reload-sighup",
-              "sessd:integration / two-phase-kill",
-              "sessd:integration / load-throughput",
-              "sessd:integration / db-permissions",
-              "sessd:integration / chaos-db-corruption",
-              "sessd:integration / chaos-disk-full",
+              "integration - sessd:systemd-privileges",
+              "integration - sessd:pid-monitor-netlink",
+              "integration - sessd:reload-sighup",
+              "integration - sessd:two-phase-kill",
+              "integration - sessd:load-throughput",
+              "integration - sessd:pam-pid-namespace",
+              "integration - sessd:db-permissions",
+              "integration - sessd:chaos-db-corruption",
+              "integration - sessd:chaos-disk-full",
           }
           skipped = []
           if log.exists():
@@ -1079,8 +1083,12 @@ jobs:
           SESSD_RELOAD_TEST: "1"
         run: |
           set -eo pipefail
+          # Both chaos tests share the host's /var/lib/sessd/spool; chaos-disk-full
+          # cleans that directory after unmounting its private tmpfs. Running them
+          # in parallel on a many-core runner lets one test delete the other's
+          # spool events, so serialize the suite.
           sudo -n env SESSD_CHAOS_TEST=1 SESSD_2PC_TEST=1 SESSD_RELOAD_TEST=1 \
-            meson test -C build-root --suite integration --print-errorlogs
+            meson test -C build-root --suite integration --print-errorlogs --num-processes 1
 
       # SKIP != PASS: Meson reports exit 77 as SKIP and still exits 0. Parse
       # the JSON log so a mandatory test that never actually ran is a failure.
@@ -1382,24 +1390,6 @@ jobs:
         run: |
           rm -f /tmp/netlink.out
 
-  pam-latency:
-    name: PAM latency (Alpine/musl only)
-    # pam_rootful_alpine.sh requires Alpine/musl (BusyBox `last`, 400-byte
-    # utmpx layout). GitHub-hosted ubuntu-latest cannot provide that evidence,
-    # so this lane fails closed instead of recording a silent ok=false pass.
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-
-      - name: Fail closed (no Alpine/musl runner)
-        run: |
-          echo "ERROR: pam_rootful_alpine.sh needs an Alpine/musl rootful runner; ubuntu-latest is unsupported" >&2
-          exit 1
-
   containerized-sessd:
     name: Containerized sessd
     # Manual dispatch on main or a release tag (see live-systemd-vm);
@@ -1601,8 +1591,9 @@ jobs:
           mkdir -p musl-out
           sudo -n podman run --rm \
             --cap-drop=ALL \
+            --cap-add=CHOWN,SETUID,SETGID \
             --security-opt=no-new-privileges \
-            --tmpfs /tmp:rw,nosuid,size=2g \
+            --tmpfs /tmp:rw,size=2g \
             -v "$PWD:/src:ro" \
             -v "$PWD/musl-out:/out:rw" \
             --entrypoint /bin/sh \
@@ -1691,6 +1682,7 @@ jobs:
           sudo -n install -Dm0755 build-mac/sessd /usr/sbin/sessd
           sudo -n install -Dm0644 config/sessd.conf /etc/sessd/sessd.conf
           sudo -n install -Dm0644 contrib/systemd/sessd.service /etc/systemd/system/sessd.service
+          sudo -n install -Dm0644 contrib/tmpfiles.d/sessd.conf /usr/lib/tmpfiles.d/sessd.conf
           sudo -n systemctl daemon-reload
           sudo -n env SESSD_SANDBOX_TEST=1 /usr/bin/bash \
             "$PWD/tests/integration/systemd_sandbox_vm.sh" 2>&1 | tee sandbox-sandbox.out

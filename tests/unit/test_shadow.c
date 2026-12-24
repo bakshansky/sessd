@@ -486,12 +486,84 @@ test_fifo_target_does_not_hang(void)
 	return 0;
 }
 
+static ssize_t
+drain_inotify(int fd)
+{
+	char   buffer[4096];
+	size_t total = 0;
+
+	for (;;) {
+		ssize_t count = read(fd, buffer, sizeof(buffer));
+
+		if (count < 0) {
+			return errno == EAGAIN || errno == EWOULDBLOCK ? (ssize_t)total : -errno;
+		}
+		if (count == 0) {
+			return (ssize_t)total;
+		}
+		total += (size_t)count;
+	}
+}
+
+/* A poll error bit on the inotify descriptor must trigger a best-effort reopen
+ * even when no rotation event is left to read. Draining inotify first removes
+ * the ordinary IN_MOVE_SELF path, so this fails before the fix because
+ * process_events() ignores revents when it has no readable event. */
+static int
+test_poll_error_reopens(void)
+{
+	static const int           error_masks[] = { POLLERR, POLLNVAL, POLLHUP, POLLERR | POLLIN };
+	struct sessd_shadow_config config;
+	struct sessd_shadow       *shadow = NULL;
+	struct sessd_shadow_entry  entry = {
+		.user = "alice",
+		.tty = "pts/1",
+		.host = "",
+		.pid = 1,
+		.timestamp_us = INT64_C(1700000000000000),
+	};
+	struct stat info;
+	int         inotify_fd;
+	ssize_t     drained;
+	char        template[] = "/tmp/sessd-shadow-pollerr-XXXXXX";
+	char       *directory = mkdtemp(template);
+	char        path[SESSD_MAX_PATH_LEN];
+	char        old_path[SESSD_MAX_PATH_LEN];
+
+	ASSERT_TRUE(directory != NULL);
+	ASSERT_EQ_INT(make_config(&config, directory, true, false), 0);
+	ASSERT_EQ_INT(sessd_shadow_init(&config, &shadow), 0);
+	ASSERT_TRUE(shadow != NULL);
+	inotify_fd = sessd_shadow_inotify_fd(shadow);
+	ASSERT_TRUE(inotify_fd >= 0);
+	ASSERT_EQ_INT(sessd_shadow_record_login(shadow, &entry), 0);
+	ASSERT_EQ_INT(join_path(directory, "wtmp", path, sizeof(path)), 0);
+	ASSERT_EQ_INT(join_path(directory, "wtmp.1", old_path, sizeof(old_path)), 0);
+	for (size_t index = 0; index < sizeof(error_masks) / sizeof(error_masks[0]); ++index) {
+		ASSERT_EQ_INT(rename(path, old_path), 0);
+		drained = drain_inotify(inotify_fd);
+		ASSERT_TRUE(drained > 0);
+		ASSERT_EQ_INT(sessd_shadow_process_events(shadow, error_masks[index]), 0);
+		ASSERT_EQ_INT(sessd_shadow_record_login(shadow, &entry), 0);
+		ASSERT_EQ_INT(stat(path, &info), 0);
+		ASSERT_TRUE(info.st_size == (off_t)SESSD_SHADOW_RECORD_SIZE);
+		ASSERT_EQ_INT(stat(old_path, &info), 0);
+		ASSERT_TRUE(info.st_size == (off_t)SESSD_SHADOW_RECORD_SIZE);
+	}
+	sessd_shadow_destroy(shadow);
+	(void)unlink(path);
+	(void)unlink(old_path);
+	(void)rmdir(directory);
+	return 0;
+}
+
 static const struct sessd_test_case cases[] = {
 	RUN_TEST(test_disabled),
 	RUN_TEST(test_login_logout),
 	RUN_TEST(test_btmp),
 	RUN_TEST(test_timestamp_overflow),
 	RUN_TEST(test_logrotate),
+	RUN_TEST(test_poll_error_reopens),
 	RUN_TEST(test_unusable_target),
 	RUN_TEST(test_corrupt_existing),
 	RUN_TEST(test_fifo_target_does_not_hang),

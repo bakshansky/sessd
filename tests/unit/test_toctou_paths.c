@@ -215,7 +215,7 @@ __wrap_link(const char *oldpath, const char *newpath)
 	if (path_is_target(newpath)) {
 		g_race.link_calls += 1U;
 	}
-	return (int)syscall(SYS_link, oldpath, newpath);
+	return (int)syscall(SYS_linkat, AT_FDCWD, oldpath, AT_FDCWD, newpath, 0U);
 }
 
 static int

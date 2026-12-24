@@ -40,15 +40,22 @@ cleanup() {
 trap cleanup 0 1 2 15
 
 [ "$(id -u)" -eq 0 ] || fail "must run as root"
-if ! systemctl is-system-running >/dev/null 2>&1; then
+if [ ! -d /run/systemd/system ]; then
 	echo "live-state-systemd: SKIP requires a systemd PID 1 runner (VM or host); the CI runner uses tail as PID 1" >&2
 	exit 77
 fi
+systemd_state=$(systemctl is-system-running 2>/dev/null || true)
+case "$systemd_state" in
+	running|degraded|starting|initializing) ;;
+	*)
+		echo "live-state-systemd: SKIP requires a systemd PID 1 runner; is-system-running is '$systemd_state'" >&2
+		exit 77
+		;;
+esac
 [ -x "$SESSD" ] || fail "daemon not found: $SESSD"
 [ -f "$PAM_MODULE" ] || fail "PAM module not found: $PAM_MODULE"
 install -d -m 700 "$SPOOL"
 rm -f "$SPOOL"/*.json "$SPOOL"/*.state
-systemctl is-system-running >/dev/null 2>&1 || fail "systemd is not PID 1"
 systemctl start dbus.service
 [ -S /run/dbus/system_bus_socket ] || fail "dbus system bus socket missing"
 
