@@ -9,11 +9,18 @@ session-oriented API over a local Varlink socket. It replaces the
 `utmp`/`wtmp`/`btmp`/`lastlog` data paths with 64-bit timestamps and optional
 legacy compatibility files.
 
-**Status:** 0.1.0 is the first public release.
+**Status:** Legacy branch -- frozen, deprecated, unsupported, no security fixes.
+
+This branch preserves the original `NETLINK_CONNECTOR` + `/proc/<pid>/stat`
+PID-monitor implementation with `CAP_NET_ADMIN` and `CAP_SYS_PTRACE` for
+older kernels only. It is kept for reference and historical compatibility;
+all development and security fixes happen on `main`, which uses kernel pidfd
+identity and requires no capabilities. Do not deploy this branch on new
+hosts; upgrade the kernel and use `main` instead.
 
 The daemon runs as unprivileged `sessd` account. It refuses to start as root
-and requires only `CAP_NET_ADMIN` and `CAP_SYS_PTRACE`, which the service
-scripts and packages grant explicitly.
+and requires `CAP_NET_ADMIN` and `CAP_SYS_PTRACE`, which the service scripts
+and packages grant explicitly.
 
 ## Features
 
