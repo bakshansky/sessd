@@ -66,7 +66,8 @@ socket_path = $TMP/io.sessd
 live_state = enabled
 log_level = debug
 CONF
-"$SESSD" --foreground --config "$TMP/sessd.conf" >"$TMP/daemon.out" 2>"$TMP/daemon.err" &
+"$ROOT/tests/helpers/daemon_launcher.sh" "$SESSD" --foreground --config "$TMP/sessd.conf" \
+	>"$TMP/daemon.out" 2>"$TMP/daemon.err" &
 DAEMON_PID=$!
 i=0
 while [ "$i" -lt 100 ]; do

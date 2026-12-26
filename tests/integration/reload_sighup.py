@@ -86,9 +86,12 @@ class Daemon:
 
     def sighup(self, needle):
         started = time.time()
-        # Drain any log lines still buffered from the previous step before
-        # raising SIGHUP, so a "no changes" check cannot observe an earlier
-        # "applied" line from the same daemon.err stream.
+        # SIGHUP is an OR-flag coalesced by the daemon's self-pipe: send it
+        # only after draining buffered logs and wait for the previous reload
+        # to settle, otherwise two rapid SIGHUPs collapse into one reload
+        # and the second check sees the first one's "applied" line.
+        self.log_text()
+        time.sleep(0.1)
         self.log_text()
         os.kill(self.process.pid, signal.SIGHUP)
         text = self.wait_log(needle)

@@ -21,6 +21,7 @@
 
 #include "sessd/common.h"
 #include "sessd/log.h"
+#include "sessd/pid_monitor.h"
 #include "varlink_dispatch.h"
 
 /* Linux >= 6.5 defines SO_PEERPIDFD as 77 in asm-generic/socket.h; older libc
@@ -131,8 +132,11 @@ set_fd_flags(int fd)
 }
 
 static void
-client_reset(struct varlink_client *client)
+client_reset(struct varlink_client *client, struct sessd_varlink_server *server)
 {
+	if (server != NULL && server->pid_monitor != NULL && client->peer_pidfd >= 0) {
+		(void)sessd_pid_monitor_unregister_pidfd(server->pid_monitor, client->peer_pidfd);
+	}
 	if (client->fd >= 0) {
 		(void)close(client->fd);
 	}
@@ -152,9 +156,9 @@ client_reset(struct varlink_client *client)
 }
 
 static void
-client_close(struct varlink_client *client)
+client_close(struct varlink_client *client, struct sessd_varlink_server *server)
 {
-	client_reset(client);
+	client_reset(client, server);
 }
 
 static int
@@ -213,11 +217,11 @@ client_flush(struct varlink_client *client, struct sessd_varlink_server *server)
 			if (errno == EAGAIN || errno == EWOULDBLOCK) {
 				return 0;
 			}
-			client_close(client);
+			client_close(client, server);
 			return 0;
 		}
 		if (count == 0) {
-			client_close(client);
+			client_close(client, server);
 			return 0;
 		}
 		client->output_sent += (size_t)count;
@@ -226,7 +230,7 @@ client_flush(struct varlink_client *client, struct sessd_varlink_server *server)
 	client->output_length = 0;
 	client->output_sent = 0;
 	if (client->closing) {
-		client_close(client);
+		client_close(client, server);
 	}
 	return 0;
 }
@@ -248,19 +252,19 @@ client_queue_error(struct varlink_client *client, struct sessd_varlink_server *s
 	}
 	error = sessd_varlink_error(code, detail);
 	if (error == NULL) {
-		client_close(client);
+		client_close(client, server);
 		return -ENOMEM;
 	}
 	needed = json_dumpb(error, NULL, 0, JSON_COMPACT);
 	if (needed == 0U || needed >= sizeof(client->output)) {
 		json_decref(error);
-		client_close(client);
+		client_close(client, server);
 		return needed == 0U ? -ENOMEM : -E2BIG;
 	}
 	dump = json_dumps(error, JSON_COMPACT);
 	json_decref(error);
 	if (dump == NULL) {
-		client_close(client);
+		client_close(client, server);
 		return -ENOMEM;
 	}
 	length = strlen(dump);
@@ -296,13 +300,13 @@ client_queue_response(struct varlink_client *client, struct sessd_varlink_server
 		envelope = json_object();
 		if (envelope == NULL) {
 			json_decref(response);
-			client_close(client);
+			client_close(client, server);
 			return -ENOMEM;
 		}
 		if (json_object_set(envelope, "parameters", response) != 0) {
 			json_decref(envelope);
 			json_decref(response);
-			client_close(client);
+			client_close(client, server);
 			return -ENOMEM;
 		}
 		json_decref(response);
@@ -310,7 +314,7 @@ client_queue_response(struct varlink_client *client, struct sessd_varlink_server
 	needed = json_dumpb(envelope, NULL, 0, JSON_COMPACT);
 	if (needed == 0U) {
 		json_decref(envelope);
-		client_close(client);
+		client_close(client, server);
 		return -ENOMEM;
 	}
 	if (needed >= sizeof(client->output)) {
@@ -321,7 +325,7 @@ client_queue_response(struct varlink_client *client, struct sessd_varlink_server
 	dump = json_dumps(envelope, JSON_COMPACT);
 	json_decref(envelope);
 	if (dump == NULL) {
-		client_close(client);
+		client_close(client, server);
 		return -ENOMEM;
 	}
 	length = strlen(dump);
@@ -441,7 +445,7 @@ client_read(struct varlink_client *client, struct sessd_varlink_server *server)
 			if (errno == EAGAIN || errno == EWOULDBLOCK) {
 				break;
 			}
-			client_close(client);
+			client_close(client, server);
 			return 0;
 		}
 		if (count == 0) {
@@ -459,7 +463,7 @@ client_read(struct varlink_client *client, struct sessd_varlink_server *server)
 				sessd_log_security(LOG_WARNING, "incomplete frame at EOF: uid=%u\n",
 				                   (unsigned int)client->uid);
 			}
-			client_close(client);
+			client_close(client, server);
 			return 0;
 		}
 		client->input_length += (size_t)count;
@@ -500,7 +504,7 @@ client_handle(struct varlink_client *client, struct sessd_varlink_server *server
 		}
 	}
 	if (hangup) {
-		client_close(client);
+		client_close(client, server);
 	}
 	return 0;
 }
@@ -774,7 +778,7 @@ sessd_varlink_server_destroy(struct sessd_varlink_server *server)
 		return;
 	}
 	for (index = 0; index < SESSD_MAX_CONNECTIONS; ++index) {
-		client_reset(&server->clients[index]);
+		client_reset(&server->clients[index], server);
 	}
 	if (server->listener_fd >= 0) {
 		(void)close(server->listener_fd);
@@ -924,6 +928,13 @@ sessd_varlink_server_accept_all(struct sessd_varlink_server *server)
 			(void)close(fd);
 			continue;
 		}
+		if (server->pid_monitor != NULL &&
+		    sessd_pid_monitor_register_pidfd(server->pid_monitor, peer_pidfd,
+		                                     credentials.pid) != 0) {
+			(void)close(peer_pidfd);
+			(void)close(fd);
+			continue;
+		}
 		slot->fd = fd;
 		slot->peer_pidfd = peer_pidfd;
 		slot->uid = credentials.uid;
@@ -1011,7 +1022,7 @@ sessd_varlink_server_expire_idle(struct sessd_varlink_server *server)
 		 * exactly at the idle limit is closed. See ADR-0002. */
 		if (client->fd >= 0 &&
 		    now - client->last_active_ms >= (int64_t)server->idle_timeout_ms) {
-			client_close(client);
+			client_close(client, server);
 		}
 	}
 }

@@ -64,7 +64,8 @@ SESSD_GID=$(id -g "$SESSD_USER")
 
 run_as_sessd() {
 	if command -v setpriv >/dev/null 2>&1; then
-		setpriv --reuid="$SESSD_UID" --regid="$SESSD_GID" --clear-groups "$@"
+		setpriv --reuid="$SESSD_UID" --regid="$SESSD_GID" --clear-groups \
+			--bounding-set=-all --no-new-privs "$@"
 	else
 		runuser -u "$SESSD_USER" -- "$@"
 	fi

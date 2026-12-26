@@ -1311,6 +1311,7 @@ pc_check_container_pid_zero(const char *cgroup_text, const char *mountinfo_text)
 	return 0;
 }
 
+#if defined(__GLIBC__)
 static int
 test_pid_provenance(void)
 {
@@ -1382,6 +1383,8 @@ test_pid_provenance(void)
 	}
 	return 0;
 }
+
+#endif
 
 /* T6 - replay budget and TRANSIENT_OTHER continuation.                       */
 
@@ -1817,10 +1820,8 @@ static const struct sessd_test_case cases[] = {
 	/* T4 */
 	RUN_TEST(test_spool_trust_adversarial),
 	RUN_TEST(test_state_sidecar_trust),
-/* T5 */
-#if defined(__GLIBC__)
+	/* T5 */
 	RUN_TEST(test_pid_provenance),
-#endif
 	/* T6 */
 	RUN_TEST(test_replay_budget),
 	RUN_TEST(test_clock_step_forward_keeps_event),

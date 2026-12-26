@@ -22,7 +22,7 @@ if ! systemctl cat sessd.service >/dev/null 2>&1; then
 fi
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-PAM_HARNESS=${1:-}
+PAM_HARNESS=${2:-}
 APPARMOR_TESTED=0
 SELINUX_TESTED=0
 TMP=$(mktemp -d /tmp/sessd-mac.XXXXXX)
