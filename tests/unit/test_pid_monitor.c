@@ -239,6 +239,12 @@ test_pidfd_reuses_no_caps(void)
 	ASSERT_EQ_INT(sessd_pid_monitor_unregister_pidfd(NULL, 42), -EINVAL);
 	ASSERT_EQ_INT(sessd_pid_monitor_unregister_pidfd(&fixture.monitor, -1), -EINVAL);
 	ASSERT_EQ_INT(sessd_pid_monitor_unregister_pidfd(&fixture.monitor, 42), -ENOENT);
+	/* A stale tail slot beyond count must never be matched. */
+	ASSERT_EQ_INT(sessd_pid_monitor_bind_session(&fixture.monitor, 42, "stale"), -ENOENT);
+	ASSERT_EQ_INT(sessd_pid_monitor_retain_pidfd(&fixture.monitor, 42, 2000), -ENOENT);
+	ASSERT_EQ_INT(sessd_pid_monitor_handle_pidfd_exit(&fixture.monitor, 42, &closed), -ENOENT);
+	ASSERT_EQ_INT(sessd_pid_monitor_unregister_pidfd(&fixture.monitor, 42), -ENOENT);
+	ASSERT_EQ_INT(sessd_pid_monitor_retire_due(&fixture.monitor, 2000), 0);
 	ASSERT_EQ_INT(sessd_pid_monitor_handle_pidfd_exit(&fixture.monitor, -1, &closed), -EINVAL);
 	ASSERT_EQ_INT(sessd_pid_monitor_handle_pidfd_exit(&fixture.monitor, 42, &closed), -ENOENT);
 
@@ -543,6 +549,99 @@ test_explicit_logout_unbinds_pidfd(void)
 	return 0;
 }
 
+static int
+test_retire_due_never_closes_out_of_range_slot(void)
+{
+	struct fixture fixture;
+	int64_t        deadline = 1000;
+	int64_t        now_ms = 1000;
+
+	ASSERT_EQ_INT(fixture_init(&fixture, 1000), 0);
+	/* Register and retain one pidfd, then drive retire_due across many
+	 * iterations. A stale or miscounted slot must never be closed or read
+	 * beyond the live table, no matter how many due slots exist. */
+	for (int round = 0; round < 16; ++round) {
+		int pidfd = (int)syscall(SYS_pidfd_open, getpid(), 0U);
+
+		ASSERT_TRUE(pidfd >= 0);
+		ASSERT_EQ_INT(sessd_pid_monitor_register_pidfd(&fixture.monitor, pidfd, getpid()),
+		              0);
+		ASSERT_EQ_INT(sessd_pid_monitor_retain_pidfd(&fixture.monitor, pidfd, deadline), 0);
+		deadline += 1000;
+	}
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_count(&fixture.monitor), 16U);
+	for (int round = 0; round < 32; ++round) {
+		int64_t expected = 16 - (round < 16 ? round + 1 : 16);
+
+		ASSERT_EQ_INT(sessd_pid_monitor_retire_due(&fixture.monitor, now_ms), 0);
+		ASSERT_EQ_INT(sessd_pid_monitor_pidfd_count(&fixture.monitor), (int)expected);
+		now_ms += 1000;
+	}
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_count(&fixture.monitor), 0U);
+
+	fixture_destroy(&fixture);
+	return 0;
+}
+
+/**
+ * test_recycled_pidfd_does_not_hit_stale_slot() - a compacted table must not
+ * leave stale descriptors beyond count that a recycled numeric fd can match.
+ * Otherwise find_pidfd_slot() returns an out-of-range index and
+ * retire_pidfd_slot() underflows count, making retire_due() close garbage fds.
+ */
+static int
+test_recycled_pidfd_does_not_hit_stale_slot(void)
+{
+	struct fixture fixture;
+	int            first;
+	int            second;
+	int            recycled;
+	int64_t        closed = 0;
+
+	ASSERT_EQ_INT(fixture_init(&fixture, 1000), 0);
+	first = (int)syscall(SYS_pidfd_open, getpid(), 0U);
+	ASSERT_TRUE(first >= 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_register_pidfd(&fixture.monitor, first, getpid()), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_retain_pidfd(&fixture.monitor, first, 2000), 0);
+	second = (int)syscall(SYS_pidfd_open, getpid(), 0U);
+	ASSERT_TRUE(second >= 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_register_pidfd(&fixture.monitor, second, getpid()), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_retain_pidfd(&fixture.monitor, second, 2000), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_count(&fixture.monitor), 2U);
+
+	/* Fill the remaining slots so 64 live descriptors are present. */
+	for (size_t index = 2; index < SESSD_MAX_PIDFDS; ++index) {
+		int fd = (int)syscall(SYS_pidfd_open, getpid(), 0U);
+
+		ASSERT_TRUE(fd >= 0);
+		ASSERT_EQ_INT(sessd_pid_monitor_register_pidfd(&fixture.monitor, fd, getpid()), 0);
+	}
+	/* Retire the first slot: the tail shifts down and index 63 must no longer
+	 * hold a stale numeric descriptor. */
+	ASSERT_EQ_INT(sessd_pid_monitor_retire_due(&fixture.monitor, 2000), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_count(&fixture.monitor), SESSD_MAX_PIDFDS - 2U);
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_at(&fixture.monitor, SESSD_MAX_PIDFDS - 1U), -1);
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_at(&fixture.monitor, SESSD_MAX_PIDFDS - 2U), -1);
+
+	/* Reopen a pidfd; the kernel may recycle the numeric value of `first`.
+	 * A stale slot beyond count would be found by an unscoped lookup. */
+	recycled = (int)syscall(SYS_pidfd_open, getpid(), 0U);
+	ASSERT_TRUE(recycled >= 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_register_pidfd(&fixture.monitor, recycled, getpid()), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_count(&fixture.monitor), SESSD_MAX_PIDFDS - 1U);
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_at(&fixture.monitor, SESSD_MAX_PIDFDS - 1U), -1);
+	ASSERT_EQ_INT(sessd_pid_monitor_bind_session(&fixture.monitor, recycled, "recycled"), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_handle_pidfd_exit(&fixture.monitor, recycled, &closed), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_count(&fixture.monitor), SESSD_MAX_PIDFDS - 2U);
+
+	/* A full sweep of retire_due must stay bounded and never read past count. */
+	ASSERT_EQ_INT(sessd_pid_monitor_retire_due(&fixture.monitor, 2000), 0);
+	ASSERT_TRUE(sessd_pid_monitor_pidfd_count(&fixture.monitor) <= SESSD_MAX_PIDFDS);
+
+	fixture_destroy(&fixture);
+	return 0;
+}
+
 static const struct sessd_test_case cases[] = {
 	RUN_TEST(test_pidfd_exit_closes_session),
 	RUN_TEST(test_pidfd_reuses_no_caps),
@@ -552,6 +651,8 @@ static const struct sessd_test_case cases[] = {
 	RUN_TEST(test_guards),
 	RUN_TEST(test_retained_pidfd_bounded_capacity),
 	RUN_TEST(test_explicit_logout_unbinds_pidfd),
+	RUN_TEST(test_retire_due_never_closes_out_of_range_slot),
+	RUN_TEST(test_recycled_pidfd_does_not_hit_stale_slot),
 };
 
 TEST_MAIN(cases)

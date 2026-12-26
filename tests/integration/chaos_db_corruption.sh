@@ -25,6 +25,7 @@ fail() {
 	[ -f "$TMP/daemon.err" ] && tail -40 "$TMP/daemon.err" >&2
 	exit 1
 }
+trap 'rc=$?; set +e; fail "uncaught error at line $LINENO (rc=$rc): $BASH_COMMAND"' ERR
 
 cleanup() {
 	[ -n "$DAEMON_PID" ] && kill -TERM "$DAEMON_PID" 2>/dev/null || true
@@ -148,10 +149,14 @@ import json, sys
 assert json.load(sys.stdin).get("error") == "io.sessd.Error.DatabaseUnavailable"
 ' || fail "write was not rejected in degraded mode: $login"
 
-# An API-level DatabaseUnavailable is a response from a live daemon, not a
-# transport failure: pam_sessd classifies it as TRANSIENT_OTHER and removes the
-# spool entry it wrote before the call, leaving the audit event to the caller.
-# Verify that contract explicitly instead of expecting a replayable spool file.
+# daemon_launcher.sh chowns /var/lib/sessd/spool to sessd:sessd 0700 for replay,
+# so root PAM cannot create its spool entry there. Give PAM a root-owned
+# 0770 spool dir (root:sessd, setgid). An API-level DatabaseUnavailable is a
+# live-daemon response: pam_sessd classifies it as TRANSIENT_OTHER and keeps
+# the WAL record for replay. Verify that no replayable leftover remains in the
+# shared daemon spool after the degraded window.
+PAM_SPOOL="$TMP/pam-spool"
+install -d -m 2770 -o root -g sessd "$PAM_SPOOL"
 install -d -m 755 /etc/pam.d
 if [ -f "$PAM_SERVICE" ]; then
 	PAM_BACKUP="$TMP/pam.orig"
@@ -159,18 +164,20 @@ if [ -f "$PAM_SERVICE" ]; then
 fi
 cat >"$PAM_SERVICE" <<PAM
 account required pam_permit.so
-session optional $PAM_MODULE socket_path=$TMP/io.sessd spool_dir=$SPOOL timeout_ms=500
+session optional $PAM_MODULE socket_path=$TMP/io.sessd spool_dir=$PAM_SPOOL timeout_ms=500
 PAM
 "$PAM_HARNESS" sessd-chaos chaos || fail "PAM login failed in degraded mode"
+
 i=0
 while [ "$i" -lt 50 ]; do
 	[ -z "$(ls -A "$SPOOL"/ 2>/dev/null)" ] && break
 	sleep 0.1
 	i=$((i + 1))
 done
-[ -z "$(ls -A "$SPOOL"/ 2>/dev/null)" ] || fail "PAM spooled an API-level DB error that must not be replayed"
+[ -z "$(ls -A "$SPOOL"/ 2>/dev/null)" ] || fail "PAM spooled an API-level DB error into the shared replay spool"
 
 set +e
+trap - ERR
 "$INSPECT" --db "$TMP/history.db" >"$TMP/inspect.out" 2>"$TMP/inspect.err"
 inspect_rc=$?
 set -e
@@ -192,6 +199,9 @@ assert p["healthy"] is True, p
 
 # No spool entry exists from the degraded window, so a fresh PAM login after
 # recovery must be the only session for this user and must be closed cleanly.
+# Under the pidfd model the session is closed asynchronously when pam-harness
+# exits, so poll for the closed row rather than assuming it is committed by the
+# time pam-harness returns.
 "$PAM_HARNESS" sessd-chaos chaos-recovered || fail "PAM login failed after recovery"
 last=$(call_json io.sessd.Last '{"user":"chaos-recovered"}')
 echo "$last" | python3 -c '

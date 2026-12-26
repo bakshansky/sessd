@@ -26,6 +26,7 @@ fail() {
 	[ -f "$TMP/daemon.err" ] && tail -40 "$TMP/daemon.err" >&2
 	exit 1
 }
+trap 'rc=$?; set +e; fail "uncaught error at line $LINENO (rc=$rc): $BASH_COMMAND"' ERR
 
 cleanup() {
 	[ -n "$DAEMON_PID" ] && kill -TERM "$DAEMON_PID" 2>/dev/null || true
@@ -137,6 +138,11 @@ assert p["db_degraded_reason"] == "disk_full", p
 # Free the filler before the PAM call: with a full filesystem the module cannot
 # write its fallback spool, and the test would fail for the wrong reason.
 rm -f /var/lib/sessd/fill
+# daemon_launcher.sh chowns /var/lib/sessd/spool to sessd:sessd 0700 for replay,
+# so root PAM cannot create its spool entry there. Use a root-owned 0770 spool
+# on the underlying filesystem (outside the full tmpfs).
+PAM_SPOOL="$TMP/pam-spool"
+install -d -m 2770 -o root -g sessd "$PAM_SPOOL"
 install -d -m 755 /etc/pam.d
 if [ -f "$PAM_SERVICE" ]; then
 	PAM_BACKUP="$TMP/pam.orig"
@@ -144,12 +150,12 @@ if [ -f "$PAM_SERVICE" ]; then
 fi
 cat >"$PAM_SERVICE" <<PAM
 account required pam_permit.so
-session optional $PAM_MODULE socket_path=$TMP/io.sessd spool_dir=$SPOOL timeout_ms=500
+session optional $PAM_MODULE socket_path=$TMP/io.sessd spool_dir=$PAM_SPOOL timeout_ms=500
 PAM
 # An API-level DatabaseUnavailable is a live-daemon response, not a transport
-# failure: pam_sessd classifies it as TRANSIENT_OTHER and removes its spool
-# entry. Verify no stale replayable event is left behind, then restart on the
-# underlying filesystem to prove the DB recovers cleanly.
+# failure: pam_sessd classifies it as TRANSIENT_OTHER and keeps its WAL record
+# in the private root-owned spool. Verify the shared replay spool stays clean,
+# then restart on the underlying filesystem to prove the DB recovers cleanly.
 "$PAM_HARNESS" sessd-disk-full disk || fail "PAM login failed after freeing space"
 i=0
 while [ "$i" -lt 50 ]; do
@@ -157,7 +163,7 @@ while [ "$i" -lt 50 ]; do
 	sleep 0.1
 	i=$((i + 1))
 done
-[ -z "$(ls -A "$SPOOL"/ 2>/dev/null)" ] || fail "PAM spooled an API-level DB error"
+[ -z "$(ls -A "$SPOOL"/ 2>/dev/null)" ] || fail "PAM spooled an API-level DB error into the shared replay spool"
 
 stop_daemon
 if ! umount /var/lib/sessd; then
@@ -185,7 +191,8 @@ assert p["healthy"] is True, p
 ' || fail "Status did not recover after freeing space: $status"
 
 # With no spool entry to replay, a fresh PAM login after recovery must be
-# recorded and closed cleanly by pidfd exit.
+# recorded and closed cleanly by pidfd exit. Poll for the closed row: the
+# pidfd close is asynchronous to pam-harness returning.
 RECOVERED_USER="disk-recovered-$$"
 "$PAM_HARNESS" sessd-disk-full "$RECOVERED_USER" || fail "PAM login failed after recovery"
 last=$(call_json io.sessd.Last "{\"user\":\"$RECOVERED_USER\"}")

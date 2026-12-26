@@ -653,6 +653,10 @@ pc_write_raw_file(const char *directory, const char *name, const char *content)
 	return written == (ssize_t)length ? 0 : -EIO;
 }
 
+/* glibc-only: used by the T5 PID provenance tests, which are gated on
+ * __GLIBC__ because the open() wrapper redirection they rely on has no musl
+ * equivalent. */
+#if defined(__GLIBC__)
 static json_t *
 pc_load_single_spool_json(const char *directory)
 {
@@ -677,6 +681,7 @@ pc_load_single_spool_json(const char *directory)
 	(void)closedir(dir);
 	return object;
 }
+#endif
 
 static int
 pc_write_raw_event(const char *directory, const char *event_id, const char *kind)
@@ -1251,6 +1256,7 @@ test_state_sidecar_trust(void)
 
 /* T5 - PID provenance.                                                       */
 
+#if defined(__GLIBC__)
 static int
 pc_open_event_json(const char *directory, json_t **out)
 {
@@ -1262,7 +1268,6 @@ pc_open_event_json(const char *directory, json_t **out)
 /* A container identity must never put a container-local PID on the wire: the
  * spool v1 format carries no pid at all, and the daemon takes the host PID from
  * SO_PEERPIDFD on the live call. */
-#if defined(__GLIBC__)
 static int
 pc_check_container_pid_zero(const char *cgroup_text, const char *mountinfo_text)
 {

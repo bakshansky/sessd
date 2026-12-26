@@ -28,10 +28,13 @@
 // NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 
 /* Simulate an unprivileged service account with zero capability sets. */
+#if defined(__GLIBC__)
 int __real_open64(const char *path, int flags, ...);
+#endif
 int __real_getresuid(uid_t *ruid, uid_t *euid, uid_t *suid);
 int __real_getresgid(gid_t *rgid, gid_t *egid, gid_t *sgid);
 
+#if defined(__GLIBC__)
 int
 __wrap_open64(const char *path, int flags, ...)
 {
@@ -49,6 +52,7 @@ __wrap_open64(const char *path, int flags, ...)
 	}
 	return __real_open64(path, flags, 0);
 }
+#endif
 
 ssize_t
 __wrap_read(int fd, void *buffer, size_t count)

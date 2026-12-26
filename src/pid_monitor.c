@@ -71,7 +71,7 @@ saturating_add_ms(int64_t base, int64_t delta)
 static size_t
 find_pidfd_slot(const struct sessd_pid_monitor *monitor, int pidfd)
 {
-	for (size_t index = 0; index < SESSD_MAX_PIDFDS; ++index) {
+	for (size_t index = 0; index < monitor->count; ++index) {
 		if (monitor->pidfds[index].pidfd == pidfd) {
 			return index;
 		}
@@ -82,16 +82,20 @@ find_pidfd_slot(const struct sessd_pid_monitor *monitor, int pidfd)
 static void
 retire_pidfd_slot(struct sessd_pid_monitor *monitor, size_t index)
 {
+	if (index >= monitor->count) {
+		return;
+	}
 	(void)close(monitor->pidfds[index].pidfd);
-	monitor->pidfds[index] = (struct sessd_pidfd_slot){
-		.pidfd = -1,
-	};
 	/* Compact the table so the poll region has no holes and every registered
-	 * pidfd remains addressable by index < count(). */
+	 * pidfd remains addressable by index < count(). Clear the vacated tail so
+	 * a recycled numeric descriptor can never match a stale slot. */
 	for (size_t next = index + 1U; next < monitor->count; ++next) {
 		monitor->pidfds[next - 1U] = monitor->pidfds[next];
 	}
 	monitor->count -= 1U;
+	monitor->pidfds[monitor->count] = (struct sessd_pidfd_slot){
+		.pidfd = -1,
+	};
 }
 
 int

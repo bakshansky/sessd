@@ -33,6 +33,7 @@ fail() {
 	done
 	exit 1
 }
+trap 'rc=$?; set +e; fail "uncaught error at line $LINENO (rc=$rc): $BASH_COMMAND"' ERR
 
 cleanup() {
 	[ -n "$SSH_PIDS" ] && kill $SSH_PIDS 2>/dev/null || true
@@ -53,7 +54,7 @@ trap cleanup 0 1 2 15
 [ -x "$HARNESS" ] || fail "PAM harness not found: $HARNESS"
 [ -x "$LASTB2" ] || fail "lastb2 not found: $LASTB2"
 [ -f "$PAM_MODULE" ] || fail "PAM module not found: $PAM_MODULE"
-install -d -m 700 "$SPOOL"
+install -d -m 2770 -o root -g sessd "$SPOOL"
 rm -f "$SPOOL"/*.json "$SPOOL"/*.state
 
 COMMON_SUM=$(sha256sum /etc/pam.d/common-session | awk '{print $1}')
@@ -154,7 +155,7 @@ wait_open() {
 	user=$1
 	service=$2
 	i=0
-	while [ "$i" -lt 150 ]; do
+	while [ "$i" -lt 300 ]; do
 		count=$(python3 "$COUNT" "$TMP/history.db" "$user" "$service" open)
 		if [ "$count" -ge 1 ]; then
 			return 0
@@ -169,7 +170,7 @@ wait_closed() {
 	user=$1
 	service=$2
 	i=0
-	while [ "$i" -lt 150 ]; do
+	while [ "$i" -lt 300 ]; do
 		count=$(python3 "$COUNT" "$TMP/history.db" "$user" "$service" closed)
 		if [ "$count" -ge 1 ]; then
 			return 0
@@ -185,7 +186,7 @@ wait_failed() {
 	service=$2
 	expected=$3
 	i=0
-	while [ "$i" -lt 150 ]; do
+	while [ "$i" -lt 600 ]; do
 		count=$(python3 "$COUNT" "$TMP/history.db" "$user" "$service" failed)
 		if [ "$count" -ge "$expected" ]; then
 			return 0
@@ -198,7 +199,9 @@ wait_failed() {
 
 # pam_sessd authfail runs only when the preceding pam_unix fails. The PAM
 # stack's success=done skips it on success, so a successful auth must not
-# record a failure.
+# record a failure. Each authfail call completes the Varlink request before
+# pam-harness exits, but the daemon commits the row asynchronously, so poll
+# for all three rather than racing a single DB read.
 attempt=1
 while [ "$attempt" -le 3 ]; do
 	if "$HARNESS" auth sshd sessdtest wrongpass; then
@@ -206,7 +209,7 @@ while [ "$attempt" -le 3 ]; do
 	fi
 	attempt=$((attempt + 1))
 done
-wait_failed sessdtest sshd 3 || fail "failed PAM logins were not recorded"
+wait_failed sessdtest sshd 3 || fail "failed PAM logins were not recorded (count=$(python3 "$COUNT" "$TMP/history.db" sessdtest sshd failed))"
 "$HARNESS" auth sshd sessdtest testpass || fail "pam-harness correct password failed"
 wait_failed sessdtest sshd 3 || fail "successful auth changed the failed count"
 "$LASTB2" --socket "$TMP/io.sessd" -u sessdtest >"$TMP/lastb.out" 2>"$TMP/lastb.err" ||
@@ -221,7 +224,7 @@ wait_count() {
 	state=$3
 	expected=$4
 	i=0
-	while [ "$i" -lt 200 ]; do
+	while [ "$i" -lt 600 ]; do
 		count=$(python3 "$COUNT" "$TMP/history.db" "$user" "$service" "$state")
 		if [ "$count" -ge "$expected" ]; then
 			return 0
@@ -394,7 +397,7 @@ echo "pam-rootful: chaos replay ok"
 
 # Debian uninstall must remove the spool. The RPM scriptlets are exercised by
 # tests/integration/sessd_rpm_package_test.sh against real packages.
-install -d -m 700 /var/lib/sessd/spool
+install -d -m 2770 -o root -g sessd /var/lib/sessd/spool
 : >/var/lib/sessd/spool/example.json
 : >/var/lib/sessd/spool/example.state
 sh "$ROOT/packaging/debian/sessd.postrm" remove

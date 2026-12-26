@@ -25,6 +25,7 @@ fail() {
 	[ -f "$TMP/daemon.err" ] && tail -40 "$TMP/daemon.err" >&2
 	exit 1
 }
+trap 'rc=$?; set +e; fail "uncaught error at line $LINENO (rc=$rc): $BASH_COMMAND"' ERR
 cleanup() {
 	if [ -n "$IDLE_SESSION" ]; then
 		busctl call org.freedesktop.login1 \
@@ -33,6 +34,9 @@ cleanup() {
 	fi
 	if [ -n "$IDLE_UNIT" ]; then
 		systemctl stop "$IDLE_UNIT" >/dev/null 2>&1 || true
+	fi
+	if [ -f "$TMP/su.pam.orig" ]; then
+		cp "$TMP/su.pam.orig" /etc/pam.d/su
 	fi
 	[ -n "$DAEMON_PID" ] && kill "$DAEMON_PID" 2>/dev/null || true
 	rm -rf "$TMP" 2>/dev/null || true
@@ -54,7 +58,7 @@ case "$systemd_state" in
 esac
 [ -x "$SESSD" ] || fail "daemon not found: $SESSD"
 [ -f "$PAM_MODULE" ] || fail "PAM module not found: $PAM_MODULE"
-install -d -m 700 "$SPOOL"
+install -d -m 2770 -o root -g sessd "$SPOOL"
 rm -f "$SPOOL"/*.json "$SPOOL"/*.state
 systemctl start dbus.service
 [ -S /run/dbus/system_bus_socket ] || fail "dbus system bus socket missing"
@@ -129,13 +133,16 @@ PY
 	echo "live-state-systemd: who2 login time ok"
 fi
 wait "$SU_PID" || fail "su failed"
+# Under the pidfd model the PAM helper exits after pam_open_session and the
+# daemon observes the peer exit asynchronously; poll Who for the closed state.
 i=0
-while [ "$i" -lt 100 ]; do
-	[ "$(who_count)" -eq 0 ] && break
+while [ "$i" -lt 300 ]; do
+	who_count=$(who_count)
+	[ "$who_count" -eq 0 ] && break
 	sleep 0.1
 	i=$((i + 1))
 done
-[ "$(who_count)" -eq 0 ] || fail "su session did not close"
+[ "$who_count" -eq 0 ] || fail "su session did not close"
 cp "$TMP/su.pam.orig" /etc/pam.d/su
 
 # Coverage of the idle-true branch. logind only accepts SetIdleHint on a

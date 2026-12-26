@@ -1,6 +1,15 @@
 # SPDX-FileCopyrightText: 2026 Roman Bakshansky
 # SPDX-License-Identifier: MIT OR Apache-2.0
 
+# glibc exposes open64() and __open64_2(); musl defines only open(). The
+# --wrap=... linker flags must match symbols that actually exist in libc,
+# otherwise ld fails with "undefined reference to open64" under musl.
+glibc_open64 = cc.links('#define _GNU_SOURCE\n#include <fcntl.h>\nint main(void) { return open64("", O_RDONLY); }')
+glibc_open64_wraps = []
+if glibc_open64
+	glibc_open64_wraps = ['-Wl,--wrap=open64', '-Wl,--wrap=__open64_2']
+endif
+
 test_log = executable(
 	'test-log',
 	'test_log.c',
@@ -72,7 +81,7 @@ test_main_lifecycle = executable(
 		'-Wl,--wrap=sessd_varlink_server_drain',
 		'-Wl,--wrap=sessd_varlink_server_destroy',
 		'-Wl,--wrap=daemon_run',
-	],
+	] + glibc_open64_wraps,
 )
 
 # TSan cannot follow daemon_detach's double-fork/setsid reliably. The
@@ -91,12 +100,10 @@ if not get_option('b_sanitize').contains('thread')
 			'-Wl,--wrap=dup2',
 			'-Wl,--wrap=write',
 			'-Wl,--wrap=open',
-			'-Wl,--wrap=open64',
 			'-Wl,--wrap=__open_2',
-			'-Wl,--wrap=__open64_2',
 			'-Wl,--wrap=poll',
 			'-Wl,--wrap=__poll_chk',
-		],
+		] + glibc_open64_wraps,
 	)
 
 endif
@@ -277,15 +284,13 @@ test_toctou_paths = executable(
 	dependencies: sessd_daemon_deps,
 	link_args: [
 		'-Wl,--wrap=open',
-		'-Wl,--wrap=open64',
 		'-Wl,--wrap=__open_2',
-		'-Wl,--wrap=__open64_2',
 		'-Wl,--wrap=lstat',
 		'-Wl,--wrap=lstat64',
 		'-Wl,--wrap=chmod',
 		'-Wl,--wrap=bind',
 		'-Wl,--wrap=link',
-	],
+	] + glibc_open64_wraps,
 )
 tsan_toctou_env = get_option('b_sanitize').contains('thread') ? {
 	'SESSD_TEST_SANITIZER_NO_TOCTOU': '1',
@@ -361,7 +366,6 @@ test_cleanup_property = executable(
 		'-Wl,--wrap=realloc',
 		'-Wl,--wrap=free',
 		'-Wl,--wrap=open',
-		'-Wl,--wrap=open64',
 		'-Wl,--wrap=close',
 		'-Wl,--wrap=fopen',
 		'-Wl,--wrap=fopen64',
@@ -376,7 +380,7 @@ test_cleanup_property = executable(
 		'-Wl,--wrap=json_pack',
 		'-Wl,--wrap=json_loads',
 		'-Wl,--wrap=json_delete',
-	],
+	] + glibc_open64_wraps,
 )
 test('cleanup-property', test_cleanup_property, suite: 'unit')
 
@@ -471,15 +475,13 @@ if pam_usable
 		link_args: [
 			'-Wl,--wrap=fsync',
 			'-Wl,--wrap=open',
-			'-Wl,--wrap=open64',
 			'-Wl,--wrap=__open_2',
-			'-Wl,--wrap=__open64_2',
 			'-Wl,--wrap=link',
 			'-Wl,--wrap=pam_syslog',
 			'-Wl,--wrap=sessd_spool_remove',
 			'-Wl,--wrap=json_object',
 			'-Wl,--wrap=json_string',
-		],
+		] + glibc_open64_wraps,
 	)
 	test('pam-contract-property', test_pam_contract_property, suite: 'unit')
 endif
