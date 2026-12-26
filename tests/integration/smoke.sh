@@ -34,7 +34,7 @@ printf '[general]\ndb_path = %s\nsocket_path = %s\n' \
 	"$TMPDIR/history.db" "$TMPDIR/io.sessd" >"$CONFIG"
 
 wait_ready() {
-	ready_byte=$(timeout 10 dd bs=1 count=1 <&3 2>/dev/null || true)
+	ready_byte=$(/usr/bin/timeout 10 dd bs=1 count=1 <&3 2>/dev/null || true)
 	[ "$ready_byte" = "R" ] || fail "sessd did not signal readiness"
 }
 

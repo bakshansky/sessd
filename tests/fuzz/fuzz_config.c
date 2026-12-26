@@ -39,6 +39,6 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		(void)sessd_config_error_string(config.error_code);
 	}
 
-	(void)close(fd);
+	(void)fuzz_memfd_close(fd, path);
 	return 0;
 }

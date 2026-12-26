@@ -10,7 +10,7 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 BUILD=${1:-"$ROOT/build-pam"}
-SESSD="$BUILD/sessd-test"
+SESSD="$BUILD/sessd"
 HARNESS="$BUILD/tests/integration/pam-harness"
 LATENCY="$BUILD/tests/integration/pam-latency"
 PAM_MODULE="$BUILD/src/pam/pam_sessd.so"

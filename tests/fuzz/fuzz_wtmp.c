@@ -57,6 +57,6 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		sessd_wtmp_failures_free(failures);
 	}
 
-	(void)close(fd);
+	fuzz_memfd_close(fd, path);
 	return 0;
 }

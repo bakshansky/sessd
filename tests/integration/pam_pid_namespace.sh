@@ -12,7 +12,7 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 BUILD=${1:-"$ROOT/build"}
-SESSD="$BUILD/sessd-test"
+SESSD="$BUILD/sessd"
 PAM_MODULE="$BUILD/src/pam/pam_sessd.so"
 HARNESS="$BUILD/tests/integration/pam-harness"
 DBPID="$ROOT/tests/integration/db_session_by_pid.py"

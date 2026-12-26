@@ -23,6 +23,13 @@
 #include "sessd/log.h"
 #include "varlink_dispatch.h"
 
+/* Linux >= 6.5 defines SO_PEERPIDFD as 77 in asm-generic/socket.h; older libc
+ * headers (glibc 2.35 on Ubuntu 22.04, musl 1.2) do not expose it. Keep the
+ * numeric value in sync with the kernel UAPI constant. */
+#ifndef SO_PEERPIDFD
+#	define SO_PEERPIDFD 77
+#endif
+
 /* Keep a plain copy of the cap because stringifying SESSD_MAX_MESSAGE_SIZE
  * would carry its "U" suffix into the error detail shown to clients. The
  * static assertion is what stops the two values from drift apart silently,

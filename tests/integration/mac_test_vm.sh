@@ -132,7 +132,7 @@ startup_denials=$(denial_count)
 before_denials=$(denial_count)
 
 set +e
-PAM_CONFDIR="$TMP/pam" timeout 8 "$PAM_HARNESS" hold sessd-mac-test root \
+PAM_CONFDIR="$TMP/pam" /usr/bin/timeout 8 "$PAM_HARNESS" hold sessd-mac-test root \
 	>"$TMP/pam.out" 2>"$TMP/pam.err"
 pam_status=$?
 set -e

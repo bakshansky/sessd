@@ -173,7 +173,7 @@ check_fixed_contract(void)
 
 	/* A valid ID must survive a garbage tail. */
 	parse_cgroup_fmt("0::/lxc.payload.foo/lxc/garbage\n", a, b, out, sizeof(out));
-	FUZZ_CHECK(strcmp(out, "garbage") == 0);
+	FUZZ_CHECK(strcmp(out, "foo") == 0);
 
 	/* Boundary shapes. */
 	parse_cgroup_fmt("0::/docker-not-hex\n", a, b, out, sizeof(out));
@@ -290,9 +290,7 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		free(text);
 	}
 
-	if (mountinfo_fd >= 0) {
-		(void)close(mountinfo_fd);
-	}
-	(void)close(cgroup_fd);
+	fuzz_memfd_close(mountinfo_fd, mountinfo_path);
+	fuzz_memfd_close(cgroup_fd, cgroup_path);
 	return 0;
 }

@@ -12,9 +12,13 @@
 #include <string.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "sessd/cli.h"
+
+/* Deadline for the foreground zero-capability daemon startup probe. */
+#define TEST_ZERO_CAP_TIMEOUT_SEC 2
 
 static const char *g_sessd_path = NULL;
 
@@ -186,13 +190,34 @@ out:
 }
 
 /**
- * run_argv() - fork/exec an arbitrary argv vector and capture both streams.
- *
- * Used for privilege-gate tests that wrap the daemon in capsh/setpriv, or
- * that need an argv vector longer than run_sessd() supports.
+ * deadline_reached() - true once the monotonic clock passes deadline.
  */
 static int
-run_argv(char *const argv[], char *out, size_t out_size, char *err, size_t err_size, int *status)
+deadline_reached(const struct timespec *deadline)
+{
+	struct timespec now;
+
+	if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+		return 1;
+	}
+	return now.tv_sec > deadline->tv_sec ||
+	       (now.tv_sec == deadline->tv_sec && now.tv_nsec >= deadline->tv_nsec);
+}
+
+/**
+ * run_argv_timed() - fork/exec an argv vector, capture streams and bound the wait.
+ *
+ * Unlike run_sessd(), the parent stops waiting once deadline passes and sends
+ * SIGTERM to the child. This avoids spawning an external timeout(1) helper,
+ * which leaks memory under Valgrind --trace-children=yes on some runners.
+ * Note: the child inherits the SIGTERM disposition of the test process.
+ *
+ * Return: 0 on success, negative errno on failure; status is set when the
+ * child was reaped, and child_exited is true only when the child was reaped.
+ */
+static int
+run_argv_timed(char *const argv[], char *out, size_t out_size, char *err, size_t err_size,
+               int *status, const struct timespec *deadline, int *child_exited)
 {
 	int   out_pipe[2];
 	int   err_pipe[2];
@@ -205,6 +230,7 @@ run_argv(char *const argv[], char *out, size_t out_size, char *err, size_t err_s
 	if (err_size > 0U) {
 		err[0] = '\0';
 	}
+	*child_exited = 0;
 	if (argv[0] == NULL || out_size == 0U || err_size == 0U) {
 		return -EINVAL;
 	}
@@ -239,15 +265,64 @@ run_argv(char *const argv[], char *out, size_t out_size, char *err, size_t err_s
 	}
 	close_test_fd(out_pipe[1]);
 	close_test_fd(err_pipe[1]);
-	rc = read_all(out_pipe[0], out, out_size);
+	for (;;) {
+		pid_t waited = waitpid(pid, status, WNOHANG);
+
+		if (waited == pid) {
+			*child_exited = 1;
+			break;
+		}
+		if (waited < 0) {
+			if (errno == EINTR) {
+				continue;
+			}
+			rc = -errno;
+			break;
+		}
+		if (deadline_reached(deadline)) {
+			/* Stop the child, wait briefly for a graceful exit, then
+			 * force it down so a stuck daemon cannot hang the test. */
+			struct timespec pause = { 0, 10L * 1000L * 1000L };
+
+			(void)kill(pid, SIGTERM);
+			(void)nanosleep(&pause, NULL);
+			waited = waitpid(pid, status, WNOHANG);
+			if (waited == pid) {
+				*child_exited = 1;
+				break;
+			}
+			/* capsh forwards SIGTERM to the daemon and may reparent
+			 * it, so a second SIGTERM keeps the graceful-stop path
+			 * dominant before escalating to SIGKILL. */
+			(void)kill(pid, SIGTERM);
+			(void)nanosleep(&pause, NULL);
+			waited = waitpid(pid, status, WNOHANG);
+			if (waited == pid) {
+				*child_exited = 1;
+				break;
+			}
+			if (kill(pid, SIGKILL) == 0 || errno == ESRCH) {
+				(void)wait_for_child(pid, status);
+				*child_exited = 1;
+			} else {
+				rc = -errno;
+			}
+			break;
+		}
+		{
+			struct timespec pause = { 0, 10L * 1000L * 1000L };
+
+			(void)nanosleep(&pause, NULL);
+		}
+	}
+	if (rc == 0) {
+		rc = read_all(out_pipe[0], out, out_size);
+	}
+	close_test_fd(out_pipe[0]);
 	if (rc == 0) {
 		rc = read_all(err_pipe[0], err, err_size);
 	}
-	close_test_fd(out_pipe[0]);
 	close_test_fd(err_pipe[0]);
-	if (rc == 0 && wait_for_child(pid, status) != pid) {
-		rc = -EIO;
-	}
 	return rc;
 }
 
@@ -295,24 +370,25 @@ write_test_config(char *path, size_t size, const char *directory)
 static int
 test_zero_cap_daemon_starts(void)
 {
-	char  directory[] = "/tmp/sessd-main-zero-cap-XXXXXX";
-	char  config[SESSD_MAX_PATH_LEN];
-	char  err[2048];
-	char  out[256];
-	char  command[SESSD_MAX_PATH_LEN * 2U];
-	char  arg0[] = "capsh";
-	char  arg1[] = "--caps=";
-	char  arg2[] = "--no-new-privs";
-	char  arg3[] = "--";
-	char  arg4[] = "-c";
-	char  fg[] = "--foreground";
-	char  cfg_flag[] = "--config";
-	char  sp[] = "setpriv";
-	char  nnp[] = "--no-new-privs";
-	char *resolved;
-	int   written;
-	int   status = 0;
-	int   rc;
+	char            directory[] = "/tmp/sessd-main-zero-cap-XXXXXX";
+	char            config[SESSD_MAX_PATH_LEN];
+	char            err[2048];
+	char            out[256];
+	struct timespec deadline;
+	char            arg0[] = "capsh";
+	char            arg1[] = "--caps=";
+	char            arg2[] = "--no-new-privs";
+	char            arg3[] = "--";
+	char            arg4[] = "-c";
+	char            fg[] = "--foreground";
+	char            cfg_flag[] = "--config";
+	char            sp[] = "setpriv";
+	char            nnp[] = "--no-new-privs";
+	char           *resolved;
+	int             written;
+	int             status = 0;
+	int             reaped = 0;
+	int             rc;
 
 	if (mkdtemp(directory) == NULL) {
 		return -errno;
@@ -321,17 +397,19 @@ test_zero_cap_daemon_starts(void)
 
 	resolved = realpath(g_sessd_path, NULL);
 	ASSERT_TRUE(resolved != NULL);
-	written = snprintf(command, sizeof(command), "exec '%s' %s %s '%s'", resolved, fg, cfg_flag,
-	                   config);
-	ASSERT_TRUE(written > 0 && (size_t)written < sizeof(command));
 	/* Start the daemon with empty inheritable/permitted/effective/ambient
 	 * capability sets and NoNewPrivs=1. The foreground daemon holds the
-	 * socket until SIGTERM, so cap the wait with timeout(1). */
+	 * socket until SIGTERM, so cap the wait from inside this process. */
+	if (clock_gettime(CLOCK_MONOTONIC, &deadline) != 0) {
+		return -errno;
+	}
+	deadline.tv_sec += TEST_ZERO_CAP_TIMEOUT_SEC;
 	if (access("/usr/sbin/capsh", X_OK) == 0 || access("/usr/bin/capsh", X_OK) == 0) {
 		char  wrapper[SESSD_MAX_PATH_LEN * 3U];
 		char *wargv[7];
 
-		written = snprintf(wrapper, sizeof(wrapper), "timeout 2 %s", command);
+		written = snprintf(wrapper, sizeof(wrapper), "exec '%s' %s %s '%s'", resolved, fg,
+		                   cfg_flag, config);
 		ASSERT_TRUE(written > 0 && (size_t)written < sizeof(wrapper));
 		wargv[0] = arg0;
 		wargv[1] = arg1;
@@ -340,27 +418,26 @@ test_zero_cap_daemon_starts(void)
 		wargv[4] = arg4;
 		wargv[5] = wrapper;
 		wargv[6] = NULL;
-		rc = run_argv(wargv, out, sizeof(out), err, sizeof(err), &status);
+		rc = run_argv_timed(wargv, out, sizeof(out), err, sizeof(err), &status, &deadline,
+		                    &reaped);
 	} else {
-		char  to[] = "timeout";
-		char  secs[] = "2";
-		char *argv[9];
+		char *argv[8];
 
-		argv[0] = to;
-		argv[1] = secs;
-		argv[2] = sp;
-		argv[3] = nnp;
-		argv[4] = resolved;
-		argv[5] = fg;
-		argv[6] = cfg_flag;
-		argv[7] = config;
-		argv[8] = NULL;
-		rc = run_argv(argv, out, sizeof(out), err, sizeof(err), &status);
+		argv[0] = sp;
+		argv[1] = nnp;
+		argv[2] = resolved;
+		argv[3] = fg;
+		argv[4] = cfg_flag;
+		argv[5] = config;
+		argv[6] = NULL;
+		rc = run_argv_timed(argv, out, sizeof(out), err, sizeof(err), &status, &deadline,
+		                    &reaped);
 	}
 	free(resolved);
 	(void)unlink(config);
 	(void)rmdir(directory);
 	ASSERT_EQ_INT(rc, 0);
+	ASSERT_TRUE(reaped == 1);
 	ASSERT_TRUE(WIFEXITED(status) || WIFSIGNALED(status));
 	if (WIFSIGNALED(status)) {
 		/* The daemon was killed by SIGTERM/SIGINT after reaching socket

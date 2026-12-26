@@ -27,6 +27,13 @@
 #include "sessd/session.h"
 #include "sessd/util_string.h"
 
+/* Linux >= 6.5 defines SO_PEERPIDFD as 77 in asm-generic/socket.h; older libc
+ * headers (glibc 2.35 on Ubuntu 22.04, musl 1.2) do not expose it. Keep the
+ * numeric value in sync with the kernel UAPI constant. */
+#ifndef SO_PEERPIDFD
+#	define SO_PEERPIDFD 77
+#endif
+
 struct fixture {
 	struct sessd_db             *db;
 	struct sessd_session_manager session;

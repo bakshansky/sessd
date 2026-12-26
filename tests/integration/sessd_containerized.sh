@@ -12,7 +12,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 BUILD=${1:-"$ROOT/build-vm"}
 ROOT_DIR=${2:-"$ROOT"}
-SESSD="$BUILD/sessd-test"
+SESSD="$BUILD/sessd"
 CLIENT="$ROOT/tests/integration/container_client.py"
 DBPID="$ROOT/tests/integration/db_session_by_pid.py"
 CALL="$ROOT/tests/integration/varlink_call.py"

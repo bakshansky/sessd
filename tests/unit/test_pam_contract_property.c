@@ -1249,6 +1249,7 @@ test_state_sidecar_trust(void)
 	return 0;
 }
 
+#if defined(__GLIBC__)
 /* T5 - PID provenance.                                                       */
 
 static int
@@ -1262,7 +1263,6 @@ pc_open_event_json(const char *directory, json_t **out)
 /* A container identity must never put a container-local PID on the wire: the
  * spool v1 format carries no pid at all, and the daemon takes the host PID from
  * SO_PEERPIDFD on the live call. */
-#if defined(__GLIBC__)
 static int
 pc_check_container_pid_zero(const char *cgroup_text, const char *mountinfo_text)
 {
@@ -1311,12 +1311,10 @@ pc_check_container_pid_zero(const char *cgroup_text, const char *mountinfo_text)
 	free(directory);
 	return 0;
 }
-#endif
 
 static int
 test_pid_provenance(void)
 {
-#if defined(__GLIBC__)
 	static char cgroup_container[SESSD_MAX_PATH_LEN];
 	static char mountinfo_plain[SESSD_MAX_PATH_LEN];
 
@@ -1383,9 +1381,9 @@ test_pid_provenance(void)
 		pc_remove_directory(directory);
 		free(directory);
 	}
-#endif
 	return 0;
 }
+#endif
 
 /* T6 - replay budget and TRANSIENT_OTHER continuation.                       */
 

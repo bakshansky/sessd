@@ -4,6 +4,7 @@
 #
 # Verify the production daemon refuses root and starts with zero Linux
 # capabilities (CapEff=0, NoNewPrivs=1). Uses the real sessd binary.
+# Meson invokes this script with /usr/bin/sh, so keep it POSIX sh compatible.
 
 set -eu
 
@@ -34,7 +35,7 @@ expect_fatal() {
 	expected=$1
 	shift
 	set +e
-	timeout 10 "$@" --foreground --config "$CONFIG" \
+	/usr/bin/timeout 10 "$@" --foreground --config "$CONFIG" \
 		>"$TMP/daemon.out" 2>"$TMP/daemon.err"
 	status=$?
 	set -e
@@ -57,6 +58,9 @@ probe_zero_cap() {
 	fi
 }
 
+# Start the daemon through the zero-capability prefix (if any). Uses "$1"
+
+# instead of bash arrays because Meson runs this script with /usr/bin/sh.
 if [ "$(id -u)" -eq 0 ]; then
 	# The production binary must reject root before any daemon work.
 	expect_fatal "must not run as root" "$SESSD"
@@ -74,11 +78,14 @@ else
 	# namespace the daemon still sees UID 0 and is refused before exec; that
 	# is not a capability failure, so accept the root refusal there.
 	if command -v unshare >/dev/null 2>&1 && unshare -Ur true >/dev/null 2>&1; then
-		prefix=(unshare -Ur setpriv --bounding-set=-all --no-new-privs)
-		probe_prefix=(unshare -Ur setpriv --bounding-set=-all --no-new-privs)
+		start_zero_cap_probe() {
+			/usr/bin/timeout 3 unshare -Ur setpriv --bounding-set=-all --no-new-privs \
+				"$1" --foreground --config "$CONFIG"
+		}
 	else
-		prefix=()
-		probe_prefix=()
+		start_zero_cap_probe() {
+			/usr/bin/timeout 3 "$1" --foreground --config "$CONFIG"
+		}
 	fi
 	probe_zero_cap || true
 	cap_bnd=$(awk '/^CapBnd:/{print $2}' "$TMP/probe.status" 2>/dev/null || true)
@@ -86,8 +93,9 @@ else
 
 	if [ "$cap_bnd" = "0000000000000000" ] && [ "$cap_eff" = "0000000000000000" ]; then
 		set +e
-		timeout 3 "${prefix[@]}" "$SESSD" --foreground --config "$CONFIG" \
-			>"$TMP/daemon.out" 2>"$TMP/daemon.err" &
+		(
+			start_zero_cap_probe "$SESSD"
+		) >"$TMP/daemon.out" 2>"$TMP/daemon.err" &
 		daemon_pid=$!
 		sleep 1
 		if kill -0 "$daemon_pid" 2>/dev/null && [ -f "/proc/$daemon_pid/status" ]; then
