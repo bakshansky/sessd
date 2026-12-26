@@ -9,6 +9,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 #include "sessd/common.h"
 #include "sessd/db.h"
@@ -33,7 +34,6 @@ static const char schema_v1[] =
 	"source_ip TEXT,"
 	"container TEXT,"
 	"pid INTEGER,"
-	"pid_start_ticks INTEGER,"
 	"boot_id TEXT,"
 	"event_id TEXT,"
 	"logout_us INTEGER DEFAULT NULL,\n"
@@ -53,7 +53,6 @@ static const char schema_v1[] =
 	"CREATE INDEX idx_events_pid ON events(pid);\n"
 	"CREATE UNIQUE INDEX idx_events_event_id ON events(event_id);\n"
 	"CREATE INDEX idx_events_boot_id ON events(boot_id);\n"
-	"CREATE INDEX idx_events_pid_start ON events(pid, pid_start_ticks);\n"
 	"CREATE TRIGGER trg_lastlog_on_insert "
 	"AFTER INSERT ON events "
 	"WHEN NEW.type = 1 AND NEW.status = 1 "
@@ -141,22 +140,24 @@ read_user_version(sqlite3 *handle, int *version)
 /**
  * type_matches() - compare a declared SQLite type with the expected one.
  *
- * PRAGMA table_info normalizes declared type names to upper case ("integer"
- * is reported as "INTEGER"), so an exact comparison against our canonical
- * TEXT/INTEGER schema is sufficient and avoids locale-dependent folding.
+ * SQLite preserves the declared type spelling, so compare ASCII case-insensitively
+ * against our canonical TEXT/INTEGER schema. A different type (e.g. TEXT where
+ * INTEGER is expected) is still rejected.
  */
 static bool
 type_matches(const char *declared, const char *expected)
 {
-	return strcmp(declared, expected) == 0;
+	return strcasecmp(declared, expected) == 0;
 }
 
 /**
- * table_has_columns() - verify a table's required column names and types.
+ * table_has_columns() - verify a table has exactly the expected columns/types.
  *
- * Returns 0 and sets *out_complete when the PRAGMA ran successfully. A missing
- * column or a declared type that differs from the one this build writes makes
- * *out_complete false. A SQLITE_BUSY/IOERR while reading the schema is an
+ * Version 1 is strict: an extra column (such as pid_start_ticks from an earlier
+ * version 1 database) is rejected as well as a missing or mismatched one.
+ * Returns 0 and sets *out_complete when PRAGMA table_info ran successfully;
+ * *out_complete is false unless the total column count equals count and every
+ * declared type matches. A SQLITE_BUSY/IOERR while reading the schema is an
  * operational failure (-EIO), not evidence that the database is old.
  */
 static int
@@ -166,8 +167,9 @@ table_has_columns(sqlite3 *handle, const char *table, const char *const *columns
 	char          sql[64];
 	sqlite3_stmt *statement = NULL;
 	bool          seen[SESSD_MIGRATE_MAX_COLUMNS] = { false };
-	bool          type_mismatch = false;
+	bool          mismatch = false;
 	size_t        found = 0;
+	size_t        column_count = 0;
 	int           written;
 	int           rc;
 
@@ -193,30 +195,29 @@ table_has_columns(sqlite3 *handle, const char *table, const char *const *columns
 			(void)sqlite3_finalize(statement);
 			return -EIO;
 		}
+		column_count += 1U;
 		name = sqlite3_column_text(statement, 1);
 		declared_type = sqlite3_column_text(statement, 2);
 		if (name != NULL) { /* LCOV_EXCL_BR_LINE: table_info name is never NULL */
+			const char *type = declared_type == NULL ? "" : (const char *)declared_type;
+
 			for (size_t index = 0; index < count; ++index) {
 				if (!seen[index] &&
 				    strcmp((const char *)name, columns[index]) == 0) {
-					const char *type = (const char *)declared_type;
-
-					if (type ==
-					    NULL) { /* LCOV_EXCL_LINE: table_info type is text */
-						type = ""; /* LCOV_EXCL_LINE */
-					}
 					seen[index] = true;
 					found += 1U;
-					if (!type_matches(type, types[index])) {
-						type_mismatch = true;
+					if (!type_matches(type, types[index]) &&
+					    strcasecmp(type, types[index]) != 0) {
+						mismatch = true;
 					}
 					break;
 				}
 			}
 		}
 	}
+	/* Strict v1: reject extra, missing, or mismatched columns. */
 	(void)sqlite3_finalize(statement);
-	*out_complete = found == count && !type_mismatch;
+	*out_complete = column_count == count && found == count && !mismatch;
 	return 0;
 }
 
@@ -229,14 +230,13 @@ static int
 schema_is_current(sqlite3 *handle, bool *out_current)
 {
 	static const char *const event_columns[] = {
-		"event_id",        "session_id", "timestamp_us", "type",
-		"status",          "user",       "tty",          "host",
-		"service",         "source_ip",  "container",    "pid",
-		"pid_start_ticks", "boot_id",    "logout_us",    "created_us",
+		"id",   "event_id", "session_id", "timestamp_us", "type",      "status",
+		"user", "tty",      "host",       "service",      "source_ip", "container",
+		"pid",  "boot_id",  "logout_us",  "created_us",
 	};
 	static const char *const event_types[] = {
-		"TEXT", "TEXT", "INTEGER", "INTEGER", "INTEGER", "TEXT", "TEXT",    "TEXT",
-		"TEXT", "TEXT", "TEXT",    "INTEGER", "INTEGER", "TEXT", "INTEGER", "INTEGER",
+		"INTEGER", "TEXT", "TEXT", "INTEGER", "INTEGER", "INTEGER", "TEXT",    "TEXT",
+		"TEXT",    "TEXT", "TEXT", "TEXT",    "INTEGER", "TEXT",    "INTEGER", "INTEGER",
 	};
 	static const char *const lastlog_columns[] = {
 		"user",      "last_timestamp_us", "last_tty",
@@ -352,11 +352,9 @@ sessd_db_migrate(sqlite3 *handle)
 		return rc;
 	}
 	if (!current) {
-		sessd_log_error(
-			"database schema version %d has missing or mismatched columns for this "
-			"build; back up the file, then remove it and let sessd recreate the "
-			"schema (or migrate it with sessd-migrate)\n",
-			version);
+		sessd_log_error("database schema version %d does not match this build's strict v1 "
+		                "schema; back up/remove the DB so sessd recreates it\n",
+		                version);
 		return -ENOTSUP;
 	}
 	return 0;

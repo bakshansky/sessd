@@ -3,11 +3,9 @@
 
 sh = find_program('sh')
 
-# Functional tests use the test binary and skip the systemd tests, so they run
-# in a plain CI container without CAP_NET_ADMIN. The privilege-gate test below
-# is the exception: it needs the real, installed binary to check the capability
-# check that a test build cannot exercise.
-daemon_exe = sessd_test_exe
+# Functional tests run the real zero-capability daemon via the pidfd monitor on
+# Linux >= 6.5; no privileged test binary exists.
+daemon_exe = sessd_exe
 
 if not get_option('b_sanitize').contains('thread')
 	test(
@@ -97,15 +95,15 @@ test(
 	timeout: 60,
 )
 
-test_pid_monitor_netlink = executable(
-	'test-pid-monitor-netlink',
-	'test_pid_monitor_netlink.c',
+test_pid_monitor_pidfd = executable(
+	'test-pid-monitor-pidfd',
+	'test_pid_monitor_pidfd.c',
 	include_directories: [sessd_source_inc, sessd_build_inc],
 	link_with: [sessd_daemon, sessd_core],
 	dependencies: sessd_daemon_deps,
 )
 
-test('pid-monitor-netlink', test_pid_monitor_netlink, suite: 'integration')
+test('pid-monitor-pidfd', test_pid_monitor_pidfd, suite: 'integration')
 
 test(
 	'main-lifecycle-golden',
@@ -171,7 +169,6 @@ if python3.found()
 		args: [
 			join_paths(meson.current_source_dir(), 'reload_sighup.py'),
 			daemon_exe.full_path(),
-			join_paths(meson.current_source_dir(), '../helpers/wtmp_check.py'),
 		],
 		suite: 'integration',
 		timeout: 120,

@@ -18,12 +18,11 @@ RuntimeDirectory=sessd
 RuntimeDirectoryMode=0755
 StateDirectory=sessd
 StateDirectoryMode=0700
-# Never run as UID 0: the daemon check geteuid and fail closed, so a root
-# service dies at startup instead of running with too much privilege. Both
-# capabilities must be effective at startup too, or the daemon cannot raise
-# them later, after privileges are dropped, to write the utmp files.
-AmbientCapabilities=CAP_NET_ADMIN CAP_SYS_PTRACE
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_PTRACE
+# Never run as UID 0: the daemon checks geteuid and fails closed, so a root
+# service dies at startup instead of running with too much privilege. The
+# launcher must empty the bounding set (CapabilityBoundingSet=) so the daemon
+# starts with zero capabilities.
+CapabilityBoundingSet=
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
@@ -43,13 +42,7 @@ DevicePolicy=closed
 MemoryDenyWriteExecute=yes
 SystemCallFilter=@system-service
 PrivateTmp=yes
-SupplementaryGroups=utmp
-RestrictAddressFamilies=AF_UNIX AF_NETLINK
-# logrotate recreates wtmp/btmp as new inodes, so the directory itself must be
-# writable; listing only the files breaks writes after a rotate. The leading
-# '-' lets the unit start if the directory is absent. This is broader than
-# ideal; pair it with the AppArmor profile, which still denies unrelated files.
-ReadWritePaths=-/var/log
+RestrictAddressFamilies=AF_UNIX
 OOMScoreAdjust=-500
 LimitNOFILE=65536
 LimitCORE=0

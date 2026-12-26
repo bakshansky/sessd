@@ -10,9 +10,9 @@ systemd-logind, such as display-manager and `systemd-run --scope` sessions. It
 must not block on a broken logind or add a second event loop.
 
 Standalone mode must close sessions whose process disappears without a PAM
-logout. The kernel process connector reports exits; `/proc` is the fallback.
-Containers add a second PID namespace, so a container-local PID is useless to a
-host netlink monitor.
+logout. A kernel pidfd bound to the peer at `accept(2)` identifies that exact
+process instance, so exit detection needs no privilege and no PID-reuse
+heuristics. Linux >= 6.5 is required for `SO_PEERPIDFD`.
 
 ## Decision
 
@@ -44,23 +44,21 @@ stop the daemon.
 
 ### PID monitor
 
-- Subscribe to `NETLINK_CONNECTOR` process exits and fall back to `/proc`
-  polling when netlink is unavailable. Each netlink drain handles at most 256
-  datagrams; the rest stay queued for the next `poll(2)` iteration.
-- A live PAM login stores the host PID from `SO_PEERCRED` and the process start
-  time from `/proc/<pid>/stat` (field 22). When the start time cannot be read,
-  the stored start tick is 0.
-- Exits are matched by PID and process start ticks. A recorded
-  `pid_start_ticks = 0` (unknown start time) is fail-closed: the monitor does
-  not close a session by PID alone, so a reused PID cannot close an unrelated
-  process. Only a positive start tick participates in matching.
+- At `accept(2)`, the daemon reads `SO_PEERCRED` and `SO_PEERPIDFD` together.
+  The pidfd pins the peer process instance and becomes readable when that
+  process exits; the loop polls it alongside the sockets and closes the
+  matching session. No netlink connector, `/proc` polling, or
+  `CAP_NET_ADMIN`/`CAP_SYS_PTRACE` is used.
+- A live PAM login stores the host PID from `SO_PEERCRED` together with its
+  peer pidfd. The kernel pidfd identity makes start-tick matching from
+  `/proc/<pid>/stat` unnecessary.
 - The current boot ID is read from the kernel
   (`/proc/sys/kernel/random/boot_id`) at startup and cached; boot recovery
   closes sessions whose stored `boot_id` differs.
 - `pid <= 0` is never touched by the monitor.
 - Automatic closure writes `logout_us = login_us`.
-- A replayed login stores `pid=0` because the original peer is gone; it waits
-  for a PAM logout or retention.
+- A replayed login stores `pid=0` because the original peer and its pidfd are
+  gone; it waits for a PAM logout or retention.
 
 ### Containers
 
@@ -70,12 +68,10 @@ Podman `libpod-`, CRI-O `crio-`, containerd `cri-containerd-`, LXC
 private, from the `/docker/containers/...` or `/containers/.../overlay-containers/...`
 bind mounts in `mountinfo`.
 
-A containerized daemon must run with `--pid=host` so `SO_PEERCRED` and netlink
-use the host PID namespace. The netlink connector is network-namespace scoped,
-so host networking and `CAP_NET_ADMIN` are also required for it to see host
-exits; without them the daemon logs a warning and uses the 30-second `/proc`
-poll. A container marker plus `/proc/1/root` inside the container root triggers
-the private-PID warning.
+Because `SO_PEERPIDFD` refers to a process in the daemon's PID namespace, a
+containerized daemon must run with `--pid=host` to receive host pidfds for host
+PAM services. The daemon also reads `/proc/1/environ` and `/proc/1/root` for
+container detection and warns when it is inside a private PID namespace.
 
 ## Implementation anchors
 
@@ -85,18 +81,15 @@ the private-PID warning.
 - `src/live_state_systemd.c`: `sd_bus_get_fd()`, `sd_bus_get_events()`,
   `sd_get_sessions()`, and `sd_session_get_username/tty/service/
   remote_host()/leader/start_time()`.
-- `src/varlink/varlink_server.c`: `getsockopt(fd, SOL_SOCKET, SO_PEERCRED,
-  ...)` immediately after `accept()`.
-- `src/varlink/varlink_dispatch.c`: `apply_peer_pid()` maps
-  `use_peer_pid=true` to the kernel peer PID and `false` to `pid=0`.
-- `src/pid_monitor.c`: `default_netlink_recv()` parses the connector frame;
-  `sessd_pid_monitor_netlink_drain()` bounds each drain to 256 datagrams;
-  `sessd_pid_monitor_run_due()` closes through
-  `sessd_db_session_close_by_pid(..., pid_start_ticks, ...)`.
+- `src/varlink/varlink_server.c`: `getsockopt(fd, SOL_SOCKET, SO_PEERCRED, ...)`
+  and `getsockopt(fd, SOL_SOCKET, SO_PEERPIDFD, ...)` immediately after
+  `accept()`; the pidfd is registered with the poll loop.
+- `src/pid_monitor.c`: polls peer pidfds and closes matching sessions when a
+  pidfd becomes readable.
 - `src/pam/proc_identity.c`: `sessd_pam_resolve_container()`,
   `sessd_pam_parse_cgroup()`, and `sessd_pam_parse_mountinfo()`.
 - `src/main.c`: `warn_if_private_pid_namespace()` compares `/` and
-  `/proc/1/root` inodes.
+  `/proc/1/root` inodes and checks `/proc/1/environ`.
 
 ## Consequences
 
@@ -104,6 +97,7 @@ Standalone and systemd modes share one event loop and one read model. Logind
 rows never enter SQLite, so history is not polluted by transient sessions with
 no durable identity.
 
-Replayed container sessions remain open by design instead of risking a close of
-an unrelated PID. The container marker is reported in `who2`, `last2`, JSON, and
-`Status`.
+Exit detection is tied to the kernel pidfd instance rather than a PID and start
+tick, so a reused PID cannot close an unrelated session. Replayed container
+sessions remain open by design instead of risking a close of an unrelated PID.
+The container marker is reported in `who2`, `last2`, JSON, and `Status`.

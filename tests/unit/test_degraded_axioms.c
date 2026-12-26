@@ -166,9 +166,6 @@ ax_make_request(const char *event_id, const char *user)
 	request.host = "host.example";
 	request.service = "sshd";
 	request.source_ip = "192.0.2.20";
-	request.pid = 4321;
-	request.pid_start_ticks = 8765;
-	request.boot_id = "boot-1";
 	return request;
 }
 
@@ -533,7 +530,7 @@ ax_call_status(struct ax_fixture *fixture)
 		return NULL;
 	}
 	response = sessd_varlink_dispatch(fixture->db, &fixture->manager, fixture->live, NULL, 0, 0,
-	                                  request);
+	                                  -1, request);
 	json_decref(request);
 	return response;
 }
@@ -685,7 +682,8 @@ test_t6_docs_name_consistency(void)
 		return ax_fail("T6 fseek end");
 	}
 	length = ftell(stream);
-	if (length < 0 || fseek(stream, 0L, SEEK_SET) != 0) {
+	if (length < 0 || (uintmax_t)length > (uintmax_t)SIZE_MAX - 1U ||
+	    fseek(stream, 0L, SEEK_SET) != 0) {
 		(void)fclose(stream);
 		return ax_fail("T6 ftell/rewind");
 	}
@@ -695,6 +693,11 @@ test_t6_docs_name_consistency(void)
 		return ax_fail("T6 malloc");
 	}
 	used = fread(content, 1U, (size_t)length, stream);
+	if (used == 0U || used > (size_t)length) {
+		free(content);
+		(void)fclose(stream);
+		return ax_fail("T6 bad troubleshooting.md read");
+	}
 	content[used] = '\0';
 	(void)fclose(stream);
 

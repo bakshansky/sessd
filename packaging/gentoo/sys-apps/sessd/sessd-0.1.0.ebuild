@@ -106,13 +106,6 @@ pkg_postinst() {
 	else
 		enewgroup sessd
 		enewuser sessd -1 -1 /var/lib/sessd sessd
-		# The shadow writer opens wtmp/btmp only when enabled in config, but
-		# those files are group-utmp writable. Add sessd here while we still
-		# have root, or the writer gets EACCES after the daemon drops to the
-		# unprivileged account.
-		if getent group utmp >/dev/null 2>&1; then
-			gpasswd -a sessd utmp 2>/dev/null || true
-		fi
 	fi
 	install -d -o sessd -g sessd -m 0700 "${ROOT}/var/lib/sessd"
 	install -d -o root -g sessd -m 2770 "${ROOT}/var/lib/sessd/spool"

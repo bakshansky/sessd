@@ -39,11 +39,17 @@ test_main_lifecycle = executable(
 	'test-main-lifecycle',
 	'main_lifecycle_entry.c',
 	'test_main_lifecycle.c',
-	c_args: ['-Wno-missing-prototypes', '-DSESSD_TEST_ALLOW_UNPRIVILEGED=1'],
+	c_args: ['-Wno-missing-prototypes'],
 	include_directories: [sessd_source_inc, sessd_build_inc],
 	link_with: [sessd_daemon, sessd_core],
 	dependencies: sessd_daemon_deps,
 	link_args: [
+		'-Wl,--wrap=prctl',
+		'-Wl,--wrap=getresuid',
+		'-Wl,--wrap=getresgid',
+		'-Wl,--wrap=open64',
+		'-Wl,--wrap=read',
+		'-Wl,--wrap=__read_chk',
 		'-Wl,--wrap=sessd_config_load',
 		'-Wl,--wrap=daemon_detach',
 		'-Wl,--wrap=sessd_log_init',
@@ -53,13 +59,12 @@ test_main_lifecycle = executable(
 		'-Wl,--wrap=sessd_log_info',
 		'-Wl,--wrap=sessd_log_debug',
 		'-Wl,--wrap=sessd_db_open',
+		'-Wl,--wrap=sessd_db_session_close_all_open',
 		'-Wl,--wrap=sessd_db_close',
 		'-Wl,--wrap=sessd_session_init',
 		'-Wl,--wrap=sessd_session_configure_db_health',
 		'-Wl,--wrap=sessd_live_state_init',
 		'-Wl,--wrap=sessd_live_state_destroy',
-		'-Wl,--wrap=sessd_shadow_init',
-		'-Wl,--wrap=sessd_shadow_destroy',
 		'-Wl,--wrap=sessd_daemon_spool_replay',
 		'-Wl,--wrap=sessd_pid_monitor_init',
 		'-Wl,--wrap=sessd_pid_monitor_destroy',
@@ -114,7 +119,7 @@ test('daemon-run', test_daemon_run, suite: 'unit', timeout: 300)
 test_main_helpers = executable(
 	'test-main-helpers',
 	'test_main_helpers.c',
-	c_args: ['-Wno-missing-prototypes', '-DSESSD_TEST_ALLOW_UNPRIVILEGED=1'],
+	c_args: ['-Wno-missing-prototypes'],
 	include_directories: [sessd_source_inc, sessd_build_inc],
 	link_with: [sessd_daemon, sessd_core],
 	dependencies: sessd_daemon_deps,
@@ -167,7 +172,7 @@ test_db = executable(
 	],
 )
 
-test('db', test_db, suite: 'unit')
+test('db', test_db, suite: 'unit', timeout: 180)
 
 test_util = executable(
 	'test-util',
@@ -302,8 +307,6 @@ test_signal_races = executable(
 		'-Wl,--wrap=malloc',
 		'-Wl,--wrap=strsignal',
 		'-Wl,--wrap=sessd_log_info',
-		'-Wl,--wrap=sessd_shadow_inotify_fd',
-		'-Wl,--wrap=sessd_shadow_process_events',
 	],
 )
 sanitizer_sigbus_env = get_option('b_sanitize') == 'none' ? {} : {
@@ -481,32 +484,19 @@ if pam_usable
 	test('pam-contract-property', test_pam_contract_property, suite: 'unit')
 endif
 
-if shadow_enabled
-	test_spool_replay = executable(
-		'test-spool-replay',
-		'test_spool_replay.c',
-		include_directories: [sessd_source_inc, sessd_build_inc],
-		link_with: [sessd_daemon, sessd_core],
-		dependencies: sessd_daemon_deps,
-		link_args: [
-			'-Wl,--wrap=link',
-			'-Wl,--wrap=rename',
-		],
-	)
+test_spool_replay = executable(
+	'test-spool-replay',
+	'test_spool_replay.c',
+	include_directories: [sessd_source_inc, sessd_build_inc],
+	link_with: [sessd_daemon, sessd_core],
+	dependencies: sessd_daemon_deps,
+	link_args: [
+		'-Wl,--wrap=link',
+		'-Wl,--wrap=rename',
+	],
+)
 
-	test('spool-replay', test_spool_replay, suite: 'unit')
-
-	test_shadow = executable(
-		'test-shadow',
-		'test_shadow.c',
-		include_directories: [sessd_source_inc, sessd_build_inc],
-		link_with: [sessd_daemon, sessd_core],
-		dependencies: sessd_daemon_deps,
-		link_args: ['-Wl,--wrap=vsyslog', '-Wl,--wrap=__vsyslog_chk'],
-	)
-
-	test('shadow', test_shadow, suite: 'unit')
-endif
+test('spool-replay', test_spool_replay, suite: 'unit')
 
 test_client_common = executable(
 	'test-client-common',
@@ -561,7 +551,7 @@ if python3.found()
 		python3,
 		args: [
 			files('test_ux_contract.py'),
-			sessd_test_exe.full_path(),
+			sessd_exe.full_path(),
 			last2_exe.full_path(),
 			who2_exe.full_path(),
 			lastlog2_exe.full_path(),

@@ -2,8 +2,8 @@
 # SPDX-FileCopyrightText: 2026 Roman Bakshansky
 # SPDX-License-Identifier: MIT OR Apache-2.0
 #
-# Boot the installed sessd.service under the production sandbox, drive the
-# 1000-login load through the real socket, and verify the shadow writer.
+# Boot the installed sessd.service under the production sandbox and drive the
+# 1000-login load through the real socket.
 #
 # This test is destructive to the host service: it rewrites /etc/sessd.conf,
 # restarts sessd.service, and fills the log. It is gated to the dedicated
@@ -55,15 +55,10 @@ db_path = /var/lib/sessd/history.db
 socket_path = /run/sessd/io.sessd
 log_level = info
 live_state = disabled
-
-[shadow]
-wtmp = true
-btmp = false
 CONF
 
 systemd-tmpfiles --create /usr/lib/tmpfiles.d/sessd.conf >/dev/null 2>&1 ||
 	fail "systemd-tmpfiles failed"
-[ -e /var/log/wtmp ] || fail "tmpfiles did not create /var/log/wtmp"
 # The VM may carry root-owned state from an earlier rootful run. The daemon run
 # as sessd and would fail to open it, so start the destructive sandbox test
 # from clean ownership instead of debugging a false capability failure.
@@ -73,7 +68,6 @@ find /var/lib/sessd/spool -maxdepth 1 -type f \
 	\( -name '*.json' -o -name '*.state' -o -name '*.tmp.*' \) -delete 2>/dev/null || true
 install -d -m 0700 -o sessd -g sessd /var/lib/sessd
 install -d -m 2770 -o root -g sessd /var/lib/sessd/spool
-before_size=$(stat -c %s /var/log/wtmp)
 
 systemctl daemon-reload || fail "systemctl daemon-reload failed"
 systemctl restart sessd.service || fail "sessd.service did not start"
@@ -88,11 +82,9 @@ uid=$(awk '/^Uid:/{print $2}' "/proc/$pid/status")
 [ "$uid" = "$(id -u sessd)" ] || fail "daemon is not running as sessd"
 
 caps=$(awk '/^CapEff:/{print $2}' "/proc/$pid/status")
-python3 - "$caps" <<'PY' || fail "effective capabilities do not include CAP_NET_ADMIN and CAP_SYS_PTRACE"
+python3 - "$caps" <<'PY' || fail "effective capabilities are not empty"
 import sys
-value = int(sys.argv[1], 16)
-required = (1 << 12) | (1 << 19)
-if value & required != required:
+if int(sys.argv[1], 16) != 0:
 	raise SystemExit(1)
 PY
 
@@ -111,9 +103,5 @@ case "$memory" in
 	;;
 esac
 
-after_size=$(stat -c %s /var/log/wtmp)
-[ "$after_size" -gt "$before_size" ] ||
-	fail "shadow writer did not append to /var/log/wtmp before=$before_size after=$after_size"
-
-systemctl is-active --quiet sessd.service || fail "sessd died after shadow write"
-echo "systemd-sandbox: ok (sandbox, memory, shadow writer)"
+systemctl is-active --quiet sessd.service || fail "sessd died under load"
+echo "systemd-sandbox: ok (sandbox, memory, pidfd)"

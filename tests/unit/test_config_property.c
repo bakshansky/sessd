@@ -83,22 +83,12 @@ static const struct cfg_state {
 	{ "disabled", SESSD_LIVE_STATE_STANDALONE },
 };
 
-static const struct cfg_bool {
-	const char *name;
-	bool        value;
-} cfg_bools[] = {
-	{ "true", true },   { "yes", true }, { "1", true },
-	{ "false", false }, { "no", false }, { "0", false },
-};
-
 static const struct {
 	const char *section;
 	const char *key_prefix;
 } cfg_path_keys[] = {
 	{ "general", "db_path = " },
 	{ "general", "socket_path = " },
-	{ "shadow", "wtmp_path = " },
-	{ "shadow", "btmp_path = " },
 };
 
 /* Mirrors write_config_bytes() from test_config.c: a fixed-length write so an
@@ -148,8 +138,8 @@ load_text(const char *text, struct sessd_config *out)
 	return load_bytes(text, strlen(text), out);
 }
 
-/* Nine persisted value fields: the four path buffers, log level, retention,
- * live state and the two boolean writer flags. */
+/* Six persisted value fields: the two path buffers, log level, retention and
+ * live state. */
 static bool
 config_values_equal(const struct sessd_config *left, const struct sessd_config *right)
 {
@@ -157,10 +147,7 @@ config_values_equal(const struct sessd_config *left, const struct sessd_config *
 	       strcmp(left->socket_path, right->socket_path) == 0 &&
 	       left->log_level == right->log_level &&
 	       left->prune_after_days == right->prune_after_days &&
-	       left->live_state == right->live_state && left->shadow_wtmp == right->shadow_wtmp &&
-	       left->shadow_btmp == right->shadow_btmp &&
-	       strcmp(left->shadow_wtmp_path, right->shadow_wtmp_path) == 0 &&
-	       strcmp(left->shadow_btmp_path, right->shadow_btmp_path) == 0;
+	       left->live_state == right->live_state;
 }
 
 static bool
@@ -204,7 +191,7 @@ check_nul_sentinel(size_t nul_position, size_t expected_line)
 	static const char   prefix[] = "[general]\n";
 	static const char   pair[] = "db_path=/tmp/ok";
 	unsigned char       buffer[SESSD_CONFIG_MAX_LINE_LEN];
-	struct sessd_config config;
+	struct sessd_config config = { 0 };
 	int                 rc;
 
 	memset(buffer, '\x01', sizeof(buffer));
@@ -291,8 +278,6 @@ struct domain_plan {
 	struct sessd_config expected;
 	uint32_t            level_index;
 	uint32_t            state_index;
-	uint32_t            wtmp_index;
-	uint32_t            btmp_index;
 };
 
 static void
@@ -301,10 +286,6 @@ domain_make(struct cfg_rng *rng, struct domain_plan *plan)
 	memset(&plan->expected, 0, sizeof(plan->expected));
 	domain_fill_path(rng, plan->expected.db_path, sizeof(plan->expected.db_path));
 	domain_fill_path(rng, plan->expected.socket_path, sizeof(plan->expected.socket_path));
-	domain_fill_path(rng, plan->expected.shadow_wtmp_path,
-	                 sizeof(plan->expected.shadow_wtmp_path));
-	domain_fill_path(rng, plan->expected.shadow_btmp_path,
-	                 sizeof(plan->expected.shadow_btmp_path));
 
 	plan->level_index = (uint32_t)(cfg_rng_u32(rng) % SESSD_ARRAY_SIZE(cfg_levels));
 	plan->expected.log_level = cfg_levels[plan->level_index].level;
@@ -313,11 +294,6 @@ domain_make(struct cfg_rng *rng, struct domain_plan *plan)
 
 	plan->state_index = (uint32_t)(cfg_rng_u32(rng) % SESSD_ARRAY_SIZE(cfg_states));
 	plan->expected.live_state = cfg_states[plan->state_index].mode;
-
-	plan->wtmp_index = (uint32_t)(cfg_rng_u32(rng) % SESSD_ARRAY_SIZE(cfg_bools));
-	plan->expected.shadow_wtmp = cfg_bools[plan->wtmp_index].value;
-	plan->btmp_index = (uint32_t)(cfg_rng_u32(rng) % SESSD_ARRAY_SIZE(cfg_bools));
-	plan->expected.shadow_btmp = cfg_bools[plan->btmp_index].value;
 }
 
 static bool
@@ -348,17 +324,6 @@ domain_serialize(struct cfg_rng *rng, const struct domain_plan *plan, char *buff
 	maybe_upper(rng, token, sizeof(token), "live_state");
 	APPEND("%s = %s\n", token, cfg_states[plan->state_index].name);
 
-	maybe_upper(rng, token, sizeof(token), "shadow");
-	APPEND("[%s]\n", token);
-	maybe_upper(rng, token, sizeof(token), "wtmp");
-	APPEND("%s = %s\n", token, cfg_bools[plan->wtmp_index].name);
-	maybe_upper(rng, token, sizeof(token), "btmp");
-	APPEND("%s = %s\n", token, cfg_bools[plan->btmp_index].name);
-	maybe_upper(rng, token, sizeof(token), "wtmp_path");
-	APPEND("%s = %s\n", token, plan->expected.shadow_wtmp_path);
-	maybe_upper(rng, token, sizeof(token), "btmp_path");
-	APPEND("%s = %s\n", token, plan->expected.shadow_btmp_path);
-
 #undef APPEND
 	return true;
 }
@@ -366,8 +331,8 @@ domain_serialize(struct cfg_rng *rng, const struct domain_plan *plan, char *buff
 /*
  * T2 - serialize -> load round-trip.
  *
- * Ten domain dimensions (four paths, log level, retention days, live state,
- * two booleans, and the ignored_keys==0 invariant) drawn from a PRNG, 1000
+ * Six domain dimensions (two paths, log level, retention days, live state,
+ * and the ignored_keys==0 invariant) drawn from a PRNG, 1000
  * iterations. Serializing with randomized key/value case also checks that the
  * case-insensitive comparison does not perturb the resolved values.
  */
@@ -383,7 +348,9 @@ test_t2_serialize_load_roundtrip(void)
 	size_t              iteration;
 
 	content = malloc(buffer_size);
-	ASSERT_TRUE(content != NULL);
+	if (content == NULL) {
+		return 1;
+	}
 	cfg_rng_init(&rng, UINT64_C(0x9e3779b97f4a7c15));
 
 	for (iteration = 0; iteration < 1000U; ++iteration) {
@@ -399,21 +366,25 @@ test_t2_serialize_load_roundtrip(void)
 		}
 		rc = sessd_config_load(path, &loaded);
 		(void)unlink(path);
+		ASSERT_EQ_INT(rc, 0);
 
 		if (rc != 0) {
 			(void)snprintf(detail, sizeof(detail), "T2 iteration %zu: load rc=%d",
 			               iteration, rc);
+			free(content);
 			return fail_here(__FILE__, __LINE__, detail);
 		}
 		if (!config_values_equal(&loaded, &plan.expected)) {
 			(void)snprintf(detail, sizeof(detail), "T2 iteration %zu: value mismatch",
 			               iteration);
+			free(content);
 			return fail_here(__FILE__, __LINE__, detail);
 		}
 		if (loaded.ignored_keys != 0U || !loaded.loaded_file ||
 		    loaded.error_code != CONFIG_OK || loaded.error_line != 0U) {
 			(void)snprintf(detail, sizeof(detail),
 			               "T2 iteration %zu: metadata mismatch", iteration);
+			free(content);
 			return fail_here(__FILE__, __LINE__, detail);
 		}
 	}
@@ -434,13 +405,8 @@ test_t3_unknown_key_metamorphism(void)
 					  "socket_path = /tmp/base.sock\n"
 					  "log_level = warn\n"
 					  "prune_after_days = 100\n"
-					  "live_state = enabled\n"
-					  "[shadow]\n"
-					  "wtmp = true\n"
-					  "btmp = false\n"
-					  "wtmp_path = /tmp/base.wtmp\n"
-					  "btmp_path = /tmp/base.btmp\n";
-	static const char *const sections[] = { "general", "shadow", "misc", "another_section" };
+					  "live_state = enabled\n";
+	static const char *const sections[] = { "general", "misc", "another_section" };
 	static const size_t      unknown_count = 8U;
 	struct cfg_rng           rng;
 	struct sessd_config      plain, extended;
@@ -487,6 +453,7 @@ test_t3_unknown_key_metamorphism(void)
 				detail, sizeof(detail),
 				"T3 iteration %zu: values differ or ignored_keys=%zu (want %zu)",
 				iteration, extended.ignored_keys, unknown_count);
+			free(content);
 			return fail_here(__FILE__, __LINE__, detail);
 		}
 	}
@@ -503,8 +470,8 @@ test_t4_defaults_completeness(void)
 	static const char *const cases[] = {
 		"",
 		"# only a comment\n# and another\n",
-		"[general]\r\n# crlf comment\r\n\r\n[shadow]\r\n",
-		"[general]\n[shadow]\n[another_empty_section]\n\n# tail\n",
+		"[general]\r\n# crlf comment\r\n\r\n[misc]\r\n",
+		"[general]\n[misc]\n[another_empty_section]\n\n# tail\n",
 	};
 	struct sessd_config defaults, loaded;
 	size_t              index;
@@ -527,12 +494,8 @@ cfg_path_field(const struct sessd_config *config, size_t key_index)
 	switch (key_index) {
 	case 0:
 		return config->db_path;
-	case 1:
-		return config->socket_path;
-	case 2:
-		return config->shadow_wtmp_path;
 	default:
-		return config->shadow_btmp_path;
+		return config->socket_path;
 	}
 }
 
@@ -565,7 +528,7 @@ build_path_case(char *buffer, size_t size, size_t *length, size_t key_index, siz
 
 /*
  * T5 - path boundaries: L in {1, 4095, 4096, 8180, 8181, 8192} crossed with
- * the four path keys and {LF, none, embedded NUL}. Values up to 4095 round-trip
+ * the two path keys and {LF, none, embedded NUL}. Values up to 4095 round-trip
  * exactly; longer values are rejected with defaults intact; any embedded NUL
  * is rejected and leaves the field at its default.
  */
@@ -582,8 +545,13 @@ test_t5_path_boundaries(void)
 	int                 term;
 
 	content = malloc(buffer_size);
-	ASSERT_TRUE(content != NULL);
-	ASSERT_EQ_INT(sessd_config_load(NULL, &defaults), 0);
+	if (content == NULL) {
+		return 1;
+	}
+	if (sessd_config_load(NULL, &defaults) != 0) {
+		free(content);
+		return 1;
+	}
 
 	for (key_index = 0U; key_index < SESSD_ARRAY_SIZE(cfg_path_keys); ++key_index) {
 		for (length_index = 0U; length_index < SESSD_ARRAY_SIZE(lengths); ++length_index) {
@@ -595,6 +563,11 @@ test_t5_path_boundaries(void)
 				build_path_case(content, buffer_size, &length, key_index,
 				                value_length, term);
 				rc = load_bytes(content, length, &loaded);
+				if (term != 2) {
+					ASSERT_TRUE(value_length <= 4095U ? rc == 0 : rc != 0);
+				} else {
+					ASSERT_TRUE(rc != 0);
+				}
 				(void)snprintf(detail, sizeof(detail),
 				               "T5 key=%zu L=%zu term=%d rc=%d", key_index,
 				               value_length, term, rc);
@@ -604,6 +577,7 @@ test_t5_path_boundaries(void)
 					    loaded.error_code == CONFIG_OK ||
 					    strcmp(cfg_path_field(&loaded, key_index),
 					           cfg_path_field(&defaults, key_index)) != 0) {
+						free(content);
 						return fail_here(__FILE__, __LINE__, detail);
 					}
 				} else if (value_length <= 4095U) {
@@ -613,18 +587,21 @@ test_t5_path_boundaries(void)
 					    loaded.ignored_keys != 0U ||
 					    strcmp(cfg_path_field(&loaded, key_index), expected) !=
 					            0) {
+						free(content);
 						return fail_here(__FILE__, __LINE__, detail);
 					}
 				} else {
 					if (rc != -EINVAL || loaded.loaded_file ||
 					    strcmp(cfg_path_field(&loaded, key_index),
 					           cfg_path_field(&defaults, key_index)) != 0) {
+						free(content);
 						return fail_here(__FILE__, __LINE__, detail);
 					}
 					/* 4096 is still within the line buffer, so it reaches
 					 * the value-length check and is PATH_TOO_LONG. */
 					if (value_length == 4096U &&
 					    loaded.error_code != CONFIG_ERR_PATH_TOO_LONG) {
+						free(content);
 						return fail_here(__FILE__, __LINE__, detail);
 					}
 				}
@@ -640,7 +617,7 @@ static int
 test_t6_lf_crlf_equivalence(void)
 {
 	static const char   lf[] = "# lead\n[general]\n\ndb_path = /tmp/c.db\n"
-				   "# mid\nlog_level = WARN\n[shadow]\nwtmp = yes\n";
+				   "# mid\nlog_level = WARN\n";
 	char                crlf[256];
 	struct sessd_config lf_config, crlf_config;
 	size_t              input, output = 0U;
@@ -716,7 +693,7 @@ test_t6_duplicate_last_wins(void)
 				     "log_level = debug\n"
 				     "prune_after_days = 1\n"
 				     "prune_after_days = 999\n";
-	struct sessd_config config;
+	struct sessd_config config = { 0 };
 
 	ASSERT_EQ_INT(load_text(text, &config), 0);
 	ASSERT_TRUE(strcmp(config.db_path, "/tmp/second.db") == 0);
@@ -731,18 +708,20 @@ static int
 test_t6_error_line_delta(void)
 {
 	static const size_t prefixes[] = { 0U, 1U, 3U, 7U };
-	struct sessd_config config;
-	char                text[256];
-	size_t              case_index, line, offset;
+	struct sessd_config config = { 0 };
+	char                text[256] = { 0 };
+	size_t              case_index, line;
 
 	for (case_index = 0U; case_index < SESSD_ARRAY_SIZE(prefixes); ++case_index) {
-		offset = 0U;
+		size_t offset = 0U;
 		for (line = 0U; line < prefixes[case_index]; ++line) {
-			offset += (size_t)snprintf(text + offset, sizeof(text) - offset,
-			                           "# prefix\n");
+			int written = snprintf(text + offset, sizeof(text) - offset, "# prefix\n");
+
+			if (written > 0) {
+				offset += (size_t)written;
+			}
 		}
-		offset += (size_t)snprintf(text + offset, sizeof(text) - offset,
-		                           "[general]\nnot-a-key\n");
+		(void)snprintf(text + offset, sizeof(text) - offset, "[general]\nnot-a-key\n");
 
 		ASSERT_EQ_INT(load_text(text, &config), -EINVAL);
 		ASSERT_EQ_INT((int)config.error_code, (int)CONFIG_ERR_INVALID_SYNTAX);
@@ -770,23 +749,13 @@ test_t7_struct_reuse_atomicity(void)
 				       "socket_path = /tmp/A.sock\n"
 				       "log_level = debug\n"
 				       "prune_after_days = 11\n"
-				       "live_state = enabled\n"
-				       "[shadow]\n"
-				       "wtmp = true\n"
-				       "btmp = true\n"
-				       "wtmp_path = /tmp/A.wtmp\n"
-				       "btmp_path = /tmp/A.btmp\n";
+				       "live_state = enabled\n";
 	static const char   b_text[] = "[general]\n"
 				       "db_path = /tmp/B.db\n"
 				       "socket_path = /tmp/B.sock\n"
 				       "log_level = error\n"
 				       "prune_after_days = 22\n"
-				       "live_state = disabled\n"
-				       "[shadow]\n"
-				       "wtmp = false\n"
-				       "btmp = false\n"
-				       "wtmp_path = /tmp/B.wtmp\n"
-				       "btmp_path = /tmp/B.btmp\n";
+				       "live_state = disabled\n";
 	static const char   b_bad_text[] = "[general]\n"
 					   "db_path = /tmp/B.db\n"
 					   "log_level = error\n"
@@ -813,10 +782,6 @@ test_t7_struct_reuse_atomicity(void)
 	ASSERT_EQ_INT((int)config.prune_after_days, (int)SESSD_CONFIG_DEFAULT_PRUNE_AFTER_DAYS);
 	ASSERT_EQ_INT(config.live_state, defaults.live_state);
 	ASSERT_TRUE(strcmp(config.socket_path, defaults.socket_path) == 0);
-	ASSERT_TRUE(strcmp(config.shadow_wtmp_path, defaults.shadow_wtmp_path) == 0);
-	ASSERT_TRUE(strcmp(config.shadow_btmp_path, defaults.shadow_btmp_path) == 0);
-	ASSERT_TRUE(config.shadow_wtmp == defaults.shadow_wtmp);
-	ASSERT_TRUE(config.shadow_btmp == defaults.shadow_btmp);
 
 	ASSERT_EQ_INT(load_text(a_text, &config), 0);
 	ASSERT_TRUE(config_full_equal(&config, &a_snapshot));

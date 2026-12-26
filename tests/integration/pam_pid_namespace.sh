@@ -9,6 +9,7 @@
 # fallback when the kernel connector is unavailable).
 set -eu
 
+
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 BUILD=${1:-"$ROOT/build"}
 SESSD="$BUILD/sessd-test"
@@ -75,17 +76,13 @@ db_path = $TMP/history.db
 socket_path = $TMP/io.sessd
 live_state = disabled
 log_level = debug
-
-[shadow]
-wtmp = false
-btmp = false
 CONF
 
 cat >"$TMP/pam/sessd-hold" <<PAM
 session optional $PAM_MODULE socket_path=$TMP/io.sessd spool_dir=$TMP/spool timeout_ms=500
 PAM
 
-"$SESSD" --foreground --config "$TMP/sessd.conf" >"$TMP/daemon.out" 2>"$TMP/daemon.err" &
+"$ROOT/tests/helpers/daemon_launcher.sh" "$SESSD" --foreground --config "$TMP/sessd.conf" >"$TMP/daemon.out" 2>"$TMP/daemon.err" &
 DAEMON_PID=$!
 i=0
 while [ "$i" -lt 100 ]; do

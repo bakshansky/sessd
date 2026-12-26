@@ -79,10 +79,9 @@ enum sessd_bind_event_insert {
 	SESSD_BIND_EVENT_SOURCE_IP = 10,
 	SESSD_BIND_EVENT_CONTAINER = 11,
 	SESSD_BIND_EVENT_PID = 12,
-	SESSD_BIND_EVENT_PID_START = 13,
-	SESSD_BIND_EVENT_BOOT_ID = 14,
-	SESSD_BIND_EVENT_LOGOUT = 15,
-	SESSD_BIND_EVENT_CREATED = 16,
+	SESSD_BIND_EVENT_BOOT_ID = 13,
+	SESSD_BIND_EVENT_LOGOUT = 14,
+	SESSD_BIND_EVENT_CREATED = 15,
 };
 
 enum sessd_bind_event_confirm {
@@ -108,10 +107,9 @@ enum sessd_bind_abort {
 	SESSD_BIND_ABORT_CUTOFF = 3,
 };
 
-enum sessd_bind_close_by_pid {
-	SESSD_BIND_CLOSE_PID_STATUS = 1,
-	SESSD_BIND_CLOSE_PID_PID = 2,
-	SESSD_BIND_CLOSE_PID_START = 3,
+enum sessd_bind_close_by_session {
+	SESSD_BIND_CLOSE_BY_SESSION_STATUS = 1,
+	SESSD_BIND_CLOSE_BY_SESSION_ID = 2,
 };
 
 enum sessd_bind_close_boot {
@@ -133,16 +131,14 @@ enum sessd_session_column {
 	SESSD_SESSION_COL_STATUS = 8,
 	SESSD_SESSION_COL_TYPE = 9,
 	SESSD_SESSION_COL_PID = 10,
-	SESSD_SESSION_COL_PID_START = 11,
-	SESSD_SESSION_COL_CONTAINER = 12,
+	SESSD_SESSION_COL_CONTAINER = 11,
 };
 
 enum sessd_open_session_column {
 	SESSD_OPEN_SESSION_COL_SESSION_ID = 0,
 	SESSD_OPEN_SESSION_COL_BOOT_ID = 1,
 	SESSD_OPEN_SESSION_COL_PID = 2,
-	SESSD_OPEN_SESSION_COL_PID_START = 3,
-	SESSD_OPEN_SESSION_COL_LOGIN_US = 4,
+	SESSD_OPEN_SESSION_COL_LOGIN_US = 3,
 };
 
 enum sessd_failed_column {
@@ -1049,7 +1045,6 @@ bind_event_numeric_fields(struct sessd_db *db, sqlite3_stmt *statement,
 	BIND_AND_CHECK(bind_int(statement, SESSD_BIND_EVENT_TYPE, (int)event->type));
 	BIND_AND_CHECK(bind_int(statement, SESSD_BIND_EVENT_STATUS, (int)event->status));
 	BIND_AND_CHECK(bind_int64(statement, SESSD_BIND_EVENT_PID, (int64_t)event->pid));
-	BIND_AND_CHECK(bind_int64(statement, SESSD_BIND_EVENT_PID_START, event->pid_start_ticks));
 	if (event->logout_us == 0) {
 		/* 0 means "no terminal timestamp": store SQL NULL, never a 0 row
 		 * (). */
@@ -1084,9 +1079,9 @@ sessd_db_event_insert(struct sessd_db *db, const struct sessd_event_t *event, in
 {
 	static const char insert_sql[] =
 		"INSERT INTO events (event_id, session_id, timestamp_us, type, status, "
-		"user, tty, host, service, source_ip, container, pid, pid_start_ticks, "
+		"user, tty, host, service, source_ip, container, pid, "
 		"boot_id, logout_us, created_us) "
-		"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+		"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 	sqlite3_stmt *statement = NULL;
 	int           rc;
 
@@ -1120,7 +1115,7 @@ sessd_db_event_insert(struct sessd_db *db, const struct sessd_event_t *event, in
 			return -EINVAL;
 		}
 	}
-	if (event->pid < 0 || event->pid_start_ticks < 0) {
+	if (event->pid < 0) {
 		return -EINVAL;
 	}
 	if (!event_fields_fit(event)) {
@@ -1541,7 +1536,6 @@ session_from_row(sqlite3_stmt *statement, struct sessd_session_t *session)
 		session->still_logged_in = false;
 	}
 	session->pid = (pid_t)sqlite3_column_int64(statement, SESSD_SESSION_COL_PID);
-	session->pid_start_ticks = sqlite3_column_int64(statement, SESSD_SESSION_COL_PID_START);
 	copy_db_text(session->source, sizeof(session->source),
 	             (const unsigned char *)SESSD_DB_SOURCE_RECORDED);
 }
@@ -1636,7 +1630,7 @@ cleanup:
 
 static const char session_list_active_sql[] =
 	"SELECT session_id, event_id, user, tty, host, service, timestamp_us, "
-	"logout_us, status, type, pid, pid_start_ticks, container FROM events "
+	"logout_us, status, type, pid, container FROM events "
 	"WHERE type = 1 AND status = 1 AND logout_us IS NULL "
 	"ORDER BY timestamp_us DESC, id DESC LIMIT ?";
 
@@ -1661,8 +1655,6 @@ open_session_from_row(sqlite3_stmt *statement, struct sessd_open_session_t *sess
 	copy_db_text(session->boot_id, sizeof(session->boot_id),
 	             sqlite3_column_text(statement, SESSD_OPEN_SESSION_COL_BOOT_ID));
 	session->pid = (pid_t)sqlite3_column_int64(statement, SESSD_OPEN_SESSION_COL_PID);
-	session->pid_start_ticks =
-		sqlite3_column_int64(statement, SESSD_OPEN_SESSION_COL_PID_START);
 	session->login_us = sqlite3_column_int64(statement, SESSD_OPEN_SESSION_COL_LOGIN_US);
 }
 
@@ -1671,7 +1663,7 @@ sessd_db_session_list_open(const struct sessd_db *db, struct sessd_open_session_
                            size_t *out_count)
 {
 	static const char select_sql[] =
-		"SELECT session_id, boot_id, pid, pid_start_ticks, timestamp_us FROM events "
+		"SELECT session_id, boot_id, pid, timestamp_us FROM events "
 		"WHERE type = 1 AND status = 1 AND logout_us IS NULL "
 		"ORDER BY timestamp_us DESC, id DESC";
 	sqlite3_stmt                *statement = NULL;
@@ -1721,18 +1713,57 @@ sessd_db_session_list_open(const struct sessd_db *db, struct sessd_open_session_
 }
 
 int
-sessd_db_session_close_by_pid(struct sessd_db *db, pid_t pid, int64_t pid_start_ticks,
-                              bool match_start_ticks, int64_t *out_closed)
+sessd_db_session_close_by_session_id(struct sessd_db *db, const char *session_id,
+                                     int64_t *out_closed)
 {
-	static const char update_match_sql[] =
+	static const char update_sql[] =
 		"UPDATE events SET status = ?, logout_us = timestamp_us "
-		"WHERE type = 1 AND status = 1 AND logout_us IS NULL AND pid = ? "
-		"AND pid_start_ticks = ?";
-	static const char update_any_sql[] =
-		"UPDATE events SET status = ?, logout_us = timestamp_us "
-		"WHERE type = 1 AND status = 1 AND logout_us IS NULL AND pid = ?";
+		"WHERE session_id = ? AND type = 1 AND status = 1 AND logout_us IS NULL";
 	sqlite3_stmt *statement = NULL;
 	int           rc;
+
+	if (db == NULL || session_id == NULL || session_id[0] == '\0') {
+		return -EINVAL;
+	}
+	if (out_closed != NULL) {
+		*out_closed = 0;
+	}
+	if (!text_fits(session_id, SESSD_UUID_STR_LEN)) {
+		return -EINVAL;
+	}
+	rc = sqlite3_prepare_v2(db->handle, update_sql, -1, &statement, NULL);
+	if (rc != SQLITE_OK) {
+		return map_write_error(db, rc);
+	}
+	rc = bind_int(statement, SESSD_BIND_CLOSE_BY_SESSION_STATUS, (int)SESSD_EVENT_CLOSED);
+	if (rc == 0) {
+		rc = bind_text_or_null(statement, SESSD_BIND_CLOSE_BY_SESSION_ID, session_id);
+	}
+	if (rc != 0) {
+		sqlite3_finalize(statement);
+		return map_write_error(db, rc);
+	}
+	rc = sqlite3_step(statement);
+	if (rc != SQLITE_DONE) {
+		int mapped = map_write_error(db, rc);
+
+		sqlite3_finalize(statement);
+		return mapped;
+	}
+	if (out_closed != NULL) {
+		*out_closed = (int64_t)sqlite3_changes(db->handle);
+	}
+	sqlite3_finalize(statement);
+	return 0;
+}
+
+int
+sessd_db_session_close_all_open(struct sessd_db *db, int64_t *out_closed)
+{
+	static const char update_sql[] = "UPDATE events SET status = ?, logout_us = timestamp_us "
+					 "WHERE type = 1 AND status = 1 AND logout_us IS NULL";
+	sqlite3_stmt     *statement = NULL;
+	int               rc;
 
 	if (db == NULL) {
 		return -EINVAL;
@@ -1740,29 +1771,11 @@ sessd_db_session_close_by_pid(struct sessd_db *db, pid_t pid, int64_t pid_start_
 	if (out_closed != NULL) {
 		*out_closed = 0;
 	}
-	if (pid <= 0) {
-		return 0;
-	}
-	if (match_start_ticks && pid_start_ticks < 0) {
-		return -EINVAL;
-	}
-	if (match_start_ticks && pid_start_ticks == 0) {
-		/* An unknown start time is not a match: closing by PID alone would
-		 * risk terminating a different process that reused the PID. */
-		return 0;
-	}
-	rc = sqlite3_prepare_v2(db->handle, match_start_ticks ? update_match_sql : update_any_sql,
-	                        -1, &statement, NULL);
+	rc = sqlite3_prepare_v2(db->handle, update_sql, -1, &statement, NULL);
 	if (rc != SQLITE_OK) {
 		return map_write_error(db, rc);
 	}
-	rc = bind_int(statement, SESSD_BIND_CLOSE_PID_STATUS, (int)SESSD_EVENT_CLOSED);
-	if (rc == 0) {
-		rc = bind_int64(statement, SESSD_BIND_CLOSE_PID_PID, (int64_t)pid);
-	}
-	if (rc == 0 && match_start_ticks) {
-		rc = bind_int64(statement, SESSD_BIND_CLOSE_PID_START, pid_start_ticks);
-	}
+	rc = bind_int(statement, SESSD_BIND_CLOSE_BY_SESSION_STATUS, (int)SESSD_EVENT_CLOSED);
 	if (rc != 0) {
 		sqlite3_finalize(statement);
 		return map_write_error(db, rc);
@@ -1838,7 +1851,6 @@ static const char *const bulk_drop_objects[] = {
 	"DROP INDEX IF EXISTS idx_events_status",
 	"DROP INDEX IF EXISTS idx_events_pid",
 	"DROP INDEX IF EXISTS idx_events_boot_id",
-	"DROP INDEX IF EXISTS idx_events_pid_start",
 	"DROP TRIGGER IF EXISTS trg_lastlog_on_insert",
 	"DROP TRIGGER IF EXISTS trg_lastlog_on_confirm",
 };
@@ -1849,7 +1861,6 @@ static const char *const bulk_create_indexes[] = {
 	"CREATE INDEX idx_events_status ON events(status)",
 	"CREATE INDEX idx_events_pid ON events(pid)",
 	"CREATE INDEX idx_events_boot_id ON events(boot_id)",
-	"CREATE INDEX idx_events_pid_start ON events(pid, pid_start_ticks)",
 };
 
 static const char bulk_rebuild_lastlog_sql[] =
@@ -1958,7 +1969,7 @@ sessd_db_rollback(struct sessd_db *db)
 
 static const char session_list_base_sql[] =
 	"SELECT session_id, event_id, user, tty, host, service, timestamp_us, "
-	"logout_us, status, type, pid, pid_start_ticks, container FROM events "
+	"logout_us, status, type, pid, container FROM events "
 	"WHERE type IN (1, 3) AND status IN (1, 2)";
 
 /**

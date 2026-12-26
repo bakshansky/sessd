@@ -51,7 +51,6 @@ enum sweep_write_op {
 	OP_ABORT_EXPIRED,
 	OP_LASTLOG_UPSERT,
 	OP_PRUNE_BEFORE,
-	OP_CLOSE_BY_PID,
 	OP_CLOSE_BOOT_MISMATCH,
 };
 
@@ -236,7 +235,6 @@ sweep_event(const char *id, enum sessd_event_status status)
 	event.service = "sshd";
 	event.source_ip = "192.0.2.10";
 	event.pid = 4242;
-	event.pid_start_ticks = 777;
 	event.boot_id = "boot-old";
 	event.logout_us = status == SESSD_EVENT_CLOSED ? 1500 : 0;
 	return event;
@@ -345,8 +343,6 @@ invoke_write(enum sweep_write_op op, struct sessd_db *db)
 		return sessd_db_lastlog_upsert(db, &entry);
 	case OP_PRUNE_BEFORE:
 		return sessd_db_prune_before(db, 2000, NULL);
-	case OP_CLOSE_BY_PID:
-		return sessd_db_session_close_by_pid(db, 4242, 777, true, NULL);
 	case OP_CLOSE_BOOT_MISMATCH:
 		return sessd_db_session_close_boot_mismatch(db, "boot-new", NULL);
 	}
@@ -459,10 +455,13 @@ static const struct {
 	enum sweep_write_op op;
 	const char         *name;
 } write_ops[] = {
-	{ OP_EVENT_INSERT, "event_insert" },     { OP_EVENT_CONFIRM, "event_confirm" },
-	{ OP_EVENT_CLOSE, "event_close" },       { OP_ABORT_EXPIRED, "abort_expired" },
-	{ OP_LASTLOG_UPSERT, "lastlog_upsert" }, { OP_PRUNE_BEFORE, "prune_before" },
-	{ OP_CLOSE_BY_PID, "close_by_pid" },     { OP_CLOSE_BOOT_MISMATCH, "close_boot_mismatch" },
+	{ OP_EVENT_INSERT, "event_insert" },
+	{ OP_EVENT_CONFIRM, "event_confirm" },
+	{ OP_EVENT_CLOSE, "event_close" },
+	{ OP_ABORT_EXPIRED, "abort_expired" },
+	{ OP_LASTLOG_UPSERT, "lastlog_upsert" },
+	{ OP_PRUNE_BEFORE, "prune_before" },
+	{ OP_CLOSE_BOOT_MISMATCH, "close_boot_mismatch" },
 };
 
 static const struct {
@@ -485,7 +484,7 @@ static const struct {
 	{ SQLITE_NOMEM, "NOMEM" },       { SQLITE_CONSTRAINT, "CONSTRAINT" },
 };
 
-_Static_assert(SESSD_ARRAY_SIZE(write_ops) == 8U, "expected 8 write functions");
+_Static_assert(SESSD_ARRAY_SIZE(write_ops) == 7U, "expected 7 write functions");
 _Static_assert(SESSD_ARRAY_SIZE(fault_stages) == 4U, "expected 4 injection stages");
 _Static_assert(SESSD_ARRAY_SIZE(sqlite_codes) == 8U, "expected 8 SQLite error codes");
 
@@ -507,7 +506,7 @@ test_fault_sweep(void)
 	/* The sweep covers every (write op, fault stage, SQLite code) combination. */
 	ASSERT_EQ_INT((int)(SESSD_ARRAY_SIZE(write_ops) * SESSD_ARRAY_SIZE(fault_stages) *
 	                    SESSD_ARRAY_SIZE(sqlite_codes)),
-	              8 * 4 * 8);
+	              7 * 4 * 8);
 	return 0;
 }
 

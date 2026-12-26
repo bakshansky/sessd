@@ -14,14 +14,14 @@ or `ops/` provisioning tree.
 The `ci-deep.yml` `live-systemd-vm` job runs on a disposable GitHub-hosted
 `ubuntu-latest` VM with systemd PID 1 and covers:
 
-- `systemd-privileges` -- exact capability-mask check with `sessd.service`
+- `systemd-privileges` -- zero-capability privilege check with `sessd.service`
   installed under the full unit sandbox;
 - `live-state-systemd` -- logind restart and kill/restore, `NameOwnerChanged`
   in both directions, PAM/logind deduplication, `machinectl`, and idle hints
   where the environment supports them.
 
 The `ci-deep.yml` `containerized-sessd` job checks a host-PID container login
-closed through netlink and the private-PID-namespace warning without
+closed through pidfd monitoring and the private-PID-namespace warning without
 `--pid=host`; the `sandbox-mac` job checks AppArmor enforcement for the running
 daemon. The package matrix (`matrix-manifest`, `aarch64-native`,
 `musl-build-test`) and the `coverage-vm-live-state` coverage of
@@ -44,8 +44,8 @@ the workflow list and runner roles are in
 
 The profile is `contrib/apparmor/usr.sbin.sessd`:
 
-- allows only `cap_net_admin` and `cap_sys_ptrace`;
-- allows UNIX and netlink sockets;
+- allows no Linux capabilities;
+- allows UNIX sockets;
 - allows `/run/sessd`, `/var/lib/sessd`, `/etc/sessd/sessd.conf`,
   `/etc/machine-id`, `/var/log/wtmp`, `/var/log/btmp`, the D-Bus and systemd
   journal sockets, and the required `/proc` stat, status, cgroup, and boot ID
@@ -88,7 +88,7 @@ The `sandbox-mac` job starts `sessd.service` with the unit sandbox:
 - `PrivateDevices=yes`, `DevicePolicy=closed`;
 - `MemoryDenyWriteExecute=yes`;
 - `SystemCallFilter=@system-service`;
-- `RestrictAddressFamilies=AF_UNIX AF_NETLINK`;
+- `RestrictAddressFamilies=AF_UNIX`;
 - `NoNewPrivileges=yes`, `RestrictSUIDSGID=yes`, `LockPersonality=yes`,
   `RestrictRealtime=yes`;
 - `UMask=0077`, `LimitCORE=0`, `MemoryHigh=192M`, and `MemoryMax=256M`.

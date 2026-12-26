@@ -3,15 +3,18 @@
 
 # Service management
 
-`sessd` runs as the unprivileged `sessd` account with exactly
-`CAP_NET_ADMIN` and `CAP_SYS_PTRACE`. It refuses to start as UID 0. The service
-manager or init script drops to the account and grants those capabilities.
+`sessd` runs as the unprivileged `sessd` account with **zero Linux
+capabilities**. All five capability sets (`CapInh`, `CapPrm`, `CapEff`,
+`CapBnd`, `CapAmb`) are empty and `NoNewPrivs` is set. It refuses to start as
+UID 0. The service manager or init script drops to the account and clears all
+capabilities.
 
-The two capabilities serve the PID monitor and are **not** a security
-boundary: `CAP_SYS_PTRACE` can inspect other processes and `CAP_NET_ADMIN` is
-broad. Confinement comes from the systemd sandbox and the AppArmor profile,
-not from the capability set. The SELinux policy is an example that no package
-installs or enforces; see [SELinux policy is an example](../limitations.md#selinux-policy-is-an-example).
+Live sessions are closed by polling the peer pidfd obtained with `SO_PEERPIDFD`
+at `accept(2)`; Linux >= 6.5 is required. No netlink subscription,
+`/proc/<pid>/stat` inspection, or privileged process monitoring is needed.
+Confinement comes from the systemd sandbox and the AppArmor profile, not from
+capabilities. The SELinux policy is an example that no package installs or
+enforces; see [SELinux policy is an example](../limitations.md#selinux-policy-is-an-example).
 
 The default paths and their modes come from the shared packaging conventions;
 see [Installed paths and modes](../packaging/conventions.md#installed-paths-and-modes).
@@ -28,10 +31,9 @@ sudo systemctl restart sessd
 journalctl -u sessd -f
 ```
 
-The unit sets `User=sessd`, `Group=sessd`,
-`AmbientCapabilities=CAP_NET_ADMIN CAP_SYS_PTRACE`, and a restricted
-`CapabilityBoundingSet`. It also enables `StateDirectory=sessd`,
-`RuntimeDirectory=sessd`, and a sandbox described in
+The unit sets `User=sessd`, `Group=sessd`, an empty
+`CapabilityBoundingSet=`, and `NoNewPrivileges=yes`. It also enables
+`StateDirectory=sessd`, `RuntimeDirectory=sessd`, and a sandbox described in
 [../security.md](../security.md).
 
 On Arch Linux the client binary is `sessd-lastlog2`, not `lastlog2`, because
@@ -50,15 +52,15 @@ sudo rc-service sessd restart
 ```
 
 The script uses `supervise-daemon` with `command_user="sessd:sessd"` and
-ambient capabilities:
+`setpriv --bounding-set=-all --no-new-privs` to drop all capabilities and set
+the no-new-privs flag:
 
 ```text
 command_user="sessd:sessd"
-supervise_daemon_args="--capabilities ^cap_net_admin,^cap_sys_ptrace"
+command_args="... setpriv --bounding-set=-all --no-new-privs ..."
 ```
 
-`--chuid` is not an OpenRC option, and the `^` prefix makes the capabilities
-ambient so they survive the setuid transition. `start_pre` create and fix
+`--chuid` is not an OpenRC option. `start_pre` creates and fixes
 `/var/lib/sessd` (`0700 sessd:sessd`) and `/var/lib/sessd/spool`
 (`2770 root:sessd`). `output_logger="logger -t sessd -p daemon.info"` and
 `error_logger="logger -t sessd -p daemon.err"` send stdout and stderr to syslog;
@@ -81,16 +83,13 @@ The run script creates `/var/lib/sessd` (`0700`), `/var/lib/sessd/spool`
 ```sh
 setpriv --reuid=sessd --regid=sessd --clear-groups \
     --bounding-set=-all \
-    --inh-caps=+net_admin,+sys_ptrace \
-    --ambient-caps=+net_admin,+sys_ptrace \
     --no-new-privs \
     /usr/sbin/sessd --foreground --config /etc/sessd/sessd.conf
 ```
 
-`--bounding-set=-all` clears the bounding set, `--no-new-privs` sets the
-no-new-privs flag, and the inheritable/ambient sets carry the two capabilities
-across the setuid transition; together these stop the daemon regaining
-privileges through a setuid helper. `/etc/sv/sessd/conf` can override `OPTS`.
+`--bounding-set=-all` clears the bounding set and `--no-new-privs` sets the
+no-new-privs flag, so the daemon cannot regain privileges through a setuid
+helper. `/etc/sv/sessd/conf` can override `OPTS`.
 
 ## Slackware
 
@@ -104,43 +103,30 @@ sudo /etc/rc.d/rc.sessd stop
 ```
 
 Add `/etc/rc.d/rc.sessd start` to `/etc/rc.d/rc.local` for boot. The script
-applies the state and spool modes, then uses `setpriv` with the same two
-capabilities. It stores the PID in `/var/run/sessd.pid` and waits until
-`/run/sessd/io.sessd` appears.
+applies the state and spool modes, then uses `setpriv --bounding-set=-all
+--no-new-privs` with no capabilities. It stores the PID in `/var/run/sessd.pid`
+and waits until `/run/sessd/io.sessd` appears.
 
 ## Manual foreground start
 
 For a controlled test, start the daemon from a root shell after dropping
-privileges and granting capabilities:
-
-```sh
-sudo capsh --user=sessd \
-    --caps=cap_net_admin,cap_sys_ptrace+eip \
-    --addamb=cap_net_admin,cap_sys_ptrace --no-new-privs -- \
-    -c '/usr/sbin/sessd --foreground --config /etc/sessd/sessd.conf'
-```
-
-`+ep` grants effective/permitted capabilities, but they are lost when `capsh`
-changes the user. `+eip` plus `--addamb` adds them to the ambient set, so the
-caps survive the setuid transition. `--no-new-privs` mirrors the systemd unit.
-
-Alternatively use `setpriv` with an explicit bounding set and no-new-privs, as
-in the runit script:
+privileges and clearing all capabilities:
 
 ```sh
 sudo setpriv --reuid=sessd --regid=sessd --clear-groups \
     --bounding-set=-all \
-    --inh-caps=+net_admin,+sys_ptrace \
-    --ambient-caps=+net_admin,+sys_ptrace \
     --no-new-privs \
     /usr/sbin/sessd --foreground --config /etc/sessd/sessd.conf
 ```
 
-Do not run the binary as root: it exits with an error by design.
+`--bounding-set=-all` gives an empty bounding set and `--no-new-privs` sets the
+no-new-privs flag. Do not use `capsh` to grant capabilities: the daemon fails
+closed if any capability is present. Do not run the binary as root: it exits
+with an error by design.
 
 ## Reload and shutdown
 
-`SIGHUP` reloads `log_level`, `prune_after_days`, and shadow settings. See
+`SIGHUP` reloads `log_level` and `prune_after_days` only. See
 [../usage/configuration.md](../usage/configuration.md). `SIGTERM` and `SIGINT`
 request a clean shutdown; the daemon drains the Varlink server, writes the
 clean-shutdown marker, then exits. `SIGPIPE` is ignored.

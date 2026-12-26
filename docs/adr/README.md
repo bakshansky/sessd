@@ -14,8 +14,8 @@ current system, so a reader doesn't have to guess what 'superseded' means.
 | [0003](0003-licensing.md) | MIT OR Apache-2.0 |
 | [0004](0004-json.md) | jansson for JSON |
 | [0005](0005-threading.md) | Single-threaded poll loop with synchronous writes |
-| [0006](0006-authorization.md) | Socket authorization and capabilities |
+| [0006](0006-authorization.md) | Socket authorization and zero-capability model |
 | [0007](0007-core-and-config.md) | Core archive boundary and configuration |
 | [0008](0008-pam-integration.md) | PAM module, atomic login, and fallback spool |
-| [0009](0009-live-state-and-pid.md) | live-state modes, logind merge, PID monitor |
-| [0010](0010-legacy-and-migration.md) | Legacy wtmp/btmp writer and migration |
+| [0009](0009-live-state-and-pid.md) | live-state modes, logind merge, pidfd PID monitor |
+| [0010](0010-legacy-and-migration.md) | Legacy file import and offline readers |

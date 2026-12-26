@@ -32,7 +32,7 @@ cleanup() {
 trap cleanup 0 1 2 15
 
 start_daemon() {
-	"$SESSD" --foreground --config "$TMP/sessd.conf" >"$TMP/daemon.out" 2>"$TMP/daemon.err" &
+	"$ROOT/tests/helpers/daemon_launcher.sh" "$SESSD" --foreground --config "$TMP/sessd.conf" >"$TMP/daemon.out" 2>"$TMP/daemon.err" &
 	DAEMON_PID=$!
 	i=0
 	while [ "$i" -lt 100 ]; do
@@ -89,17 +89,17 @@ now_us = now * 1_000_000
 db = sqlite3.connect(db_path)
 db.execute(
 	"INSERT INTO events (session_id,event_id,timestamp_us,type,status,user,tty,host,service,"
-	"source_ip,container,pid,pid_start_ticks,boot_id,logout_us,created_us) "
-	"VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+	"source_ip,container,pid,boot_id,logout_us,created_us) "
+	"VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
 	("s-alice", "clients-alice", now_us - 60_000_000, 1, 1, "alice", "pts/0",
-	 "198.51.100.1", "sshd", "", "", 100, 0, None, None, now_us),
+	 "198.51.100.1", "sshd", "", "", 100, None, None, now_us),
 )
 db.execute(
 	"INSERT INTO events (session_id,event_id,timestamp_us,type,status,user,tty,host,service,"
-	"source_ip,container,pid,pid_start_ticks,boot_id,logout_us,created_us) "
-	"VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+	"source_ip,container,pid,boot_id,logout_us,created_us) "
+	"VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
 	("s-bob", "clients-bob", now_us - 120_000_000, 1, 1, "bob", "tty1",
-	 "", "login", "", "", 200, 0, None, None, now_us),
+	 "", "login", "", "", 200, None, None, now_us),
 )
 db.execute(
 	"UPDATE events SET status=2, logout_us=? WHERE session_id='s-bob'",
@@ -107,10 +107,10 @@ db.execute(
 )
 db.execute(
 	"INSERT INTO events (session_id,event_id,timestamp_us,type,status,user,tty,host,service,"
-	"source_ip,container,pid,pid_start_ticks,boot_id,logout_us,created_us) "
-	"VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+	"source_ip,container,pid,boot_id,logout_us,created_us) "
+	"VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
 	("s-failed", "clients-failed", now_us - 10_000_000, 4, 2, "mallory", "ssh",
-	 "203.0.113.9", "sshd", "", "", 0, 0, "", now_us - 10_000_000, now_us),
+	 "203.0.113.9", "sshd", "", "", 0, "", now_us - 10_000_000, now_us),
 )
 db.commit()
 db.close()
@@ -126,6 +126,13 @@ with open(wtmp_path, "wb") as handle:
 	handle.write(record(8, "bob", "tty1", "", 200, now - 30))
 PY
 start_daemon
+python3 - "$TMP/history.db" <<'PY'
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("UPDATE events SET status=1, logout_us=NULL WHERE session_id='s-alice'")
+db.commit()
+db.close()
+PY
 
 "$LAST2" --socket "$TMP/io.sessd" >"$TMP/last2.out" 2>"$TMP/last2.err" ||
 	fail "last2 failed"

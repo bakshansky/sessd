@@ -26,7 +26,6 @@
 #include "sessd/log.h"
 #include "sessd/pid_monitor.h"
 #include "sessd/session.h"
-#include "sessd/shadow.h"
 
 /* Compile daemon.c directly into this translation unit. The linker --wrap
  * symbols below must therefore intercept calls made from these definitions,
@@ -42,14 +41,6 @@ static volatile bool g_async_check_active;
 static volatile bool g_unsafe_called;
 static volatile int  g_poll_eintr_budget;
 static volatile int  g_read_eintr_budget;
-
-static int  g_shadow_fd_a = -1;
-static int  g_shadow_fd_b = -1;
-static int  g_shadow_notify_fd = -1;
-static int  g_shadow_reads_a;
-static int  g_shadow_reads_b;
-static bool g_shadow_swapped;
-static char g_shadow_dummy;
 
 static int reload_notify_fd = -1;
 
@@ -104,10 +95,6 @@ void *__wrap_malloc(size_t size);
 char *__wrap_strsignal(int signo);
 void  __real_sessd_log_info(const char *format, ...);
 void  __wrap_sessd_log_info(const char *format, ...);
-int   __real_sessd_shadow_inotify_fd(const struct sessd_shadow *shadow);
-int   __wrap_sessd_shadow_inotify_fd(const struct sessd_shadow *shadow);
-int   __real_sessd_shadow_process_events(struct sessd_shadow *shadow, int revents);
-int   __wrap_sessd_shadow_process_events(struct sessd_shadow *shadow, int revents);
 
 int
 __wrap_pipe(int fds[2])
@@ -198,47 +185,6 @@ __wrap_sessd_log_info(const char *format, ...)
 	if (g_async_check_active) {
 		g_unsafe_called = true;
 	}
-}
-
-int
-__wrap_sessd_shadow_inotify_fd(const struct sessd_shadow *shadow)
-{
-	(void)shadow;
-	return g_shadow_swapped ? g_shadow_fd_b : g_shadow_fd_a;
-}
-
-int
-__wrap_sessd_shadow_process_events(struct sessd_shadow *shadow, int revents)
-{
-	unsigned char byte = 0;
-	int           fd;
-	int           flags;
-	ssize_t       count;
-
-	(void)shadow;
-	(void)revents;
-	fd = g_shadow_swapped ? g_shadow_fd_b : g_shadow_fd_a;
-	if (fd < 0) {
-		return 0;
-	}
-	flags = fcntl(fd, F_GETFL);
-	if (flags >= 0) {
-		(void)fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-	}
-	count = read(fd, &byte, 1U);
-	if (count == 1) {
-		if (g_shadow_swapped) {
-			g_shadow_reads_b += 1;
-			if (g_shadow_notify_fd >= 0) {
-				ssize_t written = write(g_shadow_notify_fd, "S", 1U);
-
-				(void)written;
-			}
-		} else {
-			g_shadow_reads_a += 1;
-		}
-	}
-	return 0;
 }
 
 // NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
@@ -628,148 +574,6 @@ test_sigbus_crash_consistency(void)
 	return 0;
 }
 
-/* T4 - stale inotify fd after a reload in the same poll tick as SIGHUP. */
-
-#ifdef HAVE_SHADOW
-static int  g_shadow_write_b = -1;
-static int  g_shadow_gate_fd = -1;
-static bool g_shadow_gate_consumed;
-
-static int
-swap_reloader(void *userdata)
-{
-	ssize_t written;
-
-	(void)userdata;
-	if (!g_shadow_gate_consumed) {
-		char byte = 0;
-
-		g_shadow_gate_consumed = true;
-		do {
-			written = read(g_shadow_gate_fd, &byte, 1U);
-		} while (written < 0 && errno == EINTR);
-	}
-	g_shadow_swapped = true;
-	/* The fd swap also re-arms an event on the new descriptor B. */
-	written = write(g_shadow_write_b, "E", 1U);
-	(void)written;
-	written = write(g_shadow_notify_fd, "R", 1U);
-	(void)written;
-	return 0;
-}
-#endif
-
-static int
-test_stale_inotify_fd(void)
-{
-#ifdef HAVE_SHADOW
-	int               pipe_a[2];
-	int               pipe_b[2];
-	int               ready[2];
-	int               notify[2];
-	int               gate[2];
-	int               report[2];
-	int               status = 0;
-	pid_t             pid;
-	char              bytes[4];
-	char              report_text[64];
-	size_t            received = 0U;
-	struct daemon_ctx ctx = { 0 };
-
-	ASSERT_EQ_INT(pipe(pipe_a), 0);
-	ASSERT_EQ_INT(pipe(pipe_b), 0);
-	ASSERT_EQ_INT(pipe(ready), 0);
-	ASSERT_EQ_INT(pipe(notify), 0);
-	ASSERT_EQ_INT(pipe(gate), 0);
-	ASSERT_EQ_INT(pipe(report), 0);
-
-	pid = fork();
-	ASSERT_TRUE(pid >= 0);
-	if (pid == 0) {
-		int rc;
-
-		(void)close(pipe_a[1]);
-		(void)close(ready[0]);
-		(void)close(notify[0]);
-		(void)close(gate[1]);
-		(void)close(report[0]);
-		g_shadow_fd_a = pipe_a[0];
-		g_shadow_fd_b = pipe_b[0];
-		g_shadow_write_b = pipe_b[1];
-		g_shadow_notify_fd = notify[1];
-		g_shadow_reads_a = 0;
-		g_shadow_reads_b = 0;
-		g_shadow_swapped = false;
-		g_shadow_gate_fd = gate[0];
-		g_shadow_gate_consumed = false;
-		ctx.shadow = (struct sessd_shadow *)&g_shadow_dummy;
-		ctx.reload = swap_reloader;
-		child_prepare_ready(ready[1]);
-		(void)alarm(20);
-		rc = daemon_run(&ctx);
-		(void)snprintf(report_text, sizeof(report_text), "%d/%d/%d", g_shadow_reads_a,
-		               g_shadow_reads_b, rc);
-		(void)write_all(report[1], report_text, strlen(report_text));
-		_exit(rc == 0 ? 0 : 1);
-	}
-
-	(void)close(pipe_a[0]);
-	(void)close(pipe_b[0]);
-	(void)close(ready[1]);
-	(void)close(notify[1]);
-	(void)close(gate[0]);
-	(void)close(report[1]);
-	g_shadow_write_b = pipe_b[1];
-	ASSERT_EQ_INT(parent_wait_ready(ready[0]), 0);
-	ASSERT_EQ_INT(kill(pid, SIGHUP), 0);
-	/* Hold the reload inside handle_signal_pipe() until both descriptors are
-	 * readable, so the stale poll set must be discarded and rebuilt. */
-	{
-		struct pollfd descriptors[2] = {
-			{ .fd = pipe_a[1], .events = POLLOUT, .revents = 0 },
-			{ .fd = pipe_b[1], .events = POLLOUT, .revents = 0 },
-		};
-
-		ASSERT_TRUE(poll(descriptors, 2, 3000) == 2);
-	}
-	ASSERT_EQ_INT(write_all(gate[1], "G", 1U), 0);
-
-	/* 'R' from the reload, then 'S' from processing the new fd B. */
-	ASSERT_EQ_INT(read_byte_timeout(notify[0], 3000, &bytes[0]), 0);
-	ASSERT_EQ_INT(bytes[0], (int)'R');
-	ASSERT_EQ_INT(read_byte_timeout(notify[0], 3000, &bytes[1]), 0);
-	ASSERT_EQ_INT(bytes[1], (int)'S');
-
-	ASSERT_EQ_INT(kill(pid, SIGTERM), 0);
-	ASSERT_EQ_INT(wait_for_child(pid, &status), 0);
-	ASSERT_TRUE(WIFEXITED(status));
-	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
-
-	while (received + 1U < sizeof(report_text)) {
-		ssize_t count = read(report[0], report_text + received,
-		                     sizeof(report_text) - received - 1U);
-
-		if (count <= 0) {
-			break;
-		}
-		received += (size_t)count;
-	}
-	report_text[received] = '\0';
-	ASSERT_TRUE(strcmp(report_text, "0/1/0") == 0);
-
-	(void)close(pipe_a[1]);
-	(void)close(pipe_b[1]);
-	(void)close(ready[0]);
-	(void)close(notify[0]);
-	(void)close(gate[1]);
-	(void)close(report[0]);
-	return 0;
-#else
-	(void)g_shadow_dummy;
-	return 0;
-#endif
-}
-
 /* T5 - async-signal-safety of on_signal(), with daemon.c in this TU. */
 
 static int
@@ -935,190 +739,10 @@ test_fork_storm_detach(void)
 	return 0;
 }
 
-/* T7 - netlink drain property under mixed error conditions. */
-
-#define SESSD_FAKE_NETLINK_FD 55
-
-struct recv_step {
-	int   result;
-	pid_t pid;
-};
-
-static struct recv_step g_steps[64];
-static size_t           g_step_count;
-static size_t           g_step_index;
-static int              g_recv_calls;
-static int              g_close_calls;
-static bool             g_infinite_eintr;
-static bool             g_infinite_events;
-
-static int
-fake_read_boot_id(char *out, size_t size)
-{
-	(void)out;
-	(void)size;
-	return 0;
-}
-
-static int
-fake_read_start_ticks(pid_t pid, int64_t *out)
-{
-	(void)pid;
-	*out = 0;
-	return 0;
-}
-
-static int
-fake_probe_alive(pid_t pid)
-{
-	(void)pid;
-	return 0;
-}
-
-static int
-fake_netlink_open(void)
-{
-	return SESSD_FAKE_NETLINK_FD;
-}
-
-static int
-fake_netlink_recv(int fd, pid_t *pid, int64_t *start_ticks, bool *has_start_ticks)
-{
-	(void)fd;
-	g_recv_calls += 1;
-	if (g_infinite_eintr) {
-		return -EINTR;
-	}
-	if (g_infinite_events) {
-		*pid = 700;
-		*start_ticks = 0;
-		*has_start_ticks = false;
-		return 1;
-	}
-	if (g_step_index >= g_step_count) {
-		return 0;
-	}
-	{
-		struct recv_step step = g_steps[g_step_index];
-
-		g_step_index += 1U;
-		if (step.result == 1) {
-			*pid = step.pid;
-			*start_ticks = 0;
-			*has_start_ticks = false;
-		}
-		return step.result;
-	}
-}
-
-static void
-fake_netlink_close(int fd)
-{
-	(void)fd;
-	g_close_calls += 1;
-}
-
-static const struct sessd_pid_monitor_ops fake_ops = {
-	.read_boot_id = fake_read_boot_id,
-	.read_start_ticks = fake_read_start_ticks,
-	.probe_alive = fake_probe_alive,
-	.netlink_open = fake_netlink_open,
-	.netlink_recv = fake_netlink_recv,
-	.netlink_close = fake_netlink_close,
-};
-
-static int
-insert_process_session(struct sessd_db *db, const char *id, pid_t pid)
-{
-	struct sessd_event_t event = {
-		.event_id = id,
-		.session_id = id,
-		.timestamp_us = INT64_C(100),
-		.type = SESSD_EVENT_LOGIN,
-		.status = SESSD_EVENT_CONFIRMED,
-		.user = "alice",
-		.tty = "pts/0",
-		.pid = pid,
-	};
-
-	return sessd_db_event_insert(db, &event, NULL);
-}
-
-static void
-drain_reset(void)
-{
-	g_step_count = 0U;
-	g_step_index = 0U;
-	g_recv_calls = 0;
-	g_close_calls = 0;
-	g_infinite_eintr = false;
-	g_infinite_events = false;
-}
-
-static int
-drain_check(size_t expected_calls, int64_t expected_closed, int expected_fd, int expected_closes)
-{
-	struct sessd_db             *db = NULL;
-	struct sessd_session_manager session;
-	struct sessd_pid_monitor     monitor;
-	int64_t                      closed = -1;
-	int                          rc;
-
-	ASSERT_EQ_INT(sessd_db_open(":memory:", &db), 0);
-	ASSERT_EQ_INT(sessd_session_init(&session, db, SESSD_SESSION_DEFAULT_TIMEOUT_US), 0);
-	ASSERT_EQ_INT(insert_process_session(db, "nl-a", 700), 0);
-	ASSERT_EQ_INT(insert_process_session(db, "nl-b", 701), 0);
-	ASSERT_EQ_INT(sessd_pid_monitor_init(&monitor, db, &session, &fake_ops, 1000), 0);
-	ASSERT_EQ_INT(sessd_pid_monitor_netlink_fd(&monitor), SESSD_FAKE_NETLINK_FD);
-
-	rc = sessd_pid_monitor_netlink_drain(&monitor, &closed);
-	ASSERT_EQ_INT(rc, 0);
-	ASSERT_TRUE(g_recv_calls <= 256);
-	ASSERT_EQ_INT(g_recv_calls, (int)expected_calls);
-	ASSERT_EQ_INT((int)closed, (int)expected_closed);
-	ASSERT_EQ_INT(sessd_pid_monitor_netlink_fd(&monitor), expected_fd);
-	ASSERT_EQ_INT(g_close_calls, expected_closes);
-
-	sessd_pid_monitor_destroy(&monitor);
-	(void)sessd_db_close(db);
-	return 0;
-}
-
-static int
-test_netlink_drain_property(void)
-{
-	drain_reset();
-	g_steps[g_step_count++] = (struct recv_step){ .result = -EINTR };
-	g_steps[g_step_count++] = (struct recv_step){ .result = 1, .pid = 700 };
-	g_steps[g_step_count++] = (struct recv_step){ .result = -EINTR };
-	g_steps[g_step_count++] = (struct recv_step){ .result = 1, .pid = 701 };
-	g_steps[g_step_count++] = (struct recv_step){ .result = -ENOBUFS };
-	/* EINTR retries, two exits are closed, ENOBUFS keeps the fd. */
-	ASSERT_EQ_INT(drain_check(5U, 2, SESSD_FAKE_NETLINK_FD, 0), 0);
-
-	drain_reset();
-	g_steps[g_step_count++] = (struct recv_step){ .result = 1, .pid = 700 };
-	g_steps[g_step_count++] = (struct recv_step){ .result = -EIO };
-	/* EIO closes the fd after accounting for the events already drained. */
-	ASSERT_EQ_INT(drain_check(2U, 1, -1, 1), 0);
-
-	drain_reset();
-	g_infinite_eintr = true;
-	ASSERT_EQ_INT(drain_check(256U, 0, SESSD_FAKE_NETLINK_FD, 0), 0);
-
-	drain_reset();
-	g_infinite_events = true;
-	/* Endless events are bounded; only the first pid closes a session. */
-	ASSERT_EQ_INT(drain_check(256U, 1, SESSD_FAKE_NETLINK_FD, 0), 0);
-	drain_reset();
-	return 0;
-}
-
 static const struct sessd_test_case cases[] = {
-	RUN_TEST(test_saturated_self_pipe),       RUN_TEST(test_reload_clear_window),
-	RUN_TEST(test_sigbus_crash_consistency),  RUN_TEST(test_stale_inotify_fd),
-	RUN_TEST(test_signal_handler_async_safe), RUN_TEST(test_fork_storm_detach),
-	RUN_TEST(test_netlink_drain_property),
+	RUN_TEST(test_saturated_self_pipe),      RUN_TEST(test_reload_clear_window),
+	RUN_TEST(test_sigbus_crash_consistency), RUN_TEST(test_signal_handler_async_safe),
+	RUN_TEST(test_fork_storm_detach),
 };
 
 TEST_MAIN(cases)

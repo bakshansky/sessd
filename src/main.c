@@ -13,6 +13,7 @@
 #include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 
 #include "sessd-version.h"
@@ -25,56 +26,26 @@
 #include "sessd/log.h"
 #include "sessd/pid_monitor.h"
 #include "sessd/session.h"
-#include "sessd/shadow.h"
 #include "sessd/spool.h"
 #include "sessd/spool_replay.h"
 #include "sessd/util_string.h"
 #include "sessd/util_time.h"
 #include "sessd/varlink.h"
 
-/* The test escape hatch must never reach a release binary. Meson defines
- * SESSD_TEST_ALLOW_UNPRIVILEGED=1 only for the non-installed sessd-test
- * helper and the unit-test entry points. A release build that defines the
- * macro at all (for example `-DSESSD_TEST_ALLOW_UNPRIVILEGED=0`, or with a
- * different value) is rejected here. */
-#ifdef SESSD_TEST_ALLOW_UNPRIVILEGED
-#	if SESSD_TEST_ALLOW_UNPRIVILEGED != 1
-#		error "SESSD_TEST_ALLOW_UNPRIVILEGED is only valid in a test build (value must be 1)"
-#	endif
-#	ifndef BUILD_TESTING
-/* A value of 1 is the meson test-build marker; promote it to BUILD_TESTING
- * so the release gate below stays explicit. */
-#		define BUILD_TESTING 1
-#	endif
-#endif
+/* Linux >= 6.5 introduced SO_PEERPIDFD, which the PID monitor needs for
+ * capability-free process-exit detection. Checked at startup so older kernels
+ * fail closed before any database or socket is touched. */
+#define SESSD_MIN_KERNEL_MAJOR 6U
+#define SESSD_MIN_KERNEL_MINOR 5U
 
-/* Linux capability numbers are stable ABI values (capability.h). 12 and 19
- * will still be NetAdmin and Ptrace long after your favourite init system has
- * been replaced twice. Libcap is not worth dependency for two integers. */
-#define SESSD_CAP_NET_ADMIN 12U
-#define SESSD_CAP_SYS_PTRACE 19U
-#define SESSD_REQUIRED_CAPS                                                                        \
-	((UINT64_C(1) << SESSD_CAP_NET_ADMIN) | (UINT64_C(1) << SESSD_CAP_SYS_PTRACE))
-
-#if defined(__GNUC__) || defined(__clang__)
-#	define SESSD_MAYBE_UNUSED __attribute__((unused))
-#else
-#	define SESSD_MAYBE_UNUSED
-#endif
-
-/**
- * struct cap_state - the four capability sets that matter for the contract.
- *
- * CapEff must equal SESSD_REQUIRED_CAPS; CapPrm must not grant more than
- * CapEff; CapBnd must contain exactly the required bits; CapAmb must be empty
- * (systemd grants the required pair as ambient capabilities, but a stray
- * ambient bit would be silently inherited by PAM helpers).
- */
-struct cap_state {
-	uint64_t effective;
-	uint64_t permitted;
-	uint64_t bounding;
-	uint64_t ambient;
+/* Names of the five capability sets in /proc/self/status that must all be
+ * empty; a stray bit in any of them could leak into PAM helpers or be gained
+ * across exec. */
+static const char *const capability_fields[] = {
+	"CapInh:",
+	"CapPrm:",
+	"CapEff:",
+	"CapAmb:",
 };
 
 /**
@@ -184,163 +155,112 @@ read_capability_field(const char *name, uint64_t *out)
 }
 
 /**
- * read_effective_capabilities() - compatibility wrapper used by unit tests.
+ * kernel_supports_peer_pidfd() - check uname().release for Linux >= 6.5.
  *
- * Kept as a distinct entry point because test_main_helpers.c wraps read() and
- * close() to check that a read failure's errno survives cleanup; inlining it
- * would remove the seam the test needs.
+ * Parse the major and minor version numerically instead of comparing strings:
+ * "6.10" must sort after "6.5", while a vendor suffix such as "-arch1-1" and
+ * any patch component are ignored. A malformed or non-Linux release fails
+ * closed.
+ *
+ * @return true when the running kernel is at least SESSD_MIN_KERNEL_MAJOR.
+ *         SESSD_MIN_KERNEL_MINOR, false otherwise.
  */
-static int read_effective_capabilities(uint64_t *out) SESSD_MAYBE_UNUSED;
-static int
-read_effective_capabilities(uint64_t *out)
-{
-	return read_capability_field("CapEff:", out);
-}
-
-static bool has_effective_capability(uint64_t     capabilities,
-                                     unsigned int capability) SESSD_MAYBE_UNUSED;
 static bool
-has_effective_capability(uint64_t capabilities, unsigned int capability)
+kernel_supports_peer_pidfd(void)
 {
-	return (capabilities & (UINT64_C(1) << capability)) != 0U;
+	struct utsname info;
+	unsigned long  major = 0UL;
+	unsigned long  minor = 0UL;
+	char          *end = NULL;
+
+	if (uname(&info) != 0 || strcmp(info.sysname, "Linux") != 0) {
+		return false;
+	}
+	errno = 0;
+	(void)strtoul(info.release, &end, 10);
+	if (errno != 0 || end == info.release || *end != '.') {
+		return false;
+	}
+	major = strtoul(info.release, NULL, 10);
+	errno = 0;
+	minor = strtoul(end + 1U, &end, 10);
+	if (errno != 0 || end == info.release || (*end != '\0' && *end != '.' && *end != '-')) {
+		return false;
+	}
+	return major > SESSD_MIN_KERNEL_MAJOR ||
+	       (major == SESSD_MIN_KERNEL_MAJOR && minor >= SESSD_MIN_KERNEL_MINOR);
 }
 
 /**
- * read_capabilities() - read all four capability sets from /proc/self/status.
+ * require_unprivileged() - enforce the zero-capability privilege contract.
+ *
+ * The daemon must never run as UID 0 and needs no Linux capabilities: the peer
+ * pidfd from SO_PEERPIDFD replaces CAP_SYS_PTRACE and netlink. Verify all three
+ * UIDs are nonzero, NoNewPrivs is set, all four inheritable/permitted/effective/
+ * ambient capability sets in /proc/self/status are empty, and the kernel is >= 6.5
+ * before any database,
+ * socket, or spool operation. A failure is fatal, not a warning: silently
+ * continuing could leak a capability into PAM helpers.
+ *
+ * @return 0 on success, a negative errno describing the first failure.
  */
 static int
-read_capabilities(struct cap_state *out)
+require_unprivileged(void)
 {
-	if (out == NULL) {
-		return -EINVAL;
-	}
-	*out = (struct cap_state){ 0 };
-	if (read_effective_capabilities(&out->effective) != 0) {
-		return -ENOENT;
-	}
-	if (read_capability_field("CapPrm:", &out->permitted) != 0 ||
-	    read_capability_field("CapBnd:", &out->bounding) != 0 ||
-	    read_capability_field("CapAmb:", &out->ambient) != 0) {
-		return -ENOENT;
-	}
-	return 0;
-}
+	uid_t    ruid;
+	uid_t    euid;
+	uid_t    suid;
+	uint64_t mask = 0;
+	size_t   index;
+	int      rc;
 
-/**
- * drop_extra_capabilities() - shrink the bounding set to the required pair.
- *
- * prctl(PR_CAPBSET_DROP) is permitted for the current process without
- * CAP_SETPCAP as long as the bit being dropped is in its bounding set. Errors
- * are fatal: leaving an extra bound capability would allow a PAM helper to
- * regain it later.
- *
- * An exception is EPERM when the kernel has already restricted CapBnd to
- * SESSD_REQUIRED_CAPS (as systemd's CapabilityBoundingSet= does): dropping a
- * bit that is not in the bounding set fails with EPERM, so the loop would
- * otherwise crash-loop the service. Verify CapBnd from /proc/self/status
- * before treating EPERM as benign; any wider bounding set stays fatal.
- */
-static int
-drop_extra_capabilities(void)
-{
-	for (unsigned int capability = 0U; capability < 64U; ++capability) {
-		uint64_t bit = UINT64_C(1) << capability;
-
-		if ((bit & SESSD_REQUIRED_CAPS) != 0U) {
-			continue;
-		}
-		if (prctl(PR_CAPBSET_DROP, capability, 0UL, 0UL, 0UL) != 0) {
-			int saved_errno = errno;
-
-			if (saved_errno == EINVAL) {
-				/* Capability not compiled into this kernel: nothing to
-				 * drop, and treating it as fatal would break older
-				 * kernels that never had the bit in the first place. */
-				continue;
-			}
-			if (saved_errno == EPERM) {
-				uint64_t bounding = 0;
-
-				/* Re-read CapBnd on EPERM: the bounding set shrinks as
-				 * bits are dropped, so a cached value could hide a
-				 * stray capability. */
-				if (read_capability_field("CapBnd:", &bounding) == 0 &&
-				    (bounding & ~SESSD_REQUIRED_CAPS) == 0U) {
-					continue;
-				}
-			}
-			sessd_log_fatal("sessd: cannot drop capability %u from bounding set: %s\n",
-			                capability, strerror(saved_errno));
-			return -saved_errno;
-		}
-	}
-	return 0;
-}
-
-/**
- * require_privileges() - enforce the non-root capability contract.
- *
- * The daemon must never run as UID 0; systemd starts it as `sessd` and grants
- * only CAP_NET_ADMIN and CAP_SYS_PTRACE as ambient capabilities. Verify the
- * exact effective mask (not just two bits), check the permitted/bounding/
- * ambient sets for strays, then drop every other bit from the bounding set
- * before any database, socket, or spool operation. A failure is fatal, not a
- * warning: silently continuing would run with an unexpected privilege set.
- */
-static int require_privileges(void) SESSD_MAYBE_UNUSED;
-static int
-require_privileges(void)
-{
-	struct cap_state caps;
-	int              rc;
-
-	if (geteuid() == 0) {
-		sessd_log_fatal(
-			"sessd must not run as root. Start it via systemd "
-			"(sessd.service) which drops privileges to user 'sessd' and sets required "
-			"capabilities. For manual testing, use `setpriv --reuid=sessd "
-			"--regid=sessd --clear-groups --bounding-set=-all "
-			"--caps=cap_net_admin,cap_sys_ptrace+eip "
-			"--ambient-caps=cap_net_admin,cap_sys_ptrace -- ./sessd ...`\n");
-		return -EPERM;
-	}
-	rc = read_capabilities(&caps);
-	if (rc != 0) {
-		sessd_log_fatal("sessd: cannot read capabilities from /proc/self/status: %s\n",
-		                strerror(-rc));
+	if (getresuid(&ruid, &euid, &suid) != 0) {
+		rc = -errno;
+		sessd_log_fatal("sessd: cannot read process UIDs: %s\n", strerror(-rc));
 		return rc;
 	}
-	if (caps.effective != SESSD_REQUIRED_CAPS) {
+	if (ruid == 0 || euid == 0 || suid == 0) {
 		sessd_log_fatal(
-			"sessd requires CAP_NET_ADMIN and CAP_SYS_PTRACE as the exact "
-			"effective capability set (got %016llx, expected %016llx). Start it via "
-			"sessd.service, or use `setpriv "
-			"--ambient-caps=cap_net_admin,cap_sys_ptrace` "
-			"or `capsh --caps=cap_net_admin,cap_sys_ptrace+eip "
-			"--addamb=cap_net_admin,cap_sys_ptrace --user=sessd -- -c './sessd ...'`\n",
-			(unsigned long long)caps.effective,
-			(unsigned long long)SESSD_REQUIRED_CAPS);
+			"sessd must not run as root (ruid=%u euid=%u suid=%u). Start it via "
+			"the service manager as the unprivileged 'sessd' user with no capabilities "
+			"and NoNewPrivs=1; for manual testing use `setpriv "
+			"--reuid=sessd --regid=sessd --clear-groups --bounding-set=-all "
+			"--no-new-privs -- ./sessd ...`\n",
+			(unsigned int)ruid, (unsigned int)euid, (unsigned int)suid);
 		return -EPERM;
 	}
-	if ((caps.permitted & ~SESSD_REQUIRED_CAPS) != 0U ||
-	    (caps.bounding & ~SESSD_REQUIRED_CAPS) != 0U ||
-	    (caps.ambient & ~SESSD_REQUIRED_CAPS) != 0U) {
-		sessd_log_fatal(
-			"sessd rejects extra capabilities: permitted=%016llx "
-			"bounding=%016llx ambient=%016llx; only CAP_NET_ADMIN and CAP_SYS_PTRACE "
-			"are allowed\n",
-			(unsigned long long)caps.permitted, (unsigned long long)caps.bounding,
-			(unsigned long long)caps.ambient);
-		return -EPERM;
+	if (prctl(PR_GET_NO_NEW_PRIVS, 0UL, 0UL, 0UL, 0UL) != 1) {
+		int         saved_errno = errno;
+		const char *reason = saved_errno != 0 ? strerror(saved_errno) : "flag is not set";
+
+		sessd_log_fatal("sessd requires NoNewPrivs=1 on Linux >= 6.5 with no capabilities "
+		                "(prctl(PR_GET_NO_NEW_PRIVS): %s). Start it with "
+		                "NoNewPrivileges=yes or `setpriv --no-new-privs`\n",
+		                reason);
+		return saved_errno != 0 ? -saved_errno : -EPERM;
 	}
-	if ((caps.bounding & SESSD_REQUIRED_CAPS) != SESSD_REQUIRED_CAPS) {
-		sessd_log_fatal(
-			"sessd requires CAP_NET_ADMIN and CAP_SYS_PTRACE in its bounding set\n");
-		return -EPERM;
+	for (index = 0; index < SESSD_ARRAY_SIZE(capability_fields); ++index) {
+		rc = read_capability_field(capability_fields[index], &mask);
+		if (rc != 0) {
+			sessd_log_fatal("sessd: cannot read %s from /proc/self/status: %s\n",
+			                capability_fields[index], strerror(-rc));
+			return rc;
+		}
+		if (mask != 0U) {
+			sessd_log_fatal(
+				"sessd requires zero Linux capabilities "
+				"(CapInh=CapPrm=CapEff=CapAmb=0) on Linux >= 6.5 with "
+				"NoNewPrivs=1; %s is %016llx. Start it as a non-root user with "
+				"`setpriv --bounding-set=-all --no-new-privs`\n",
+				capability_fields[index], (unsigned long long)mask);
+			return -EPERM;
+		}
 	}
-	rc = drop_extra_capabilities();
-	if (rc != 0) {
-		return rc;
+	if (!kernel_supports_peer_pidfd()) {
+		sessd_log_fatal(
+			"sessd requires Linux >= 6.5 for SO_PEERPIDFD with zero capabilities "
+			"and NoNewPrivs=1; upgrade the kernel\n");
+		return -ENOTSUP;
 	}
 	return 0;
 }
@@ -569,7 +489,6 @@ struct main_state {
 	struct sessd_db             *db;
 	struct sessd_session_manager session;
 	struct sessd_live_state     *live_state;
-	struct sessd_shadow         *shadow;
 	struct sessd_pid_monitor     pid_monitor;
 	bool                         pid_monitor_ready;
 	struct sessd_varlink_server *varlink;
@@ -599,15 +518,13 @@ parse_cli_and_config(int argc, char **argv, struct main_state *state, int *exit_
 		return false;
 	}
 
-#ifndef SESSD_TEST_ALLOW_UNPRIVILEGED
 	/* --help and --version are informational; every daemon start is gated.
 	 * Skipping the check for them keeps a locked-down host usable enough to
 	 * read the instructions. */
-	if (require_privileges() != 0) {
+	if (require_unprivileged() != 0) {
 		*exit_code = SESSD_EXIT_FAILURE;
 		return false;
 	}
-#endif
 
 	/* Apply the private umask in both foreground and daemonized modes. The
 	 * database, WAL, and SHM inherit it; the Varlink server temporarily relaxes
@@ -631,81 +548,6 @@ parse_cli_and_config(int argc, char **argv, struct main_state *state, int *exit_
 		(void)unlink(clean_flag);
 	}
 	return true;
-}
-
-static bool
-path_exists(const char *path)
-{
-	return access(path, F_OK) == 0;
-}
-
-static bool
-environ_has_container_marker(void)
-{
-	char        buffer[8192];
-	const char *cursor;
-	const char *end;
-	ssize_t     count;
-	int         fd = open("/proc/1/environ", O_RDONLY | O_CLOEXEC);
-
-	if (fd < 0) {
-		return false;
-	}
-	count = read(fd, buffer, sizeof(buffer) - 1U);
-	(void)close(fd);
-	if (count <= 0) {
-		return false;
-	}
-	buffer[count] = '\0';
-	cursor = buffer;
-	end = buffer + count;
-	while (cursor < end) {
-		size_t length = strlen(cursor);
-
-		if (length > 10U && memcmp(cursor, "container=", 10U) == 0) {
-			return true;
-		}
-		cursor += length + 1U;
-	}
-	return false;
-}
-
-static bool
-in_container(void)
-{
-	return path_exists("/.dockerenv") || path_exists("/run/.containerenv") ||
-	       path_exists("/run/systemd/container") || path_exists("/dev/.lxc-boot-id") ||
-	       environ_has_container_marker();
-}
-
-/**
- * warn_if_private_pid_namespace() - detect a container without --pid=host.
- *
- * A container with a private PID namespace sees /proc/1 as its own init, so
- * /proc/1/root is the same inode as /. With --pid=host, /proc/1 is the host
- * init and the stat is normally denied by ptrace policy (or resolves to a
- * different root). This is a warning, not a startup failure: the daemon still
- * serves reads and explicit PAM logouts, but netlink and SO_PEERCRED cannot
- * match host processes.
- */
-static void
-warn_if_private_pid_namespace(void)
-{
-	struct stat root_stat;
-	struct stat init_root_stat;
-
-	if (!in_container()) {
-		return;
-	}
-	if (stat("/", &root_stat) != 0 || stat("/proc/1/root", &init_root_stat) != 0) {
-		return;
-	}
-	if (root_stat.st_dev != init_root_stat.st_dev ||
-	    root_stat.st_ino != init_root_stat.st_ino) {
-		return;
-	}
-	sessd_log_warn("running in a container without --pid=host; netlink and SO_PEERCRED report "
-	               "namespace-local PIDs, so sessions will not be tracked correctly\n");
 }
 
 static bool
@@ -738,7 +580,6 @@ init_daemon(struct main_state *state, int *exit_code)
 		sessd_log_warn("config: %zu unknown configuration key(s) ignored\n",
 		               state->config.ignored_keys);
 	}
-	warn_if_private_pid_namespace();
 	return true;
 }
 
@@ -795,65 +636,68 @@ init_live_state(struct main_state *state, int *exit_code)
 	return true;
 }
 
-static bool
-init_shadow(struct main_state *state, int *exit_code)
-{
-#ifdef HAVE_SHADOW
-	struct sessd_shadow_config shadow_config = {
-		.wtmp_enabled = state->config.shadow_wtmp,
-		.btmp_enabled = state->config.shadow_btmp,
-	};
-
-	if (sessd_strlcpy(shadow_config.wtmp_path, sizeof(shadow_config.wtmp_path),
-	                  state->config.shadow_wtmp_path) != 0 ||
-	    sessd_strlcpy(shadow_config.btmp_path, sizeof(shadow_config.btmp_path),
-	                  state->config.shadow_btmp_path) != 0) {
-		sessd_log_error("shadow path exceeds the internal buffer\n");
-		sessd_shadow_destroy(state->shadow);
-		sessd_live_state_destroy(state->live_state);
-		(void)sessd_db_close(state->db);
-		(void)sessd_log_shutdown();
-		*exit_code = SESSD_EXIT_FAILURE;
-		return false;
-	}
-	if (sessd_shadow_init(&shadow_config, &state->shadow) != 0) {
-		sessd_log_warn("shadow init failed, continuing without legacy files\n");
-	}
-	state->ctx.shadow = state->shadow;
-#else
-	(void)state;
-	(void)exit_code;
-#endif
-	return true;
-}
-
 static void
 replay_spool(struct main_state *state)
 {
-	int rc = sessd_daemon_spool_replay(state->db, &state->session, state->shadow,
-	                                   SESSD_SPOOL_DEFAULT_DIR);
+	int rc = sessd_daemon_spool_replay(state->db, &state->session, SESSD_SPOOL_DEFAULT_DIR);
 
 	if (rc != 0) {
 		sessd_log_warn("spool replay failed: %s\n", strerror(-rc));
 	}
 }
 
-static void
-init_pid_monitor(struct main_state *state)
+/**
+ * reconcile_restart() - close stale open sessions before serving.
+ *
+ * A restart loses all pidfds from the previous daemon process, so no live
+ * process identity exists for rows left open in the database. Close them
+ * fail-closed before the Varlink listener can start a new session; a failure
+ * is fatal rather than leaving stale open rows behind.
+ */
+static bool
+reconcile_restart(struct main_state *state, int *exit_code)
 {
-	if (sessd_pid_monitor_init(&state->pid_monitor, state->db, &state->session, NULL, 0) == 0) {
-		state->pid_monitor_ready = true;
-		state->ctx.pid_monitor = &state->pid_monitor;
-	} else {
-		sessd_log_warn("pid monitor init failed, continuing without monitoring\n");
+	int64_t closed = 0;
+	int     rc = sessd_db_session_close_all_open(state->db, &closed);
+
+	if (rc != 0) {
+		sessd_log_error("restart reconciliation failed: %s\n", strerror(-rc));
+		sessd_live_state_destroy(state->live_state);
+		(void)sessd_db_close(state->db);
+		(void)sessd_log_shutdown();
+		*exit_code = SESSD_EXIT_FAILURE;
+		return false;
 	}
+	if (closed > 0) {
+		sessd_log_info("restart reconciliation: closed %lld stale open session(s)\n",
+		               (long long)closed);
+	}
+	return true;
+}
+
+static bool
+init_pid_monitor(struct main_state *state, int *exit_code)
+{
+	int rc = sessd_pid_monitor_init(&state->pid_monitor, state->db, &state->session, 0);
+
+	if (rc != 0) {
+		sessd_log_error("pid monitor init failed: %s\n", strerror(-rc));
+		sessd_live_state_destroy(state->live_state);
+		(void)sessd_db_close(state->db);
+		(void)sessd_log_shutdown();
+		*exit_code = SESSD_EXIT_FAILURE;
+		return false;
+	}
+	state->pid_monitor_ready = true;
+	state->ctx.pid_monitor = &state->pid_monitor;
+	return true;
 }
 
 static bool
 init_varlink(struct main_state *state, int *exit_code)
 {
 	int rc = sessd_varlink_server_init(&state->varlink, state->db, &state->session,
-	                                   state->live_state, state->shadow,
+	                                   state->live_state, &state->pid_monitor,
 	                                   state->config.socket_path, SESSD_CLIENT_IDLE_TIMEOUT_MS);
 
 	if (rc != 0) {
@@ -861,7 +705,6 @@ init_varlink(struct main_state *state, int *exit_code)
 		if (state->pid_monitor_ready) {
 			sessd_pid_monitor_destroy(&state->pid_monitor);
 		}
-		sessd_shadow_destroy(state->shadow);
 		sessd_live_state_destroy(state->live_state);
 		(void)sessd_db_close(state->db);
 		(void)sessd_log_shutdown();
@@ -897,7 +740,6 @@ shutdown_all(struct main_state *state, int rc)
 	if (state->pid_monitor_ready) {
 		sessd_pid_monitor_destroy(&state->pid_monitor);
 	}
-	sessd_shadow_destroy(state->shadow);
 	sessd_live_state_destroy(state->live_state);
 	db_close_rc = sessd_db_close(state->db);
 	if (rc == 0 && db_close_rc == 0) {
@@ -910,29 +752,6 @@ shutdown_all(struct main_state *state, int rc)
 		rc = shutdown_rc;
 	}
 	return rc == 0 ? SESSD_EXIT_OK : SESSD_EXIT_FAILURE;
-}
-
-#ifdef HAVE_SHADOW
-static int
-shadow_config_from(const struct sessd_config *config, struct sessd_shadow_config *out)
-{
-	*out = (struct sessd_shadow_config){ 0 };
-	out->wtmp_enabled = config->shadow_wtmp;
-	out->btmp_enabled = config->shadow_btmp;
-	if (sessd_strlcpy(out->wtmp_path, sizeof(out->wtmp_path), config->shadow_wtmp_path) != 0 ||
-	    sessd_strlcpy(out->btmp_path, sizeof(out->btmp_path), config->shadow_btmp_path) != 0) {
-		return -ENAMETOOLONG;
-	}
-	return 0;
-}
-#endif
-
-static bool
-shadow_config_equal(const struct sessd_config *left, const struct sessd_config *right)
-{
-	return left->shadow_wtmp == right->shadow_wtmp && left->shadow_btmp == right->shadow_btmp &&
-	       strcmp(left->shadow_wtmp_path, right->shadow_wtmp_path) == 0 &&
-	       strcmp(left->shadow_btmp_path, right->shadow_btmp_path) == 0;
 }
 
 /**
@@ -963,43 +782,6 @@ keep_restart_only_config(struct sessd_config *next, const struct sessd_config *c
 }
 
 static int
-prepare_shadow_reload(struct main_state *state, struct sessd_config *next,
-                      struct sessd_shadow **out, bool *changed)
-{
-	*out = NULL;
-	*changed = !shadow_config_equal(next, &state->config);
-	if (!*changed) {
-		return 0;
-	}
-#ifdef HAVE_SHADOW
-	{
-		struct sessd_shadow_config shadow_config;
-		int                        rc = shadow_config_from(next, &shadow_config);
-
-		if (rc == 0) {
-			rc = sessd_shadow_init(&shadow_config, out);
-		}
-		if (rc != 0) {
-			sessd_log_warn(
-				"config reload: cannot apply shadow changes: %s; keeping current\n",
-				strerror(-rc));
-		}
-		return rc;
-	}
-#else
-	sessd_log_warn("config reload: shadow support is not built; shadow changes ignored\n");
-	next->shadow_wtmp = state->config.shadow_wtmp;
-	next->shadow_btmp = state->config.shadow_btmp;
-	(void)sessd_strlcpy(next->shadow_wtmp_path, sizeof(next->shadow_wtmp_path),
-	                    state->config.shadow_wtmp_path);
-	(void)sessd_strlcpy(next->shadow_btmp_path, sizeof(next->shadow_btmp_path),
-	                    state->config.shadow_btmp_path);
-	*changed = false;
-	return 0;
-#endif
-}
-
-static int
 apply_runtime_reload(struct main_state *state, const struct sessd_config *next, bool *log_changed,
                      bool *retention_changed)
 {
@@ -1019,27 +801,14 @@ apply_runtime_reload(struct main_state *state, const struct sessd_config *next, 
 	return 0;
 }
 
-static void
-commit_shadow_reload(struct main_state *state, struct sessd_shadow *next_shadow)
-{
-	struct sessd_shadow *old_shadow = state->shadow;
-
-	state->shadow = next_shadow;
-	state->ctx.shadow = next_shadow;
-	sessd_varlink_server_set_shadow(state->varlink, next_shadow);
-	sessd_shadow_destroy(old_shadow);
-}
-
 static int
 reload_config(void *userdata)
 {
-	struct main_state   *state = userdata;
-	struct sessd_shadow *next_shadow = NULL;
-	struct sessd_config  next;
-	bool                 shadow_changed;
-	bool                 log_changed;
-	bool                 retention_changed;
-	int                  rc = sessd_config_load(state->cli.config_path, &next);
+	struct main_state  *state = userdata;
+	struct sessd_config next;
+	bool                log_changed;
+	bool                retention_changed;
+	int                 rc = sessd_config_load(state->cli.config_path, &next);
 
 	if (rc != 0) {
 		sessd_log_warn("config reload failed: %s",
@@ -1051,29 +820,16 @@ reload_config(void *userdata)
 		return rc;
 	}
 	keep_restart_only_config(&next, &state->config);
-	rc = prepare_shadow_reload(state, &next, &next_shadow, &shadow_changed);
-	if (rc != 0) {
-		return rc;
-	}
 	rc = apply_runtime_reload(state, &next, &log_changed, &retention_changed);
 	if (rc != 0) {
-		sessd_shadow_destroy(next_shadow);
 		return rc;
 	}
-	if (shadow_changed) {
-		commit_shadow_reload(state, next_shadow);
-	}
 	state->config = next;
-	if (next.ignored_keys != 0U) {
-		sessd_log_warn("config: %zu unknown configuration key(s) ignored\n",
-		               next.ignored_keys);
-	}
-	if (!shadow_changed && !log_changed && !retention_changed) {
+	if (!log_changed && !retention_changed) {
 		sessd_log_info("config reload: no changes\n");
 	} else {
-		sessd_log_info("config reload: applied log_level=%d retention_days=%u shadow=%s\n",
-		               state->config.log_level, state->config.prune_after_days,
-		               shadow_changed ? "changed" : "unchanged");
+		sessd_log_info("config reload: applied log_level=%d retention_days=%u\n",
+		               state->config.log_level, state->config.prune_after_days);
 	}
 	return 0;
 }
@@ -1098,11 +854,13 @@ main(int argc, char **argv)
 	if (!init_live_state(&state, &exit_code)) {
 		return exit_code;
 	}
-	if (!init_shadow(&state, &exit_code)) {
+	replay_spool(&state);
+	if (!reconcile_restart(&state, &exit_code)) {
 		return exit_code;
 	}
-	replay_spool(&state);
-	init_pid_monitor(&state);
+	if (!init_pid_monitor(&state, &exit_code)) {
+		return exit_code;
+	}
 	if (!init_varlink(&state, &exit_code)) {
 		return exit_code;
 	}

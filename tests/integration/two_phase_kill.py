@@ -51,7 +51,6 @@ class Scenario:
                 f"socket_path = {self.socket_path}\n"
                 "live_state = disabled\n"
                 "log_level = error\n"
-                "\n[shadow]\nwtmp = false\nbtmp = false\n"
             )
         self.daemon = None
 

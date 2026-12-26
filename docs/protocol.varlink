@@ -65,16 +65,14 @@ method Login(
 	host: ?string,
 	service: ?string,
 	source_ip: ?string,
-	container: ?string,
-	pid: ?int,
-	pid_start_ticks: ?int,
-	boot_id: ?string
+	container: ?string
 ) -> (session_id: string, status: string, existing: bool)
 
 # timestamp_us is the original login time. Omitted selects the current clock.
-# use_peer_pid: true for live PAM calls (use SO_PEERCRED host PID and /proc
-# start time), false for spool replay (store pid 0 and never match it in the
-# PID monitor), omitted to keep the supplied pid (direct clients).
+# use_peer_identity: true for live PAM calls over a kernel SO_PEERPIDFD
+# connection, which binds the created session to the peer pidfd so process exit
+# closes that exact session; false or omitted means no peer identity is used and
+# the request cannot bind a session to a pidfd (fail-closed).
 method LoginConfirmed(
 	event_id: string,
 	user: string,
@@ -83,14 +81,11 @@ method LoginConfirmed(
 	service: ?string,
 	source_ip: ?string,
 	container: ?string,
-	pid: ?int,
-	pid_start_ticks: ?int,
-	boot_id: ?string,
 	timestamp_us: ?int,
-	use_peer_pid: ?bool
+	use_peer_identity: ?bool
 ) -> (session_id: string, status: string, existing: bool)
 
-# use_peer_pid follows the same live/replay rule as LoginConfirmed.
+# use_peer_identity follows the same live/replay rule as LoginConfirmed.
 method LoginFailed(
 	event_id: string,
 	user: string,
@@ -99,11 +94,8 @@ method LoginFailed(
 	service: ?string,
 	source_ip: ?string,
 	container: ?string,
-	pid: ?int,
-	pid_start_ticks: ?int,
-	boot_id: ?string,
 	timestamp_us: ?int,
-	use_peer_pid: ?bool
+	use_peer_identity: ?bool
 ) -> (session_id: string, existing: bool)
 
 method Confirm(session_id: string) -> ()
@@ -160,6 +152,7 @@ error InvalidArgument(detail: string)
 error MessageTooLarge(detail: string)
 error NotFound(detail: string)
 error NotImplemented(detail: string)
+error PeerIdentityUnavailable(detail: string)
 error PermissionDenied(detail: string)
 error TooManyConnections(detail: string)
 error UnknownMethod(detail: string)

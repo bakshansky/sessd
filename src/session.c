@@ -285,9 +285,8 @@ login_with_status(struct sessd_session_manager *manager, const struct sessd_logi
 	event.service = request->service;
 	event.source_ip = request->source_ip;
 	event.container = request->container;
-	event.pid = request->pid;
-	event.pid_start_ticks = request->pid_start_ticks;
-	event.boot_id = request->boot_id;
+	event.pid = request->pid_log;
+	event.boot_id = request->boot_id_log;
 	event.logout_us = 0;
 
 	rc = sessd_db_event_insert(manager->db, &event, NULL);
@@ -401,9 +400,8 @@ sessd_session_login_failed(struct sessd_session_manager     *manager,
 	event.service = request->service;
 	event.source_ip = request->source_ip;
 	event.container = request->container;
-	event.pid = request->pid;
-	event.pid_start_ticks = request->pid_start_ticks;
-	event.boot_id = request->boot_id;
+	event.pid = request->pid_log;
+	event.boot_id = request->boot_id_log;
 	event.logout_us = resolved_us;
 
 	rc = sessd_db_event_insert(manager->db, &event, NULL);

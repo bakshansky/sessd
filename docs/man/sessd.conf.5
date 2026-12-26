@@ -14,12 +14,22 @@ The daemon reads no file unless
 is given; the path above is the conventional location. Defaults are applied
 before the file is parsed, so an omitted key keeps its default.
 .PP
-The file configures the database and socket paths, logging, the live-state
-source, and the optional legacy wtmp/btmp writer. It does not configure PAM;
-PAM options are passed on the
+The file configures the database and socket paths, logging, and the live-state
+source. It does not configure PAM; PAM options are passed on the
 .B session
 line in
 .BR pam_sessd (8).
+.PP
+SQLite is the sole authoritative runtime store. The daemon runs with zero Linux
+capabilities and does not write wtmp, btmp, or lastlog. External historical
+files are read offline by
+.BR sessd-migrate (8)
+and by the
+.B \-f
+option of
+.BR last2 (1)
+and
+.BR lastb2 (1).
 .SH FORMAT
 The format is deliberately small:
 .IP \(bu 2
@@ -91,41 +101,11 @@ requires a working systemd-logind and fails startup if it is unavailable.
 uses the PAM read model and PID monitoring only. Default:
 .BR auto .
 The choice is startup-only; there is no runtime switching.
-.SS [shadow]
-.TP
-.BI wtmp " = " BOOL
-Enable the compatibility wtmp writer. Accepted values are
-.BR true ,
-.BR false ,
-.BR yes ,
-.BR no ,
-.B 1 ,
-and
-.BR 0 ,
-case-insensitive. Default:
-.BR false .
-.TP
-.BI btmp " = " BOOL
-Enable the compatibility btmp writer. Same values and default as
-.BR wtmp .
-The PAM authfail hook produces live failed-login events; imported btmp
-history is stored in SQLite. The writer appends live failed attempts to the
-legacy btmp file when this option is enabled.
-.TP
-.BI wtmp_path " = " PATH
-Compatibility wtmp target. Default:
-.IR /var/log/wtmp .
-.TP
-.BI btmp_path " = " PATH
-Compatibility btmp target. Default:
-.IR /var/log/btmp .
 .SH SIGHUP
 On SIGHUP the daemon rereads the file. Runtime-safe keys are
-.BR general.log_level ,
-.BR general.prune_after_days ,
-and the
-.B [shadow]
-enable flags and paths. Shadow writers are reopened or closed as needed.
+.BR general.log_level
+and
+.BR general.prune_after_days .
 Changes to
 .BR general.db_path ,
 .BR general.socket_path ,
@@ -143,12 +123,6 @@ socket_path = /run/sessd/io.sessd
 log_level = info
 prune_after_days = 365
 live_state = auto
-
-[shadow]
-wtmp = false
-btmp = false
-wtmp_path = /var/log/wtmp
-btmp_path = /var/log/btmp
 .fi
 .SH EXAMPLES
 A minimal configuration that only changes the database path:
@@ -158,7 +132,7 @@ A minimal configuration that only changes the database path:
 db_path = /srv/sessd/history.db
 .fi
 .PP
-A configuration with standalone live state and compatibility wtmp:
+A configuration with standalone live state:
 .PP
 .nf
 [general]
@@ -166,10 +140,6 @@ db_path = /var/lib/sessd/history.db
 socket_path = /run/sessd/io.sessd
 log_level = info
 live_state = disabled
-
-[shadow]
-wtmp = true
-wtmp_path = /var/log/wtmp
 .fi
 .PP
 Start the daemon with:
@@ -184,10 +154,11 @@ and turns
 .B logind_healthy
 false, but it does not stop the daemon.
 .PP
-The shadow writer appends the 384-byte legacy record. The timestamp field is
-unsigned 32-bit, so it covers the range through 2106; the value 0x80000000 is a
-positive 2038 timestamp. A timestamp beyond the unsigned 32-bit range is skipped
-with a warning; the SQLite history keeps the full 64-bit timestamp.
+Live sessions are closed when their
+.B SO_PEERPIDFD
+pidfd becomes readable on process exit. The daemon requires Linux >= 6.5 and
+runs with no Linux capabilities; it never writes legacy wtmp, btmp, or lastlog
+files.
 .PP
 The reload semantics are defined in the SIGHUP section.
 .SH "SEE ALSO"

@@ -57,8 +57,9 @@ The postinst creates the `sessd` account via `systemd-sysusers`, with an
 
 The postinst also resets `history.db`, WAL and SHM to `sessd:sessd` with mode
 `0600` to fix root-owned files left by older installs. See
-[service account](conventions.md#service-account) for the `utmp` group and the
-rule that the daemon refuses to run as root.
+[service account](conventions.md#service-account) for the rule that the daemon
+refuses to run as root and needs Linux >= 6.5 (`SO_PEERPIDFD`) with no
+capabilities.
 
 ## Config
 
@@ -73,8 +74,8 @@ Service manager: systemd. The service is not enabled automatically.
 sudo systemctl enable --now sessd
 ```
 
-The unit runs as `sessd:sessd` with `CAP_NET_ADMIN` and `CAP_SYS_PTRACE`. See
-[../security.md](../security.md) for the sandbox.
+The unit runs as `sessd:sessd` with no Linux capabilities on Linux >= 6.5
+(`SO_PEERPIDFD`). See [../security.md](../security.md) for the sandbox.
 
 ## PAM (opt-in)
 

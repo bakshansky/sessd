@@ -5,12 +5,14 @@
 
 #include <errno.h>
 #include <signal.h>
-#include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <syslog.h>
+#include <stdarg.h>
+#include <fcntl.h>
+#include <sys/prctl.h>
 
 #include "sessd/common.h"
 #include "sessd/config.h"
@@ -20,11 +22,107 @@
 #include "sessd/log.h"
 #include "sessd/pid_monitor.h"
 #include "sessd/session.h"
-#include "sessd/shadow.h"
 #include "sessd/spool_replay.h"
 #include "sessd/varlink.h"
 
 // NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
+
+/* Simulate an unprivileged service account with zero capability sets. */
+int __real_open64(const char *path, int flags, ...);
+int __real_getresuid(uid_t *ruid, uid_t *euid, uid_t *suid);
+int __real_getresgid(gid_t *rgid, gid_t *egid, gid_t *sgid);
+
+int
+__wrap_open64(const char *path, int flags, ...)
+{
+	if (strcmp(path, "/proc/self/status") == 0) {
+		return __real_open64("/dev/null", O_RDONLY | O_CLOEXEC);
+	}
+	if ((((unsigned int)flags & (unsigned int)O_CREAT) != 0U)) {
+		va_list ap;
+		int     mode;
+
+		va_start(ap, flags);
+		mode = va_arg(ap, int);
+		va_end(ap);
+		return __real_open64(path, flags, mode);
+	}
+	return __real_open64(path, flags, 0);
+}
+
+ssize_t
+__wrap_read(int fd, void *buffer, size_t count)
+{
+	(void)fd;
+	static const char zero_caps[] = "CapInh:\t0000000000000000\n"
+					"CapPrm:\t0000000000000000\n"
+					"CapEff:\t0000000000000000\n"
+					"CapAmb:\t0000000000000000\n";
+	size_t            available = sizeof(zero_caps) - 1U;
+
+	if (count > available) {
+		count = available;
+	}
+	memcpy(buffer, zero_caps, count);
+	return (ssize_t)count;
+}
+
+ssize_t
+__wrap___read_chk(int fd, void *buffer, size_t count, size_t buffer_size)
+{
+	(void)buffer_size;
+	return __wrap_read(fd, buffer, count);
+}
+
+int
+__wrap_getresuid(uid_t *ruid, uid_t *euid, uid_t *suid)
+{
+	int rc = __real_getresuid(ruid, euid, suid);
+
+	if (rc == 0) {
+		if (*ruid == 0) {
+			*ruid = 1000;
+		}
+		if (*euid == 0) {
+			*euid = 1000;
+		}
+		if (*suid == 0) {
+			*suid = 1000;
+		}
+	}
+	return rc;
+}
+
+int
+__wrap_getresgid(gid_t *rgid, gid_t *egid, gid_t *sgid)
+{
+	int rc = __real_getresgid(rgid, egid, sgid);
+
+	if (rc == 0) {
+		if (*rgid == 0) {
+			*rgid = 1000;
+		}
+		if (*egid == 0) {
+			*egid = 1000;
+		}
+		if (*sgid == 0) {
+			*sgid = 1000;
+		}
+	}
+	return rc;
+}
+
+int __real_prctl(int option, unsigned long arg2, unsigned long arg3, unsigned long arg4,
+                 unsigned long arg5);
+int
+__wrap_prctl(int option, unsigned long arg2, unsigned long arg3, unsigned long arg4,
+             unsigned long arg5)
+{
+	if (option == PR_GET_NO_NEW_PRIVS) {
+		return 1;
+	}
+	return __real_prctl(option, arg2, arg3, arg4, arg5);
+}
 
 /* src/main.c is compiled with -Dmain=sessd_main, otherwise its main() collides
  * with this test's one. */
@@ -39,6 +137,7 @@ void __wrap_sessd_log_warn(const char *format, ...);
 void __wrap_sessd_log_info(const char *format, ...);
 void __wrap_sessd_log_debug(const char *format, ...);
 int  __wrap_sessd_db_open(const char *path, struct sessd_db **out);
+int  __wrap_sessd_db_session_close_all_open(struct sessd_db *db, int64_t *out_closed);
 int  __wrap_sessd_db_close(struct sessd_db *db);
 int  __wrap_sessd_session_init(struct sessd_session_manager *manager, struct sessd_db *db,
                                int64_t pending_timeout_us);
@@ -49,18 +148,14 @@ int  __wrap_sessd_live_state_init(enum sessd_live_state_mode mode, struct sessd_
                                   const struct sessd_live_state_ops *ops,
                                   struct sessd_live_state          **out);
 void __wrap_sessd_live_state_destroy(struct sessd_live_state *live);
-int  __wrap_sessd_shadow_init(const struct sessd_shadow_config *config, struct sessd_shadow **out);
-void __wrap_sessd_shadow_destroy(struct sessd_shadow *shadow);
 int  __wrap_sessd_daemon_spool_replay(struct sessd_db *db, struct sessd_session_manager *session,
-                                      struct sessd_shadow *shadow, const char *spool_dir);
+                                      const char *spool_dir);
 int  __wrap_sessd_pid_monitor_init(struct sessd_pid_monitor *monitor, struct sessd_db *db,
-                                   struct sessd_session_manager       *session,
-                                   const struct sessd_pid_monitor_ops *ops, int64_t now_ms);
+                                   struct sessd_session_manager *session, int64_t now_ms);
 void __wrap_sessd_pid_monitor_destroy(struct sessd_pid_monitor *monitor);
 int  __wrap_sessd_varlink_server_init(struct sessd_varlink_server **out, struct sessd_db *db,
                                       struct sessd_session_manager *session,
-                                      struct sessd_live_state      *live_state,
-                                      struct sessd_shadow *shadow, const char *socket_path,
+                                      struct sessd_live_state *live_state, const char *socket_path,
                                       int idle_timeout_ms);
 int  __wrap_sessd_varlink_server_drain(struct sessd_varlink_server *server, int timeout_ms);
 void __wrap_sessd_varlink_server_destroy(struct sessd_varlink_server *server);
@@ -79,7 +174,6 @@ struct scenario {
 	int                    db_open_rc;
 	int                    session_init_rc;
 	int                    live_state_rc;
-	int                    shadow_rc;
 	int                    spool_rc;
 	int                    pid_monitor_rc;
 	int                    varlink_rc;
@@ -229,6 +323,16 @@ __wrap_sessd_db_open(const char *path, struct sessd_db **out)
 }
 
 int
+__wrap_sessd_db_session_close_all_open(struct sessd_db *db, int64_t *out_closed)
+{
+	(void)db;
+	if (out_closed != NULL) {
+		*out_closed = 0;
+	}
+	return 0;
+}
+
+int
 __wrap_sessd_db_close(struct sessd_db *db)
 {
 	(void)db;
@@ -281,30 +385,11 @@ __wrap_sessd_live_state_destroy(struct sessd_live_state *live)
 }
 
 int
-__wrap_sessd_shadow_init(const struct sessd_shadow_config *config, struct sessd_shadow **out)
-{
-	(void)config;
-	sequence_add("shadow_init");
-	if (state.scenario->shadow_rc == 0) {
-		*out = (struct sessd_shadow *)0x3;
-	}
-	return state.scenario->shadow_rc;
-}
-
-void
-__wrap_sessd_shadow_destroy(struct sessd_shadow *shadow)
-{
-	(void)shadow;
-	sequence_add("shadow_destroy");
-}
-
-int
 __wrap_sessd_daemon_spool_replay(struct sessd_db *db, struct sessd_session_manager *session,
-                                 struct sessd_shadow *shadow, const char *spool_dir)
+                                 const char *spool_dir)
 {
 	(void)db;
 	(void)session;
-	(void)shadow;
 	(void)spool_dir;
 	sequence_add("spool_replay");
 	return state.scenario->spool_rc;
@@ -312,13 +397,11 @@ __wrap_sessd_daemon_spool_replay(struct sessd_db *db, struct sessd_session_manag
 
 int
 __wrap_sessd_pid_monitor_init(struct sessd_pid_monitor *monitor, struct sessd_db *db,
-                              struct sessd_session_manager       *session,
-                              const struct sessd_pid_monitor_ops *ops, int64_t now_ms)
+                              struct sessd_session_manager *session, int64_t now_ms)
 {
 	(void)monitor;
 	(void)db;
 	(void)session;
-	(void)ops;
 	(void)now_ms;
 	sequence_add("pid_monitor_init");
 	return state.scenario->pid_monitor_rc;
@@ -334,13 +417,12 @@ __wrap_sessd_pid_monitor_destroy(struct sessd_pid_monitor *monitor)
 int
 __wrap_sessd_varlink_server_init(struct sessd_varlink_server **out, struct sessd_db *db,
                                  struct sessd_session_manager *session,
-                                 struct sessd_live_state *live_state, struct sessd_shadow *shadow,
-                                 const char *socket_path, int idle_timeout_ms)
+                                 struct sessd_live_state *live_state, const char *socket_path,
+                                 int idle_timeout_ms)
 {
 	(void)db;
 	(void)session;
 	(void)live_state;
-	(void)shadow;
 	(void)socket_path;
 	(void)idle_timeout_ms;
 	sequence_add("varlink_init");
@@ -419,7 +501,6 @@ static const struct scenario scenarios[] = {
 	  .argv = foreground_argv,
 	  .argc = 4,
 	  .pid_monitor_rc = -EPERM },
-	{ .name = "shadow_fail", .argv = foreground_argv, .argc = 4, .shadow_rc = -EACCES },
 	{ .name = "daemon_run_ok", .argv = foreground_argv, .argc = 4 },
 	{ .name = "daemon_run_fail", .argv = foreground_argv, .argc = 4, .run_rc = -EIO },
 	{ .name = "daemonized_normal", .argv = daemon_argv, .argc = 3 },

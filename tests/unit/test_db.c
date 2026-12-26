@@ -253,7 +253,6 @@ make_login(const char *session_id, const char *user, int64_t timestamp_us,
 	event.source_ip = "192.0.2.10";
 	event.container = NULL;
 	event.pid = 1234;
-	event.pid_start_ticks = 5678;
 	event.boot_id = "boot-1";
 	event.logout_us = 0;
 	return event;
@@ -597,7 +596,6 @@ test_open_session_queries(void)
 {
 	struct sessd_db             *db = NULL;
 	struct sessd_open_session_t *sessions = NULL;
-	struct sessd_session_t      *history = NULL;
 	size_t                       count = 0;
 	int64_t                      closed = 0;
 	struct sessd_event_t         event;
@@ -605,12 +603,10 @@ test_open_session_queries(void)
 	ASSERT_EQ_INT(sessd_db_open(":memory:", &db), 0);
 	event = make_login("open-1", "alice", 1000, SESSD_EVENT_CONFIRMED);
 	event.pid = 4242;
-	event.pid_start_ticks = 777;
 	event.boot_id = "boot-a";
 	ASSERT_EQ_INT(sessd_db_event_insert(db, &event, NULL), 0);
 	event = make_login("open-2", "bob", 2000, SESSD_EVENT_CONFIRMED);
 	event.pid = 0;
-	event.pid_start_ticks = 0;
 	event.boot_id = "boot-a";
 	ASSERT_EQ_INT(sessd_db_event_insert(db, &event, NULL), 0);
 
@@ -618,29 +614,15 @@ test_open_session_queries(void)
 	ASSERT_EQ_INT((int)count, 2);
 	ASSERT_TRUE(sessions[0].pid == 0);
 	ASSERT_TRUE(sessions[1].pid == 4242);
-	ASSERT_TRUE(sessions[1].pid_start_ticks == 777);
 	ASSERT_TRUE(strcmp(sessions[1].boot_id, "boot-a") == 0);
 	sessd_db_open_sessions_free(sessions);
-
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 0, 0, false, &closed), 0);
-	ASSERT_TRUE(closed == 0);
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 4242, 778, true, &closed), 0);
-	ASSERT_TRUE(closed == 0);
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 4242, 777, true, &closed), 0);
-	ASSERT_TRUE(closed == 1);
-
-	ASSERT_EQ_INT(list_sessions(db, "alice", 10, 0, 0, &history, &count), 0);
-	ASSERT_EQ_INT((int)count, 1);
-	ASSERT_TRUE(history[0].still_logged_in == false);
-	ASSERT_TRUE(history[0].logout_us == 1000);
-	sessd_db_sessions_free(history);
 
 	ASSERT_EQ_INT(sessd_db_session_close_boot_mismatch(db, "", &closed), 0);
 	ASSERT_TRUE(closed == 0);
 	ASSERT_EQ_INT(sessd_db_session_close_boot_mismatch(db, "boot-a", &closed), 0);
 	ASSERT_TRUE(closed == 0);
 	ASSERT_EQ_INT(sessd_db_session_close_boot_mismatch(db, "boot-b", &closed), 0);
-	ASSERT_TRUE(closed == 1);
+	ASSERT_TRUE(closed == 2);
 	ASSERT_EQ_INT(sessd_db_session_list_open(db, &sessions, &count), 0);
 	ASSERT_EQ_INT((int)count, 0);
 	sessd_db_open_sessions_free(sessions);
@@ -1074,17 +1056,11 @@ test_close_and_lookup_helpers(void)
 	ASSERT_EQ_INT(sessd_db_session_list_active(db, &active, &active_count), 0);
 	ASSERT_EQ_INT((int)active_count, 1);
 	ASSERT_TRUE(active[0].pid == 1234);
-	ASSERT_TRUE(active[0].pid_start_ticks == 5678);
 	sessd_db_sessions_free(active);
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 0, 0, false, &closed), 0);
-	ASSERT_TRUE(closed == 0);
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 1234, 5678, true, &closed), 0);
-	ASSERT_TRUE(closed == 1);
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 1234, 5678, false, NULL), 0);
+	ASSERT_EQ_INT(sessd_db_event_close(db, "helper-1", 1000), 0);
 
 	event = make_login("helper-2", "bob", 2000, SESSD_EVENT_CONFIRMED);
 	event.pid = 2222;
-	event.pid_start_ticks = 8888;
 	event.boot_id = "boot-old";
 	ASSERT_EQ_INT(sessd_db_event_insert(db, &event, NULL), 0);
 	ASSERT_EQ_INT(sessd_db_session_list_open(db, &open, &open_count), 0);
@@ -1239,8 +1215,6 @@ test_validation_and_readonly_errors(void)
 	ASSERT_EQ_INT(sessd_db_boot_ids(NULL, NULL, 0, NULL, 0), -EINVAL);
 	ASSERT_EQ_INT(sessd_db_quick_check(NULL, NULL, 0), -EINVAL);
 	ASSERT_EQ_INT(sessd_db_event_abort_expired(NULL, 0, NULL), -EINVAL);
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(NULL, 0, 0, false, NULL), -EINVAL);
-	ASSERT_EQ_INT(sessd_db_session_close_boot_mismatch(NULL, NULL, NULL), -EINVAL);
 	ASSERT_EQ_INT(sessd_db_close(db), 0);
 
 	fd = mkstemp(path);
@@ -1253,7 +1227,6 @@ test_validation_and_readonly_errors(void)
 	ASSERT_EQ_INT(sessd_db_event_close(db, "missing", 1000), -EIO);
 	ASSERT_EQ_INT(sessd_db_event_abort_expired(db, 2000, NULL), -EIO);
 	ASSERT_EQ_INT(sessd_db_lastlog_upsert(db, &lastlog), -EIO);
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 1, 0, false, NULL), -EIO);
 	ASSERT_EQ_INT(sessd_db_take_last_error(db), SESSD_DB_DEGRADED_READONLY);
 	ASSERT_EQ_INT(sessd_db_session_close_boot_mismatch(db, "boot", NULL), -EIO);
 	ASSERT_EQ_INT(sessd_db_take_last_error(db), SESSD_DB_DEGRADED_READONLY);
@@ -1315,7 +1288,6 @@ test_invalid_arguments(void)
 	ASSERT_EQ_INT(sessd_db_event_close(NULL, "x", 0), -EINVAL);
 	ASSERT_EQ_INT(sessd_db_lastlog_get(NULL, "x", &lastlog), -EINVAL);
 	ASSERT_EQ_INT(sessd_db_session_list_open(NULL, NULL, NULL), -EINVAL);
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(NULL, 1, 0, false, NULL), -EINVAL);
 	ASSERT_EQ_INT(sessd_db_session_close_boot_mismatch(NULL, "boot", NULL), -EINVAL);
 	return 0;
 }
@@ -1325,7 +1297,7 @@ test_session_list_golden(void)
 {
 	static const char expected_sql[] =
 		"SELECT session_id, event_id, user, tty, host, service, timestamp_us, "
-		"logout_us, status, type, pid, pid_start_ticks, container FROM events "
+		"logout_us, status, type, pid, container FROM events "
 		"WHERE type IN (1, 3) AND status IN (1, 2)";
 	static const char *const all_expected[] = { "session-c", "session-b", "session-a" };
 	static const char *const alice_expected[] = { "session-c", "session-a" };
@@ -1629,14 +1601,12 @@ test_container_read_model(void)
 	event = make_login("container-1", "alice", 1000, SESSD_EVENT_CONFIRMED);
 	event.container = container;
 	event.pid = 700;
-	event.pid_start_ticks = 701;
 	ASSERT_EQ_INT(sessd_db_event_insert(db, &event, NULL), 0);
 
 	ASSERT_EQ_INT(sessd_db_session_list_active(db, &rows, &count), 0);
 	ASSERT_EQ_INT((int)count, 1);
 	ASSERT_TRUE(strcmp(rows[0].container, container) == 0);
 	ASSERT_EQ_INT((int)rows[0].pid, 700);
-	ASSERT_TRUE(rows[0].pid_start_ticks == 701);
 	sessd_db_sessions_free(rows);
 
 	ASSERT_EQ_INT(list_sessions(db, "alice", 0, 0, 0, &rows, &count), 0);
@@ -1708,9 +1678,6 @@ test_validation_with_database(void)
 	event = make_login("valid", "alice", 1, SESSD_EVENT_CONFIRMED);
 	event.pid = -1;
 	ASSERT_EQ_INT(sessd_db_event_insert(db, &event, NULL), -EINVAL);
-	event.pid = 0;
-	event.pid_start_ticks = -1;
-	ASSERT_EQ_INT(sessd_db_event_insert(db, &event, NULL), -EINVAL);
 	event = make_login("valid", "alice", 1, SESSD_EVENT_CONFIRMED);
 	event.logout_us = 1000;
 	ASSERT_EQ_INT(sessd_db_event_insert(db, &event, NULL), -EINVAL);
@@ -1747,7 +1714,6 @@ test_validation_with_database(void)
 		ASSERT_EQ_INT(sessd_db_boot_ids(db, boot, 0U, boot, sizeof(boot)), -EINVAL);
 		ASSERT_EQ_INT(sessd_db_boot_ids(db, boot, sizeof(boot), boot, 0U), -EINVAL);
 	}
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 1, -1, true, &(int64_t){ 0 }), -EINVAL);
 
 	ASSERT_EQ_INT(sessd_db_close(db), 0);
 
@@ -1808,7 +1774,6 @@ test_empty_database_prepare_failures(void)
 	ASSERT_EQ_INT(sessd_db_session_list(db, NULL, &sessions, &rows), -EIO);
 	ASSERT_EQ_INT(sessd_db_failed_list(db, NULL, &faileds, &rows), -EIO);
 	ASSERT_EQ_INT(sessd_db_lastlog_list(db, NULL, &lastlogs, &rows), -EIO);
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 1, 0, false, &count), -EIO);
 	ASSERT_EQ_INT(sessd_db_session_close_boot_mismatch(db, "boot", &count), -EIO);
 	ASSERT_EQ_INT(sessd_db_prune_before(db, 0, &count), -EIO);
 	ASSERT_EQ_INT(sessd_db_lastlog_upsert(db, &entry), -EIO);
@@ -2041,14 +2006,6 @@ test_injected_bind_failures(void)
 	ASSERT_EQ_INT(sessd_db_event_close(db, "bind-confirm", 1500), -EIO);
 	g_bind_fail_after = -1;
 	ASSERT_EQ_INT(sessd_db_event_close(db, "bind-confirm", 1500), 0);
-
-	event = make_login("bind-pid", "alice", 1600, SESSD_EVENT_CONFIRMED);
-	event.pid = 4321;
-	ASSERT_EQ_INT(sessd_db_event_insert(db, &event, NULL), 0);
-	g_bind_fail_after = 0;
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 4321, 0, false, &count), -EIO);
-	g_bind_fail_after = -1;
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 4321, 0, false, &count), 0);
 
 	event = make_login("bind-boot", "alice", 1700, SESSD_EVENT_CONFIRMED);
 	event.boot_id = "boot-bind";
@@ -2575,7 +2532,7 @@ test_all_bind_positions(void)
 
 	ASSERT_EQ_INT(sessd_db_open(":memory:", &db), 0);
 
-	for (int position = 0; position < 16; ++position) {
+	for (int position = 0; position < 15; ++position) {
 		char id[32];
 
 		(void)snprintf(id, sizeof(id), "bind-pos-%d", position);
@@ -2612,32 +2569,6 @@ test_all_bind_positions(void)
 		g_bind_fail_after = -1;
 	}
 	ASSERT_EQ_INT(sessd_db_event_close(db, "bind-pos-close", 1300), 0);
-
-	event = make_login("bind-pos-pid", "alice", 1400, SESSD_EVENT_CONFIRMED);
-	event.pid = 5555;
-	event.pid_start_ticks = 1234;
-	ASSERT_EQ_INT(sessd_db_event_insert(db, &event, NULL), 0);
-	/* The legacy path binds only status and pid, so two bind positions can fail;
-	 * injecting past that count would silently test nothing. */
-	for (int position = 0; position < 2; ++position) {
-		g_bind_fail_after = position;
-		ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 5555, 0, false, &count), -EIO);
-		g_bind_fail_after = -1;
-	}
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 5555, 0, false, &count), 0);
-
-	event = make_login("bind-pos-pid-match", "alice", 1450, SESSD_EVENT_CONFIRMED);
-	event.pid = 5556;
-	event.pid_start_ticks = 1234;
-	ASSERT_EQ_INT(sessd_db_event_insert(db, &event, NULL), 0);
-	/* The matching path also binds the start ticks, so one more bind position
-	 * exist here than on the legacy path above. */
-	for (int position = 0; position < 3; ++position) {
-		g_bind_fail_after = position;
-		ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 5556, 1234, true, &count), -EIO);
-		g_bind_fail_after = -1;
-	}
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 5556, 1234, true, &count), 0);
 
 	event = make_login("bind-pos-boot", "alice", 1500, SESSD_EVENT_CONFIRMED);
 	event.boot_id = "boot-pos";
@@ -2752,7 +2683,7 @@ test_bulk_rebuild_failure(void)
 	ASSERT_EQ_INT(sessd_db_open(":memory:", &db), 0);
 	ASSERT_EQ_INT(sessd_db_begin_bulk_import(db), 0);
 	ASSERT_EQ_INT(sessd_db_event_insert(db, &event, NULL), 0);
-	g_exec_fail_after = 6;
+	g_exec_fail_after = 5;
 	ASSERT_EQ_INT(sessd_db_end_bulk_import(db), -EIO);
 	g_exec_fail_after = -1;
 	ASSERT_EQ_INT(sessd_db_close(db), 0);
@@ -2912,6 +2843,8 @@ test_reject_incomplete_current_schema(void)
 	ASSERT_TRUE(db == NULL);
 	ASSERT_EQ_INT(unlink(path_type), 0);
 
+	/* Strict v1 rejects a renamed column even when the replacement has the
+	 * right type: no extra columns (such as last_ts_old) are permitted. */
 	ASSERT_EQ_INT(make_temp_path(path_type_lower), 0);
 	ASSERT_EQ_INT(sessd_db_open(path_type_lower, &db), 0);
 	ASSERT_EQ_INT(sessd_db_close(db), 0);
@@ -2925,8 +2858,8 @@ test_reject_incomplete_current_schema(void)
 	                           NULL, NULL, NULL),
 	              SQLITE_OK);
 	ASSERT_EQ_INT(sqlite3_close(raw), SQLITE_OK);
-	ASSERT_EQ_INT(sessd_db_open(path_type_lower, &db), 0);
-	ASSERT_EQ_INT(sessd_db_close(db), 0);
+	ASSERT_EQ_INT(sessd_db_open(path_type_lower, &db), -ENOTSUP);
+	ASSERT_TRUE(db == NULL);
 	ASSERT_EQ_INT(unlink(path_type_lower), 0);
 	return 0;
 }
@@ -3128,105 +3061,130 @@ test_session_state_transitions(void)
 }
 
 static int
-test_close_by_pid_unknown_start(void)
+test_schema_v1_rejects_legacy_columns(void)
+{
+	char             path[] = "/tmp/sessd-schema-legacy-columns-XXXXXX";
+	struct sessd_db *db = NULL;
+	sqlite3         *raw = NULL;
+	int              fd;
+
+	/* A version-1 database with the superseded pid_start_ticks column must be
+	 * rejected: strict schema v1 never silently accepts old v1 layouts. */
+	fd = mkstemp(path);
+	ASSERT_TRUE(fd >= 0);
+	ASSERT_EQ_INT(close(fd), 0);
+	ASSERT_EQ_INT(unlink(path), 0);
+	ASSERT_EQ_INT(sqlite3_open(path, &raw), SQLITE_OK);
+	ASSERT_EQ_INT(sqlite3_exec(raw,
+	                           "CREATE TABLE events (id INTEGER PRIMARY KEY,"
+	                           "session_id TEXT NOT NULL UNIQUE, timestamp_us INTEGER NOT NULL,"
+	                           "type INTEGER NOT NULL, status INTEGER NOT NULL DEFAULT 0,"
+	                           "user TEXT NOT NULL, tty TEXT, host TEXT, service TEXT,"
+	                           "source_ip TEXT, container TEXT, pid INTEGER,"
+	                           "pid_start_ticks INTEGER, boot_id TEXT, event_id TEXT,"
+	                           "logout_us INTEGER DEFAULT NULL, created_us INTEGER NOT NULL);"
+	                           "CREATE TABLE lastlog (user TEXT PRIMARY KEY,"
+	                           "last_timestamp_us INTEGER NOT NULL, last_tty TEXT,"
+	                           "last_host TEXT, last_service TEXT, last_source_ip TEXT);"
+	                           "PRAGMA user_version = 1;",
+	                           NULL, NULL, NULL),
+	              SQLITE_OK);
+	ASSERT_EQ_INT(sqlite3_close(raw), SQLITE_OK);
+
+	ASSERT_EQ_INT(sessd_db_open(path, &db), -ENOTSUP);
+	ASSERT_TRUE(db == NULL);
+	ASSERT_EQ_INT(unlink(path), 0);
+	return 0;
+}
+
+static int
+test_close_by_session_id(void)
 {
 	struct sessd_db             *db = NULL;
 	struct sessd_event_t         event;
+	struct sessd_event_lookup_t  lookup;
+	struct sessd_session_t      *history = NULL;
 	struct sessd_open_session_t *open = NULL;
 	size_t                       open_count = 0;
-	int64_t                      closed = 0;
+	size_t                       history_count = 0;
 
 	ASSERT_EQ_INT(sessd_db_open(":memory:", &db), 0);
-
-	event = make_login("unknown-start", "alice", 1000, SESSD_EVENT_CONFIRMED);
-	event.pid = 777;
-	event.pid_start_ticks = 0;
+	event = make_login("close-by-id", "alice", 1000, SESSD_EVENT_CONFIRMED);
+	event.pid = 4242;
 	ASSERT_EQ_INT(sessd_db_event_insert(db, &event, NULL), 0);
-	/* A recorded start time of 0 means "unknown" and never matches, even
-	 * against a non-zero caller-supplied start time. */
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 777, 9999, true, &closed), 0);
-	ASSERT_EQ_INT((int)closed, 0);
-
-	event = make_login("known-start", "bob", 2000, SESSD_EVENT_CONFIRMED);
-	event.pid = 888;
-	event.pid_start_ticks = 4242;
-	ASSERT_EQ_INT(sessd_db_event_insert(db, &event, NULL), 0);
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 888, 4243, true, &closed), 0);
-	ASSERT_EQ_INT((int)closed, 0);
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 888, 4242, true, &closed), 0);
-	ASSERT_EQ_INT((int)closed, 1);
-
-	event = make_login("reused-pid-old", "carol", 3000, SESSD_EVENT_CONFIRMED);
-	event.pid = 999;
-	event.pid_start_ticks = 1111;
-	ASSERT_EQ_INT(sessd_db_event_insert(db, &event, NULL), 0);
-	event = make_login("reused-pid-new", "dave", 4000, SESSD_EVENT_CONFIRMED);
-	event.pid = 999;
-	event.pid_start_ticks = 2222;
+	event = make_login("stay-open", "bob", 2000, SESSD_EVENT_CONFIRMED);
+	event.pid = 4242;
 	ASSERT_EQ_INT(sessd_db_event_insert(db, &event, NULL), 0);
 
-	/* With a specific start time only that session is closed. The unknown-start
-	 * row is left open: 0 is never a wildcard for match=true. */
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 999, 1111, true, &closed), 0);
-	ASSERT_EQ_INT((int)closed, 1);
-	ASSERT_EQ_INT(sessd_db_session_list_open(db, &open, &open_count), 0);
-	ASSERT_EQ_INT((int)open_count, 2);
-	sessd_db_open_sessions_free(open);
+	/* Closing by session_id uses logout_us = timestamp_us, with no PID
+	 * predicate: the other open row with the same PID stays open. */
+	ASSERT_EQ_INT(sessd_db_event_close(db, "close-by-id", 1000), 0);
+	ASSERT_EQ_INT(sessd_db_event_find_by_session_id(db, "close-by-id", &lookup), 0);
+	ASSERT_EQ_INT(lookup.status, SESSD_EVENT_CLOSED);
+	ASSERT_EQ_INT(list_sessions(db, "alice", 10, 0, 0, &history, &history_count), 0);
+	ASSERT_EQ_INT((int)history_count, 1);
+	ASSERT_TRUE(history[0].still_logged_in == false);
+	ASSERT_EQ_INT(history[0].logout_us, 1000);
+	sessd_db_sessions_free(history);
 
-	/* Without a start time the remaining session for the PID is closed. */
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 999, 0, false, &closed), 0);
-	ASSERT_EQ_INT((int)closed, 1);
 	ASSERT_EQ_INT(sessd_db_session_list_open(db, &open, &open_count), 0);
 	ASSERT_EQ_INT((int)open_count, 1);
+	ASSERT_TRUE(strcmp(open[0].session_id, "stay-open") == 0);
 	sessd_db_open_sessions_free(open);
 
+	ASSERT_EQ_INT(sessd_db_event_close(db, "close-by-id", 8888), -ENOENT);
+	ASSERT_EQ_INT(sessd_db_event_close(db, "stay-open", 2000), 0);
+	ASSERT_EQ_INT(sessd_db_session_list_open(db, &open, &open_count), 0);
+	ASSERT_EQ_INT((int)open_count, 0);
+	sessd_db_open_sessions_free(open);
 	ASSERT_EQ_INT(sessd_db_close(db), 0);
 	return 0;
 }
 
 static int
-test_close_by_pid_start_ticks_fail_closed(void)
+test_restart_closes_open(void)
 {
+	char                         path[] = "/tmp/sessd-db-restart-XXXXXX";
 	struct sessd_db             *db = NULL;
 	struct sessd_event_t         event;
+	struct sessd_event_lookup_t  lookup;
+	struct sessd_session_t      *history = NULL;
 	struct sessd_open_session_t *open = NULL;
 	size_t                       open_count = 0;
+	size_t                       history_count = 0;
 	int64_t                      closed = 0;
+	int                          fd;
 
-	ASSERT_EQ_INT(sessd_db_open(":memory:", &db), 0);
-
-	event = make_login("pid-reuse", "alice", 1000, SESSD_EVENT_CONFIRMED);
-	event.pid = 100;
-	event.pid_start_ticks = 500;
+	fd = mkstemp(path);
+	ASSERT_TRUE(fd >= 0);
+	ASSERT_EQ_INT(close(fd), 0);
+	ASSERT_EQ_INT(sessd_db_open(path, &db), 0);
+	event = make_login("restart-open", "alice", 1000, SESSD_EVENT_CONFIRMED);
+	event.pid = 4242;
 	ASSERT_EQ_INT(sessd_db_event_insert(db, &event, NULL), 0);
-
-	/* Unknown start time (0) with match=true must close nothing: 0 is not a
-	 * wildcard, so a failed /proc read cannot close a reused PID's session. */
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 100, 0, true, &closed), 0);
-	ASSERT_EQ_INT((int)closed, 0);
 	ASSERT_EQ_INT(sessd_db_session_list_open(db, &open, &open_count), 0);
 	ASSERT_EQ_INT((int)open_count, 1);
 	sessd_db_open_sessions_free(open);
-
-	/* A negative start time is still rejected when matching is requested, so a
-	 * bogus /proc value cannot sneak through as a wildcard. */
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 100, -1, true, &closed), -EINVAL);
-	ASSERT_EQ_INT((int)closed, 0);
-
-	/* An exact start-time match closes the row, proving the ticks comparison is
-	 * really applied and not just bound. */
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 100, 500, true, &closed), 0);
-	ASSERT_EQ_INT((int)closed, 1);
-
-	/* Legacy match=false path ignores the stored start time entirely. */
-	event = make_login("pid-reuse-legacy", "bob", 2000, SESSD_EVENT_CONFIRMED);
-	event.pid = 100;
-	event.pid_start_ticks = 700;
-	ASSERT_EQ_INT(sessd_db_event_insert(db, &event, NULL), 0);
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 100, 0, false, &closed), 0);
-	ASSERT_EQ_INT((int)closed, 1);
-
 	ASSERT_EQ_INT(sessd_db_close(db), 0);
+
+	/* Restart reconciliation closes every open row with logout_us=timestamp_us
+	 * before the daemon serves reads: no pidfd survived the restart. */
+	ASSERT_EQ_INT(sessd_db_open(path, &db), 0);
+	ASSERT_EQ_INT(sessd_db_session_close_all_open(db, &closed), 0);
+	ASSERT_EQ_INT((int)closed, 1);
+	ASSERT_EQ_INT(sessd_db_session_list_open(db, &open, &open_count), 0);
+	ASSERT_EQ_INT((int)open_count, 0);
+	sessd_db_open_sessions_free(open);
+	ASSERT_EQ_INT(sessd_db_event_find_by_session_id(db, "restart-open", &lookup), 0);
+	ASSERT_EQ_INT(lookup.status, SESSD_EVENT_CLOSED);
+	ASSERT_EQ_INT(list_sessions(db, "alice", 10, 0, 0, &history, &history_count), 0);
+	ASSERT_EQ_INT((int)history_count, 1);
+	ASSERT_TRUE(history[0].still_logged_in == false);
+	ASSERT_EQ_INT(history[0].logout_us, 1000);
+	sessd_db_sessions_free(history);
+	ASSERT_EQ_INT(sessd_db_close(db), 0);
+	ASSERT_EQ_INT(unlink(path), 0);
+	ASSERT_EQ_INT(unlink_at_path(path, ".lock"), 0);
 	return 0;
 }
 
@@ -3417,17 +3375,6 @@ test_write_prepare_bind_maps_degraded_reason(void)
 	ASSERT_EQ_INT(sessd_db_take_last_error(db), SESSD_DB_DEGRADED_IO_ERROR);
 	g_bind_fail_after = 0;
 	ASSERT_EQ_INT(sessd_db_event_abort_expired(db, 2000, &value), -EIO);
-	ASSERT_EQ_INT(sessd_db_take_last_error(db), SESSD_DB_DEGRADED_IO_ERROR);
-	g_bind_fail_after = -1;
-
-	event = make_login("map-pid", "alice", 1400, SESSD_EVENT_CONFIRMED);
-	event.pid = 4321;
-	ASSERT_EQ_INT(sessd_db_event_insert(db, &event, NULL), 0);
-	g_prepare_fail_after = 0;
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 4321, 0, false, &value), -EIO);
-	ASSERT_EQ_INT(sessd_db_take_last_error(db), SESSD_DB_DEGRADED_IO_ERROR);
-	g_bind_fail_after = 0;
-	ASSERT_EQ_INT(sessd_db_session_close_by_pid(db, 4321, 0, false, &value), -EIO);
 	ASSERT_EQ_INT(sessd_db_take_last_error(db), SESSD_DB_DEGRADED_IO_ERROR);
 	g_bind_fail_after = -1;
 
@@ -3708,8 +3655,9 @@ static const struct sessd_test_case cases[] = {
 	RUN_TEST(test_empty_path_rejected),
 	RUN_TEST(test_optional_empty_strings_are_null),
 	RUN_TEST(test_insert_rowid_with_trigger),
-	RUN_TEST(test_close_by_pid_unknown_start),
-	RUN_TEST(test_close_by_pid_start_ticks_fail_closed),
+	RUN_TEST(test_schema_v1_rejects_legacy_columns),
+	RUN_TEST(test_close_by_session_id),
+	RUN_TEST(test_restart_closes_open),
 	RUN_TEST(test_prune_keeps_pending),
 	RUN_TEST(test_prune_keeps_confirmed),
 	RUN_TEST(test_event_type_status_matrix),

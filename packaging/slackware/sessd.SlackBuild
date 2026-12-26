@@ -64,7 +64,6 @@ meson setup build \
 	--buildtype=release \
 	-Dsystemd=disabled \
 	-Dpam=disabled \
-	-Dshadow=enabled \
 	-Daudit=disabled \
 	-Dtests=false
 

@@ -360,9 +360,6 @@ make_request(const char *event_id, const char *user)
 	request.host = "host.example";
 	request.service = "sshd";
 	request.source_ip = "192.0.2.30";
-	request.pid = 4242;
-	request.pid_start_ticks = 999;
-	request.boot_id = "boot-time-skew";
 	return request;
 }
 
@@ -492,60 +489,6 @@ test_near_int64_max_no_ub(void)
 }
 
 static int
-fake_read_boot_id(char *out, size_t size)
-{
-	ASSERT_TRUE(size > 0U);
-	out[0] = '\0';
-	return 0;
-}
-
-static int
-fake_read_start_ticks(pid_t pid, int64_t *out_start_ticks)
-{
-	(void)pid;
-	*out_start_ticks = 0;
-	return 0;
-}
-
-static int
-fake_probe_alive(pid_t pid)
-{
-	(void)pid;
-	return 0;
-}
-
-static int
-fake_netlink_open(void)
-{
-	return -1;
-}
-
-static int
-fake_netlink_recv(int fd, pid_t *pid, int64_t *start_ticks, bool *has_start_ticks)
-{
-	(void)fd;
-	(void)pid;
-	(void)start_ticks;
-	(void)has_start_ticks;
-	return 0;
-}
-
-static void
-fake_netlink_close(int fd)
-{
-	(void)fd;
-}
-
-static const struct sessd_pid_monitor_ops stub_ops = {
-	.read_boot_id = fake_read_boot_id,
-	.read_start_ticks = fake_read_start_ticks,
-	.probe_alive = fake_probe_alive,
-	.netlink_open = fake_netlink_open,
-	.netlink_recv = fake_netlink_recv,
-	.netlink_close = fake_netlink_close,
-};
-
-static int
 test_maintenance_cutoff_clamps_to_zero(void)
 {
 	const int64_t                small_now_us = INT64_C(1000000); /* 1 s after epoch */
@@ -570,7 +513,6 @@ test_maintenance_cutoff_clamps_to_zero(void)
 		.source_ip = NULL,
 		.container = NULL,
 		.pid = 0,
-		.pid_start_ticks = 0,
 		.boot_id = NULL,
 		.logout_us = 0,
 	};
@@ -611,12 +553,10 @@ test_pid_monitor_now_ms_overflow(void)
 	ASSERT_EQ_INT(sessd_session_init(&manager, db, SESSD_SESSION_DEFAULT_TIMEOUT_US), 0);
 
 	for (index = 0U; index < SESSD_ARRAY_SIZE(boot_ids); ++index) {
-		ASSERT_EQ_INT(
-			sessd_pid_monitor_init(&monitor, db, &manager, &stub_ops, near_max_ms), 0);
+		ASSERT_EQ_INT(sessd_pid_monitor_init(&monitor, db, &manager, near_max_ms), 0);
 		/* near_max_ms + 30000 is exactly INT64_MAX. The maintenance and
 		 * abort deadlines saturate at INT64_MAX instead of overflowing,
 		 * so UBSan stays clean and timeout_ms returns a bounded value. */
-		ASSERT_TRUE(monitor.next_poll_ms == INT64_MAX);
 		ASSERT_TRUE(monitor.next_maintenance_ms == INT64_MAX);
 		ASSERT_TRUE(monitor.next_abort_ms == INT64_MAX);
 		{

@@ -92,10 +92,6 @@ db_path = /var/lib/sessd/history.db
 socket_path = /run/sessd/io.sessd
 live_state = disabled
 log_level = debug
-
-[shadow]
-wtmp = false
-btmp = false
 CONF
 	chmod 600 "$conf"
 	# NET_ADMIN allows the process connector. It is a deployment requirement

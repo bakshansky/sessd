@@ -17,26 +17,11 @@ history.
 
 ## Decision
 
-### Shadow writer
-
-`sessd` can append a compatibility copy to `/var/log/wtmp` and
-`/var/log/btmp`; both writers are off by default.
-
-- The on-disk layout is an explicit internal 384-byte structure, not the host
-  `struct utmp`, because glibc and musl disagree on field sizes and a host
-  struct would make a cross-built binary misread the file. Field offsets are
-  checked with `_Static_assert`.
-- Login records are `USER_PROCESS`; logout records are `DEAD_PROCESS`; failed
-  attempts are `USER_PROCESS` records in btmp.
-- Records with a timestamp outside the unsigned 32-bit seconds range are
-  skipped with a warning, because the on-disk `tv_sec` field is `uint32_t` and
-  a truncated value would place the login at the wrong date.
-- The writer follows logrotate with inotify (`IN_MOVE_SELF`,
-  `IN_DELETE_SELF`) and reopens the target, otherwise it keeps writing to an
-  inode that `who` no longer reads.
-- A shadow failure logs a warning and never rejects a login or logout, because
-  the compatibility copy is a convenience and SQLite is authoritative.
-- Classic `who`/`lastlog` are not updated.
+SQLite is the sole authoritative runtime store: `sessd` does not write
+wtmp, btmp, or lastlog. Classic system tools and PAM continue to maintain those
+files on their own. There is no `--from-sessd-v1` option; historical files are
+external to the daemon and are read only offline by `sessd-migrate` and by
+`last2 -f` / `lastb2 -f`.
 
 ### Migration
 
@@ -87,11 +72,10 @@ rejected before it can produce a garbage timestamp.
 
 ## Consequences
 
-Legacy consumers can keep reading a compatible wtmp/btmp copy, while SQLite is
-the authoritative history. The compatibility copy is limited to the unsigned
-32-bit seconds range (through 2106); sessd clients are not, since their
-timestamps are 64-bit.
-
-Imports can be interrupted and re-run without duplicates. Administrators can
-inspect the expected growth and anomaly counters before writing. The Alpine
-BusyBox `last` cannot read the 384-byte file; use `last2`.
+SQLite is the sole authoritative runtime store, while existing wtmp/btmp/lastlog
+files remain readable by classic tools and are available for offline import and
+inspection. Imports can be interrupted and re-run without duplicates.
+Administrators can inspect the expected growth and anomaly counters before
+writing. The legacy readers are independent of the host libc headers so a musl
+build and a glibc build read the same bytes from the same file; the Alpine
+BusyBox `last` cannot read the 384-byte file, so use `last2`.

@@ -132,9 +132,6 @@ make_request(const char *event_id, const char *user)
 	request.service = "sshd";
 	request.source_ip = "192.0.2.20";
 	request.container = NULL;
-	request.pid = 4321;
-	request.pid_start_ticks = 8765;
-	request.boot_id = "boot-1";
 	return request;
 }
 

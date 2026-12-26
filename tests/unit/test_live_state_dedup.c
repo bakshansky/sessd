@@ -464,7 +464,7 @@ capture_end(struct log_capture *capture, char *buffer, size_t size)
 	if (capture->file != NULL) {
 		size_t length;
 
-		rewind(capture->file);
+		(void)fseek(capture->file, 0L, SEEK_SET);
 		length = fread(buffer, 1U, size - 1U, capture->file);
 		buffer[length] = '\0';
 		(void)fclose(capture->file);

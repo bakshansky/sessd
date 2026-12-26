@@ -11,7 +11,7 @@
 #include "sessd/session.h"
 
 struct sessd_live_state;
-struct sessd_shadow;
+struct sessd_pid_monitor;
 
 /**
  * sessd_varlink_dispatch() - dispatch one parsed Varlink request.
@@ -28,9 +28,11 @@ struct sessd_shadow;
  * @param db history database.
  * @param session session manager.
  * @param live_state live session view.
- * @param shadow optional legacy wtmp/btmp writer, NULL when built without shadow support.
+ * @param monitor pidfd monitor for binding confirmed sessions, or NULL.
  * @param uid peer UID from SO_PEERCRED, this one decides root-only access.
- * @param peer_pid peer PID from SO_PEERCRED (host namespace), or 0 when unknown.
+ * @param peer_pid_log peer PID from SO_PEERCRED (host namespace), log-only.
+ * @param peer_pidfd peer pidfd from SO_PEERPIDFD, or -1 when unavailable;
+ *                   used to bind a live session to the peer process instance.
  * @param request parsed request object; its "parameters" member may be filled in.
  *
  * @return a new JSON response object; caller decrefs it. Returns NULL only
@@ -38,8 +40,9 @@ struct sessd_shadow;
  *         to a best-effort Internal error, since some reply still has to go out.
  */
 json_t *sessd_varlink_dispatch(struct sessd_db *db, struct sessd_session_manager *session,
-                               struct sessd_live_state *live_state, struct sessd_shadow *shadow,
-                               uid_t uid, pid_t peer_pid, json_t *request);
+                               struct sessd_live_state  *live_state,
+                               struct sessd_pid_monitor *monitor, uid_t uid, pid_t peer_pid_log,
+                               int peer_pidfd, json_t *request);
 
 /**
  * sessd_varlink_error() - build a Varlink error response.

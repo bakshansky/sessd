@@ -74,6 +74,8 @@ KNOWN_SYSTEM_SYMBOLS = frozenset(
         "socket",
         "fsync",
         "prctl",
+        "getresuid",
+        "getresgid",
         # libpam
         "pam_get_item",
         "pam_syslog",
@@ -329,6 +331,8 @@ def detect_golden_update(root: Path, report: Report) -> None:
             continue
         if not relpath.endswith((".out", ".err", ".rc")):
             continue
+        if not section.startswith("-") and not section.startswith("+"):
+            continue
         changed += 1
         added = [ln[1:] for ln in section.splitlines() if ln.startswith("+")]
         if not any("golden-intent:" in ln for ln in added):
@@ -475,8 +479,6 @@ INDIRECT_COVERAGE: dict[str, str] = {
     "sessd_spool_calculate_usage": "covered via spool quota caller",
     # Idle-timeout computation; reached via the daemon.c event loop.
     "sessd_varlink_server_next_timeout_ms": "covered via daemon event loop",
-    # Shadow-writer replacement; driven by the varlink config path in main.c.
-    "sessd_varlink_server_set_shadow": "covered via main.c config caller",
 }
 
 

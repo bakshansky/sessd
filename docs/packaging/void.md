@@ -64,9 +64,9 @@ both survive upgrades. The `system_accounts` trigger creates the `sessd`
 account; `pre_install` must not run `useradd` on the build host. `make_dirs`
 sets the paths in [installed paths and modes](conventions.md#installed-paths-and-modes).
 
-See [service account](conventions.md#service-account) for the `utmp` group and the
-rule that the daemon refuses to run as root. The setgid bit on the spool keeps
-new files group-writable.
+See [service account](conventions.md#service-account) for the rule that the
+daemon refuses to run as root and needs Linux >= 6.5 (`SO_PEERPIDFD`) with no
+capabilities. The setgid bit on the spool keeps new files group-writable.
 
 ## Config
 
@@ -82,11 +82,10 @@ sudo sv start sessd
 ```
 
 The run script recreates the state dirs at start, then starts the daemon as
-`sessd:sessd` through `setpriv`: it clears the bounding set, grants only
-`CAP_NET_ADMIN` and `CAP_SYS_PTRACE` as inherited and ambient capabilities,
-and sets `no-new-privs`. `OPTS` is split into arguments on purpose, so a user
-can override the config path in `conf`. `finish` removes the Varlink socket
-`/run/sessd/io.sessd`. Service files live in `srcpkgs/sessd/files/sessd/`.
+`sessd:sessd` through `setpriv` with no Linux capabilities and `no-new-privs`.
+`OPTS` is split into arguments on purpose, so a user can override the config
+path in `conf`. `finish` removes the Varlink socket `/run/sessd/io.sessd`.
+Service files live in `srcpkgs/sessd/files/sessd/`.
 
 ## PAM (opt-in)
 

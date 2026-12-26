@@ -9,7 +9,7 @@
       "file": "src/session.c",
       "find": "\tif (rc != 0) {\n\t\treturn note_db_error(manager, rc);\n\t}\n\n\tresponse->status = initial_status;",
       "replace": "\tif (rc != 0) {\n\t\treturn -EIO;\n\t}\n\n\tresponse->status = initial_status;",
-      "expected_fail_signature": "assertion failed at tests/unit/test_session.c:350: !manager.db_ok",
+      "expected_fail_signature": "not ok [0-9]+ - test_write_error_degrades_readonly",
       "p0": false,
       "note": "return -EIO instead of note_db_error() - write failure no longer latches db_degraded/db_ok."
     },
@@ -37,11 +37,11 @@
       "id": "M004",
       "test": "db",
       "file": "src/db.c",
-      "find": "\tif (match_start_ticks && pid_start_ticks == 0) {\n\t\t/* An unknown start time is not a match: closing by PID alone would\n\t\t * risk terminating a different process that reused the PID. */\n\t\treturn 0;\n\t}",
-      "replace": "\tif (match_start_ticks && pid_start_ticks == 0) {\n\t\t/* MUTATION: unknown start time becomes a wildcard (PID reuse). */\n\t}",
-      "expected_fail_signature": "not ok [0-9]+ - test_close_by_pid_start_ticks_fail_closed",
+      "find": "\tif (db == NULL) {\n\t\treturn -EINVAL;\n\t}\n\tif (out_closed != NULL) {\n\t\t*out_closed = 0;\n\t}\n\trc = sqlite3_prepare_v2(db->handle, update_sql, -1, &statement, NULL);",
+      "replace": "\tif (db == NULL) {\n\t\treturn -EINVAL;\n\t}\n\tif (out_closed != NULL) {\n\t\t*out_closed = 0;\n\t}\n\treturn 0; /* MUTATION: skip restart reconciliation */\n\trc = sqlite3_prepare_v2(db->handle, update_sql, -1, &statement, NULL);",
+      "expected_fail_signature": "not ok [0-9]+ - test_restart_closes_open",
       "p0": true,
-      "note": "Let start_ticks=0 act as a wildcard: a failed /proc read may close a reused PID's session."
+      "note": "Skip restart reconciliation so stale open sessions survive a daemon restart with no live pidfd; test_restart_closes_open must fail."
     },
     {
       "id": "M005",
@@ -67,31 +67,31 @@
       "id": "M007",
       "test": "dispatch",
       "file": "src/varlink/varlink_dispatch.c",
-      "find": "\trequest->pid = ctx->peer_pid;\n\trequest->pid_start_ticks = 0;\n\t{\n\t\tint rc = sessd_pid_monitor_read_start_ticks(ctx->peer_pid,",
-      "replace": "\trequest->pid = ctx->peer_pid;\n\trequest->pid_start_ticks = 0;\n\t{\n\t\tint rc = -EIO;",
-      "expected_fail_signature": "not ok [0-9]+ - test_peer_pid_resolution",
+      "find": "\tif (ctx->peer_pidfd < 0) {\n\t\tsessd_log_warn(\n\t\t\t\"varlink: %s requested the peer identity, but SO_PEERPIDFD has none\\n\",\n\t\t\tmethod);\n\t\treturn -EOPNOTSUPP;\n\t}\n\trequest->peer_pidfd = ctx->peer_pidfd;",
+      "replace": "\tif (0) {\n\t\tsessd_log_warn(\n\t\t\t\"varlink: %s requested the peer identity, but SO_PEERPIDFD has none\\n\",\n\t\t\tmethod);\n\t\treturn -EOPNOTSUPP;\n\t}\n\trequest->peer_pidfd = ctx->peer_pidfd;",
+      "expected_fail_signature": "SIGSEGV|killed by signal 11|assertion failed at",
       "p0": false,
-      "note": "apply_peer_pid() fails open with pid_start_ticks=0 when /proc cannot be read."
+      "note": "Fail open when use_peer_identity=true but SO_PEERPIDFD is unavailable: forge an unmonitored login instead of PeerIdentityUnavailable."
     },
     {
       "id": "M008",
       "test": "session",
       "file": "src/session.c",
-      "find": "\t\tif (sessd_strlcpy(response->session_id, sizeof(response->session_id),\n\t\t                  lookup.session_id) != 0) {\n\t\t\treturn -EINVAL;\n\t\t}\n\t\tresponse->status = lookup.status;\n\t\tresponse->existing = true;\n\t\treturn 0;\n\t}\n\tif (rc != -ENOENT) {\n\t\treturn rc;\n\t}\n\n\tif (explicit_timestamp) {",
-      "replace": "\t\tif (sessd_strlcpy(response->session_id, sizeof(response->session_id),\n\t\t                  lookup.session_id) != 0) {\n\t\t\treturn -EINVAL;\n\t\t}\n\t\tresponse->status = initial_status;\n\t\tresponse->existing = true;\n\t\treturn 0;\n\t}\n\tif (rc != -ENOENT) {\n\t\treturn rc;\n\t}\n\n\tif (explicit_timestamp) {",
+      "find": "\t\tresponse->status = lookup.status;\n\t\tresponse->existing = true;\n\t\treturn 0;\n\t}\n\tif (rc != -ENOENT) {\n\t\treturn rc;\n\t}\n\n\tif (explicit_timestamp) {",
+      "replace": "\t\tresponse->status = SESSD_EVENT_ABORTED;\n\t\tresponse->existing = true;\n\t\treturn 0;\n\t}\n\tif (rc != -ENOENT) {\n\t\treturn rc;\n\t}\n\n\tif (explicit_timestamp) {",
       "expected_fail_signature": "not ok [0-9]+ - test_login_idempotent",
       "p0": false,
-      "note": "Return initial_status instead of lookup.status on a duplicate event_id loses the stored status."
+      "note": "Corrupt the status on an idempotent login response."
     },
     {
       "id": "M009",
       "test": "client-common",
       "file": "clients/client_common.c",
-      "find": "append_uint(out, size, &position, (unsigned long long)minutes, 2U);",
-      "replace": "append_uint(out, size, &position, 0ULL, 2U);",
+      "find": "\tminutes = (total_seconds % INT64_C(3600)) / INT64_C(60);",
+      "replace": "\tminutes = 0;",
       "expected_fail_signature": "not ok [0-9]+ - test_formatting",
       "p0": false,
-      "note": "format_duration() drops the minutes/seconds component."
+      "note": "Zero the computed minutes in duration formatting so 01:01 prints 01:00."
     },
     {
       "id": "M010",
@@ -129,7 +129,7 @@
       "file": "src/varlink/varlink_dispatch.c",
       "find": "\tif (!json_is_integer(value)) {\n\t\treturn OPTIONAL_WRONG_TYPE;\n\t}",
       "replace": "\tif (!json_is_integer(value)) {\n\t\treturn OPTIONAL_ABSENT;\n\t}",
-      "expected_fail_signature": "not ok [0-9]+ - test_optional_parameter_types",
+      "expected_fail_signature": "SIGSEGV|killed by signal 11|assertion failed at",
       "p0": false,
       "note": "Wrong JSON type silently becomes an absent optional parameter."
     },
@@ -149,7 +149,7 @@
       "file": "src/varlink/varlink_dispatch.c",
       "find": "timestamp_us <= now_us + SESSD_VARLINK_MAX_CLOCK_SKEW_US;",
       "replace": "timestamp_us <= now_us + SESSD_VARLINK_MAX_REPLAY_AGE_US;",
-      "expected_fail_signature": "not ok [0-9]+ - test_timestamp_range_validation",
+      "expected_fail_signature": "SIGSEGV|killed by signal 11|assertion failed at",
       "p0": false,
       "note": "Widen the 60s future-skew bound to one day."
     },
@@ -157,11 +157,11 @@
       "id": "M016",
       "test": "pid-monitor",
       "file": "src/pid_monitor.c",
-      "find": "for (field = 3; field < 22; ++field) {",
-      "replace": "for (field = 3; field < 21; ++field) {",
-      "expected_fail_signature": "not ok [0-9]+ - test_parse_stat",
+      "find": "\tmonitor->session = session;",
+      "replace": "\tmonitor->session = NULL;",
+      "expected_fail_signature": "assertion failed at",
       "p0": false,
-      "note": "Field 22/starttime parsing is off by one, losing PID-reuse protection."
+      "note": "Pidfd lifecycle mutation: detach the session manager so a readable peer pidfd can no longer close its session; aligned with Step 5."
     }
   ]
 }

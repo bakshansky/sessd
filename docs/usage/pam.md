@@ -94,6 +94,12 @@ sends a fresh logout UUID the daemon cannot resolve. `PAM_RUSER` is
 remote-originated: it is logged for audit correlation but is not stored in the
 event, so it does not become a trusted `host`/`source_ip` field.
 
+The daemon takes the peer pidfd with `SO_PEERPIDFD` on Linux >= 6.5 and runs
+with zero Linux capabilities; polling that pidfd closes the live session when
+the process exits. sessd does not write wtmp, btmp, or lastlog: SQLite is the
+sole authoritative runtime store, while PAM and native tools continue to write
+wtmp themselves.
+
 ## Alpine Linux
 
 BusyBox `login`, `su`, and `crond` do not call PAM. The authfail and session

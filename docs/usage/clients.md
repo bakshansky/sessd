@@ -30,14 +30,15 @@ last2 -f /var/log/wtmp.1
 | `-n`, `--limit N` | at most `N` sessions; `0` prints nothing. |
 | `--since WHEN` | lower bound: `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SS`, or `@epoch`. |
 | `--until WHEN` | upper bound with the same formats. |
-| `-f`, `--file FILE` | read a legacy 384-byte wtmp file offline. |
+| `-f`, `--file FILE` | read an external historical 384-byte wtmp file offline. |
 
 The daemon path prints one line per session with login time, logout
 time, and duration; an open session is marked still logged in. `-f` uses the
 shared legacy reader (`sessd_wtmp_read_file()`) and is fully offline: no
-daemon, no SQLite, no writes. It pairs logins and logouts by `(user, tty, pid)`
-and works on rotated files. See [last2(1)](../man/last2.1) for the limit
-default and clamp.
+daemon, no SQLite, no writes. It reads external historical files written by PAM
+or native tools, pairs logins and logouts by `(user, tty, pid)`, and works on
+rotated files. sessd itself never writes wtmp. See [last2(1)](../man/last2.1)
+for the limit default and clamp.
 
 ## `who2`
 
@@ -95,9 +96,10 @@ Failures come from two producers:
 - live PAM authfail observations recorded by `pam_sessd.so authfail`;
 - imported btmp records from `sessd-migrate`.
 
-With `-f`, `lastb2` reads a legacy btmp file offline without a daemon; the
-default path queries the root-only `Lastb` Varlink method. The `Lastb` method
-check `SO_PEERCRED`.
+With `-f`, `lastb2` reads an external historical btmp file offline without a
+daemon; the default path queries the root-only `Lastb` Varlink method. The `Lastb`
+method checks `SO_PEERCRED`. sessd never writes btmp; new failures come only from
+the authfail hook and imported historical files.
 
 OpenSSH publickey failures are not recorded because OpenSSH does not invoke PAM
 authentication for publickey. See [../limitations.md](../limitations.md).

@@ -71,10 +71,6 @@ db_path = $CLI_GOLDEN_TMP/history.db
 socket_path = $CLI_GOLDEN_TMP/io.sessd
 live_state = disabled
 log_level = info
-
-[shadow]
-wtmp = false
-btmp = false
 CONF
 
 	# Start once to create the schema, then stop before seeding: a live daemon
@@ -84,12 +80,23 @@ CONF
 	cli_golden_start
 	cli_golden_stop
 	cli_golden_seed
+	# Re-seed once more after the second start: restart reconciliation closed
+	# the historical open row on startup, and CLI goldens need it open.
+	cli_golden_start
+	cli_golden_seed
 	cli_golden_start
 }
 
 cli_golden_start() {
-	"$CLI_GOLDEN_SESSD" --foreground --config "$CLI_GOLDEN_TMP/sessd.conf" \
-		>"$CLI_GOLDEN_TMP/daemon.out" 2>"$CLI_GOLDEN_TMP/daemon.err" &
+	if [ "$(awk '/^NoNewPrivs:/{print $2}' /proc/self/status)" != "1" ] &&
+	   command -v capsh >/dev/null 2>&1; then
+		"$CLI_GOLDEN_SOURCE/tests/helpers/daemon_launcher.sh" \
+			"$CLI_GOLDEN_SESSD" --foreground --config "$CLI_GOLDEN_TMP/sessd.conf" \
+			>"$CLI_GOLDEN_TMP/daemon.out" 2>"$CLI_GOLDEN_TMP/daemon.err" &
+	else
+		"$CLI_GOLDEN_SESSD" --foreground --config "$CLI_GOLDEN_TMP/sessd.conf" \
+			>"$CLI_GOLDEN_TMP/daemon.out" 2>"$CLI_GOLDEN_TMP/daemon.err" &
+	fi
 	CLI_GOLDEN_DAEMON_PID=$!
 	i=0
 	while [ "$i" -lt 100 ]; do
@@ -126,6 +133,10 @@ import sqlite3
 import sys
 
 db = sqlite3.connect(sys.argv[1])
+# Restart reconciliation closes stale open rows before serving (D3); this
+# helper seeds the historical open sessions for CLI goldens after startup.
+db.execute("DELETE FROM events")
+db.execute("DELETE FROM lastlog")
 
 # Fixed sessions used by every CLI golden. Timestamps are UTC, so the golden
 # output is the same no matter where CI runs. The harness exports TZ=UTC too;
@@ -145,18 +156,18 @@ rows = [
 for session_id, event_id, login_us, status, user, tty, host, service, logout_us, container in rows:
 	db.execute(
 		"INSERT INTO events (session_id,event_id,timestamp_us,type,status,user,tty,host,"
-		"service,source_ip,container,pid,pid_start_ticks,boot_id,logout_us,created_us) "
-		"VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+		"service,source_ip,container,pid,boot_id,logout_us,created_us) "
+		"VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
 		(session_id, event_id, login_us, 1, status, user, tty, host, service,
-		 "", container, 0, 0, "", logout_us, login_us),
+		 "", container, 0, "", logout_us, login_us),
 	)
 
 db.execute(
 	"INSERT INTO events (session_id,event_id,timestamp_us,type,status,user,tty,host,"
-	"service,source_ip,container,pid,pid_start_ticks,boot_id,logout_us,created_us) "
-	"VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+	"service,source_ip,container,pid,boot_id,logout_us,created_us) "
+	"VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
 	("golden-s-failed", "golden-failed", 1705314600000000, 4, 2, "mallory", "ssh",
-	 "198.51.100.7", "sshd", "", "", 0, 0, "", 1705314600000000, 1705314600000000),
+	 "198.51.100.7", "sshd", "", "", 0, "", 1705314600000000, 1705314600000000),
 )
 
 # lastlog mirrors the most recent login per user; seed it explicitly because the

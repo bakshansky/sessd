@@ -41,12 +41,6 @@ socket_path = /run/sessd/io.sessd
 log_level = info
 prune_after_days = 365
 live_state = auto
-
-[shadow]
-wtmp = false
-btmp = false
-wtmp_path = /var/log/wtmp
-btmp_path = /var/log/btmp
 ```
 
 Validation:
@@ -54,22 +48,22 @@ Validation:
 - `log_level` is `error`, `warn`, `info`, or `debug` (case-insensitive).
 - `prune_after_days` is `1..36500`.
 - `live_state` is `auto`, `enabled`, or `disabled`.
-- shadow flags are booleans: `true`, `yes`, `1`, `false`, `no`, `0`.
 - paths must fit `SESSD_MAX_PATH_LEN`.
 - unknown keys are counted and ignored with a warning, so a typo does not break
   a daemon already running with a known-good config.
 
 At startup, an invalid value is a usage error. On `SIGHUP`, the daemon re-reads
-the file and applies `log_level`, `prune_after_days`, and shadow flags/paths.
-`db_path`, `socket_path`, and `live_state` are restart-only; a changed value is
-ignored with a warning, because reopening the socket mid-flight could orphan
-clients on the old one. An invalid reload keeps the current configuration.
+the file and applies `log_level` and `prune_after_days`. `db_path`,
+`socket_path`, and `live_state` are restart-only; a changed value is ignored
+with a warning, because reopening the socket mid-flight could orphan clients on
+the old one. An invalid reload keeps the current configuration.
 
 ## Consequences
 
 The dependency direction is explicit: core and database code never reference
-daemon, Varlink, live-state, or shadow code. PAM and client binaries stay small
-and do not pull SQLite/systemd.
+daemon, Varlink, or live-state code. PAM and client binaries stay small and do
+not pull SQLite/systemd. SQLite is the sole authoritative runtime store; the
+daemon has no legacy file writer and does not write wtmp, btmp, or lastlog.
 
 The reload surface is limited to values that can be changed safely in a running
 process. A path or live-state change requires a restart and is logged rather

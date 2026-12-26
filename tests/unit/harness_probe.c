@@ -147,7 +147,7 @@ main(int argc, char **argv)
 	const char *mode;
 
 	if (argc < 2) {
-		fprintf(stderr, "usage: %s <mode>\n", argv[0]);
+		(void)fprintf(stderr, "usage: %s <mode>\n", argv[0]);
 		return 2;
 	}
 	mode = argv[1];
@@ -174,6 +174,6 @@ main(int argc, char **argv)
 		return sessd_test_run(trunc_high_cases, SESSD_ARRAY_SIZE(trunc_high_cases));
 	}
 
-	fprintf(stderr, "unknown mode: %s\n", mode);
+	(void)fprintf(stderr, "unknown mode: %s\n", mode);
 	return 2;
 }

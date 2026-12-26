@@ -9,10 +9,9 @@ test_clients.py and test_tools.py):
     python3 test_ux_contract.py \
         SESSD_BIN LAST2 WHO2 LASTLOG2 LASTB2 INSPECT_BIN MIGRATE_BIN
 
-Use the ``sessd-test`` build (compiled with SESSD_TEST_ALLOW_UNPRIVILEGED)
-as SESSD_BIN when running rootless: the real ``sessd`` binary legitimately
-fails its capability gate before reaching config/DB startup, which makes the
-exit-code matrix untestable outside systemd.
+Use the real ``sessd`` binary as SESSD_BIN: with the zero-capability contract,
+it runs unprivileged (as long as it is not UID 0) and the config/startup
+exit-code matrix is testable without a special test build.
 
 The test emits a machine-checkable JSON report on stdout and exits 1 when any
 check fails. The following conditions are checked as findings:
@@ -232,27 +231,37 @@ def t3_exit_matrix(rep, bins, tmp):
     migrate = bins["sessd-migrate"]["path"]
 
     # daemon: usage=2 (bad CLI / bad config), failure=1 (startup/runtime).
-    # CLI parse precedes the privilege gate, so --bogus is always rc 2. The
-    # config-file and startup probes require the gate to be bypassed (the
-    # sessd-test build); with the real sessd they would hit the capability
-    # gate first, so record that as a skipped probe rather than a failure.
+    # CLI parse precedes the privilege gate, so --bogus is always rc 2. With
+    # zero capabilities required, the real sessd reaches config/DB startup on
+    # a non-root runner; when NoNewPrivs=1 is absent it fails with rc 1 before
+    # config parsing, so the config/startup probes run under a no-new-privs
+    # wrapper (capsh when available, else setpriv).
     try:
         r = run(daemon, "--bogus")
         rep.check("T3:daemon:usage2", r.returncode == 2, r.returncode)
-        # Probe the privilege gate with a bare start: the real sessd fails
-        # here with a capability diagnostic before config/startup is reached.
-        gated_probe = run(daemon)
-        gated = ("capabilit" in gated_probe.stderr.lower() or
-                 "must not run as root" in gated_probe.stderr.lower())
-        if not gated:
-            r = run(daemon, "--config", os.path.join(tmp, "no-such-config.conf"))
-            rep.check("T3:daemon:config-usage2", r.returncode == 2, r.returncode)
-            r = run(daemon, "--foreground")
-            rep.check("T3:daemon:failure1", r.returncode == 1,
-                      f"{r.returncode}: {r.stderr[:120]}")
+        if shutil.which("capsh"):
+            wrapped = [shutil.which("capsh"), "--caps=", "--no-new-privs", "--", "-c"]
+        elif shutil.which("setpriv"):
+            wrapped = [shutil.which("setpriv"), "--no-new-privs"]
         else:
-            rep.check("T3:daemon:gate-skipped", True,
-                      "privilege gate active; config/startup probes skipped")
+            wrapped = []
+        if wrapped:
+            def run_wrapped(*args):
+                cmd = list(wrapped)
+                if os.path.basename(wrapped[0]) == "capsh":
+                    quoted = " ".join("'" + arg.replace("'", "'\\''") + "'" for arg in [daemon, *args])
+                    cmd.append("exec " + quoted)
+                else:
+                    cmd.extend([daemon, *args])
+                return subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT, check=False)
+        else:
+            run_wrapped = run
+
+        r = run_wrapped("--config", os.path.join(tmp, "no-such-config.conf"))
+        rep.check("T3:daemon:config-usage2", r.returncode == 2, r.returncode)
+        r = run_wrapped("--foreground")
+        rep.check("T3:daemon:failure1", r.returncode == 1,
+                  f"{r.returncode}: {r.stderr[:120]}")
     except subprocess.TimeoutExpired:
         rep.check("T3:daemon:matrix", False, "timeout")
 

@@ -80,7 +80,8 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		return 0;
 	}
 
-	response = sessd_varlink_dispatch(fuzz_db, &fuzz_session, fuzz_live, NULL, 0, 0, request);
+	response =
+		sessd_varlink_dispatch(fuzz_db, &fuzz_session, fuzz_live, NULL, 0, 0, -1, request);
 	json_decref(request);
 	/* NULL means OOM or a missing error envelope, not a caught exception. The
 	 * daemon has a fallback here, so dispatch must always return a response;

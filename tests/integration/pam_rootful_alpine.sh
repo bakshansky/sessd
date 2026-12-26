@@ -7,6 +7,7 @@
 # real PAM service stacks instead.
 set -eu
 
+
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 BUILD=${1:-"$ROOT/build-pam"}
 SESSD="$BUILD/sessd-test"
@@ -55,14 +56,8 @@ cat >"$TMP/sessd.conf" <<CONF
 db_path = $TMP/history.db
 socket_path = $TMP/io.sessd
 log_level = debug
-
-[shadow]
-wtmp = true
-wtmp_path = $TMP/wtmp
-btmp = false
-btmp_path = $TMP/btmp
 CONF
-"$SESSD" --foreground --config "$TMP/sessd.conf" >"$TMP/daemon.out" 2>"$TMP/daemon.err" &
+"$ROOT/tests/helpers/daemon_launcher.sh" "$SESSD" --foreground --config "$TMP/sessd.conf" >"$TMP/daemon.out" 2>"$TMP/daemon.err" &
 DAEMON_PID=$!
 i=0
 while [ "$i" -lt 100 ]; do

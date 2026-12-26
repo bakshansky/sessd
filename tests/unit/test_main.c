@@ -92,8 +92,8 @@ read_all(int fd, char *buffer, size_t size)
  * run_sessd() - run the built executable with one optional argument.
  *
  * Captures stdout and stderr and waits for the child. The caller inspects the
- * exit status with WIFEXITED/WEXITSTATUS; stderr is kept too, because its the
- * only place the fatal capability hint appears on a non-root machine.
+ * exit status with WIFEXITED/WEXITSTATUS; stderr is kept too so capability
+ * or privilege diagnostics can be ruled out explicitly.
  */
 static int
 run_sessd(const char *argument, char *out, size_t out_size, char *err, size_t err_size, int *status)
@@ -188,7 +188,8 @@ out:
 /**
  * run_argv() - fork/exec an arbitrary argv vector and capture both streams.
  *
- * Used for privilege-gate tests that must wrap the daemon in capsh/setpriv.
+ * Used for privilege-gate tests that wrap the daemon in capsh/setpriv, or
+ * that need an argv vector longer than run_sessd() supports.
  */
 static int
 run_argv(char *const argv[], char *out, size_t out_size, char *err, size_t err_size, int *status)
@@ -283,25 +284,31 @@ write_test_config(char *path, size_t size, const char *directory)
 }
 
 /**
- * test_capability_gate_rejects_missing_caps() - exact-mask gate is enforced.
+ * test_zero_cap_daemon_starts() - the daemon needs no capabilities and refuses root.
  *
- * The production binary refuses to start as a non-root process without
- * CAP_NET_ADMIN/CAP_SYS_PTRACE. A capsh wrapper with no new capabilities is
- * used so the test does not depend on the caller's privilege set.
+ * Start ./build/sessd --foreground with empty capability sets and NoNewPrivs=1
+ * (capsh --caps= --no-new-privs when available, else setpriv --no-new-privs),
+ * and verify no capability or NoNewPrivs diagnostic is emitted: the daemon must
+ * reach config/DB startup or socket ready. Running as root must still be
+ * refused.
  */
 static int
-test_capability_gate_rejects_missing_caps(void)
+test_zero_cap_daemon_starts(void)
 {
-	char  directory[] = "/tmp/sessd-main-caps-XXXXXX";
+	char  directory[] = "/tmp/sessd-main-zero-cap-XXXXXX";
 	char  config[SESSD_MAX_PATH_LEN];
 	char  err[2048];
 	char  out[256];
 	char  command[SESSD_MAX_PATH_LEN * 2U];
 	char  arg0[] = "capsh";
-	char  arg1[] = "--caps=cap_net_admin,cap_sys_ptrace=";
-	char  arg2[] = "--";
-	char  arg3[] = "-c";
-	char *argv[6];
+	char  arg1[] = "--caps=";
+	char  arg2[] = "--no-new-privs";
+	char  arg3[] = "--";
+	char  arg4[] = "-c";
+	char  fg[] = "--foreground";
+	char  cfg_flag[] = "--config";
+	char  sp[] = "setpriv";
+	char  nnp[] = "--no-new-privs";
 	char *resolved;
 	int   written;
 	int   status = 0;
@@ -312,69 +319,72 @@ test_capability_gate_rejects_missing_caps(void)
 	}
 	ASSERT_EQ_INT(write_test_config(config, sizeof(config), directory), 0);
 
-	/* capsh --caps=...= clears all capabilities but still execs the child. */
 	resolved = realpath(g_sessd_path, NULL);
 	ASSERT_TRUE(resolved != NULL);
-	written = snprintf(command, sizeof(command), "exec '%s' --foreground --config '%s'",
-	                   resolved, config);
+	written = snprintf(command, sizeof(command), "exec '%s' %s %s '%s'", resolved, fg, cfg_flag,
+	                   config);
 	ASSERT_TRUE(written > 0 && (size_t)written < sizeof(command));
-	/* capsh --caps=X= -- -c '...' clears all capabilities but still runs the
-	 * command through bash, so the daemon sees an empty effective set. */
-	argv[0] = arg0;
-	argv[1] = arg1;
-	argv[2] = arg2;
-	argv[3] = arg3;
-	argv[4] = command;
-	argv[5] = NULL;
+	/* Start the daemon with empty inheritable/permitted/effective/ambient
+	 * capability sets and NoNewPrivs=1. The foreground daemon holds the
+	 * socket until SIGTERM, so cap the wait with timeout(1). */
+	if (access("/usr/sbin/capsh", X_OK) == 0 || access("/usr/bin/capsh", X_OK) == 0) {
+		char  wrapper[SESSD_MAX_PATH_LEN * 3U];
+		char *wargv[7];
 
-	rc = run_argv(argv, out, sizeof(out), err, sizeof(err), &status);
+		written = snprintf(wrapper, sizeof(wrapper), "timeout 2 %s", command);
+		ASSERT_TRUE(written > 0 && (size_t)written < sizeof(wrapper));
+		wargv[0] = arg0;
+		wargv[1] = arg1;
+		wargv[2] = arg2;
+		wargv[3] = arg3;
+		wargv[4] = arg4;
+		wargv[5] = wrapper;
+		wargv[6] = NULL;
+		rc = run_argv(wargv, out, sizeof(out), err, sizeof(err), &status);
+	} else {
+		char  to[] = "timeout";
+		char  secs[] = "2";
+		char *argv[9];
+
+		argv[0] = to;
+		argv[1] = secs;
+		argv[2] = sp;
+		argv[3] = nnp;
+		argv[4] = resolved;
+		argv[5] = fg;
+		argv[6] = cfg_flag;
+		argv[7] = config;
+		argv[8] = NULL;
+		rc = run_argv(argv, out, sizeof(out), err, sizeof(err), &status);
+	}
 	free(resolved);
 	(void)unlink(config);
 	(void)rmdir(directory);
 	ASSERT_EQ_INT(rc, 0);
-	ASSERT_TRUE(WIFEXITED(status));
-	ASSERT_TRUE(WEXITSTATUS(status) != 0);
-	/* The gate must reject the run and explain why. On glibc's unprivileged
-	 * case stderr names the exact CAP pair; on musl/rootful containers the
-	 * daemon takes the "must not run as root" branch first, so accept either
-	 * wording. Require a non-empty, privilege/capability-related message so
-	 * the assertion is not weakened to a trivial "err != NULL" check. */
-	ASSERT_TRUE(err[0] != '\0' &&
-	            (strstr(err, "requires CAP_NET_ADMIN and CAP_SYS_PTRACE") != NULL ||
-	             strstr(err, "CAP_NET_ADMIN") != NULL || strstr(err, "root") != NULL ||
-	             strstr(err, "privileg") != NULL));
-	return 0;
-}
-
-/**
- * test_capability_fatal_hint_is_actionable() - the fatal hint must name a
- * command that actually grants ambient capabilities.
- */
-static int
-test_capability_fatal_hint_is_actionable(void)
-{
-	char directory[] = "/tmp/sessd-main-hint-XXXXXX";
-	char config[SESSD_MAX_PATH_LEN];
-	char err[4096];
-	char out[256];
-	int  status = 0;
-	int  rc;
-
-	if (mkdtemp(directory) == NULL) {
-		return -errno;
+	ASSERT_TRUE(WIFEXITED(status) || WIFSIGNALED(status));
+	if (WIFSIGNALED(status)) {
+		/* The daemon was killed by SIGTERM/SIGINT after reaching socket
+		 * ready, which is a successful zero-capability startup. */
+		ASSERT_TRUE(WTERMSIG(status) == SIGTERM || WTERMSIG(status) == SIGINT);
 	}
-	ASSERT_EQ_INT(write_test_config(config, sizeof(config), directory), 0);
-	rc = run_sessd(NULL, out, sizeof(out), err, sizeof(err), &status);
-	if (rc == 0 && WIFEXITED(status) && WEXITSTATUS(status) != 0 &&
-	    strstr(err, "requires CAP_NET_ADMIN and CAP_SYS_PTRACE") != NULL) {
-		/* No privileges: verify the hint uses the working capsh invocation,
-		 * because a hint that don't actually grant caps is worse than none. */
-		ASSERT_TRUE(strstr(err, "--addamb=cap_net_admin,cap_sys_ptrace") != NULL ||
-		            strstr(err, "--ambient-caps=cap_net_admin,cap_sys_ptrace") != NULL);
-		ASSERT_TRUE(strstr(err, "+eip") != NULL);
+	ASSERT_TRUE(strstr(err, "CAP_NET_ADMIN") == NULL);
+	ASSERT_TRUE(strstr(err, "CAP_SYS_PTRACE") == NULL);
+	ASSERT_TRUE(strstr(err, "capabilit") == NULL);
+	ASSERT_TRUE(strstr(err, "NoNewPrivs") == NULL);
+	if (WIFEXITED(status) && WEXITSTATUS(status) != 0) {
+		/* Any non-root config/DB startup failure is fine; a root refusal
+		 * must only appear when this test itself runs as root. */
+		ASSERT_TRUE(strstr(err, "must not run as root") == NULL || geteuid() == 0);
 	}
-	(void)unlink(config);
-	(void)rmdir(directory);
+
+	/* A root process must still be refused. */
+	if (geteuid() == 0) {
+		status = 0;
+		ASSERT_EQ_INT(run_sessd(NULL, out, sizeof(out), err, sizeof(err), &status), 0);
+		ASSERT_TRUE(WIFEXITED(status));
+		ASSERT_TRUE(WEXITSTATUS(status) != 0);
+		ASSERT_TRUE(strstr(err, "must not run as root") != NULL);
+	}
 	return 0;
 }
 
@@ -455,8 +465,7 @@ static const struct sessd_test_case cases[] = {
 	RUN_TEST(test_exec_version),
 	RUN_TEST(test_exec_help),
 	RUN_TEST(test_exec_unknown),
-	RUN_TEST(test_capability_gate_rejects_missing_caps),
-	RUN_TEST(test_capability_fatal_hint_is_actionable),
+	RUN_TEST(test_zero_cap_daemon_starts),
 };
 
 int

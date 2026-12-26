@@ -84,9 +84,9 @@ fuzz_next_random(struct fuzz_state *state)
 {
 	uint32_t value = state->rng;
 
-	value ^= value << 13;
-	value ^= value >> 17;
-	value ^= value << 5;
+	value ^= value << 13U;
+	value ^= value >> 17U;
+	value ^= value << 5U;
 	state->rng = value;
 	return value;
 }
@@ -293,8 +293,8 @@ run_input(const uint8_t *data, size_t size, unsigned read_mode, unsigned write_m
 	fuzz.read_mode = read_mode;
 	fuzz.write_mode = write_mode;
 	fuzz.read_end = read_end;
-	fuzz.rng =
-		(uint32_t)(read_mode | (write_mode << 8) | (read_end << 16)) | UINT32_C(0xA5A50000);
+	fuzz.rng = (uint32_t)read_mode | ((uint32_t)write_mode << 8U) |
+	           ((uint32_t)read_end << 16U) | UINT32_C(0xA5A50000);
 	fuzz.client_fd = -1;
 	fuzz.peer_fd = -1;
 	/* client_read()'s EOF path closes the slot immediately after draining; a

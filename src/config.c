@@ -139,34 +139,6 @@ set_defaults(struct sessd_config *config)
 	config->log_level = SESSD_CONFIG_DEFAULT_LOG_LEVEL;
 	config->prune_after_days = SESSD_CONFIG_DEFAULT_PRUNE_AFTER_DAYS;
 	config->live_state = SESSD_LIVE_STATE_AUTO;
-	config->shadow_wtmp = false;
-	config->shadow_btmp = false;
-	(void)sessd_strlcpy(config->shadow_wtmp_path, sizeof(config->shadow_wtmp_path),
-	                    SESSD_CONFIG_DEFAULT_WTMP_PATH);
-	(void)sessd_strlcpy(config->shadow_btmp_path, sizeof(config->shadow_btmp_path),
-	                    SESSD_CONFIG_DEFAULT_BTMP_PATH);
-}
-
-/**
- * parse_bool() - accept only the boolean spellings documented in the man page.
- *
- * Being strict turns a typo such as "ture" into a startup error instead of a
- * silently disabled writer.
- */
-static int
-parse_bool(const char *value, bool *out)
-{
-	if (sessd_strcasecmp(value, "true") == 0 || sessd_strcasecmp(value, "yes") == 0 ||
-	    strcmp(value, "1") == 0) {
-		*out = true;
-		return CONFIG_OK;
-	}
-	if (sessd_strcasecmp(value, "false") == 0 || sessd_strcasecmp(value, "no") == 0 ||
-	    strcmp(value, "0") == 0) {
-		*out = false;
-		return CONFIG_OK;
-	}
-	return CONFIG_ERR_INVALID_VALUE;
 }
 
 /**
@@ -215,38 +187,6 @@ apply_key(struct sessd_config *config, const char *key, const char *value)
 			return CONFIG_ERR_INVALID_VALUE;
 		}
 		return CONFIG_OK;
-	}
-
-	config->ignored_keys += 1U;
-	return CONFIG_OK;
-}
-
-/**
- * apply_shadow_key() - apply one shadow-section key.
- *
- * Kept apart from apply_key() so a "wtmp" key in [general] and in [shadow]
- * cannot silently mean two different things when sections are misspelled.
- */
-static int
-apply_shadow_key(struct sessd_config *config, const char *key, const char *value)
-{
-	if (sessd_strcasecmp(key, "wtmp") == 0) {
-		return parse_bool(value, &config->shadow_wtmp);
-	}
-	if (sessd_strcasecmp(key, "btmp") == 0) {
-		return parse_bool(value, &config->shadow_btmp);
-	}
-	if (sessd_strcasecmp(key, "wtmp_path") == 0) {
-		return sessd_strlcpy(config->shadow_wtmp_path, sizeof(config->shadow_wtmp_path),
-		                     value) == 0
-			       ? CONFIG_OK
-			       : CONFIG_ERR_PATH_TOO_LONG;
-	}
-	if (sessd_strcasecmp(key, "btmp_path") == 0) {
-		return sessd_strlcpy(config->shadow_btmp_path, sizeof(config->shadow_btmp_path),
-		                     value) == 0
-			       ? CONFIG_OK
-			       : CONFIG_ERR_PATH_TOO_LONG;
 	}
 
 	config->ignored_keys += 1U;
@@ -353,8 +293,6 @@ parse_file(FILE *file, struct sessd_config *config)
 
 		if (sessd_strcasecmp(section, "general") == 0) {
 			rc = apply_key(config, key, value);
-		} else if (sessd_strcasecmp(section, "shadow") == 0) {
-			rc = apply_shadow_key(config, key, value);
 		} else {
 			config->ignored_keys += 1U;
 			continue;

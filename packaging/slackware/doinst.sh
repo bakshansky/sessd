@@ -23,11 +23,6 @@ if ! grep -q '^sessd:' etc/passwd 2>/dev/null; then
 	useradd -r -g sessd -d /var/lib/sessd -s /sbin/nologin \
 		-c "sessd session state daemon" sessd || exit 1
 fi
-# Shadow writer access for wtmp/btmp; without utmp membership sessd can read
-# the files but cannot append to them, so legacy sessions go unrecorded.
-if grep -q '^utmp:' etc/group 2>/dev/null; then
-	usermod -aG utmp sessd 2>/dev/null || true
-fi
 
 mkdir -p var/lib/sessd/spool run/sessd
 chown sessd:sessd var/lib/sessd run/sessd

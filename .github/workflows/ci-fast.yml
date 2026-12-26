@@ -31,6 +31,19 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Verify kernel >= 6.5 (SO_PEERPIDFD)
+        shell: bash
+        run: |
+          set -eo pipefail
+          python3 - <<'PY'
+          import os
+          release = os.uname().release
+          major, minor = (int(x) for x in release.split('.')[:2])
+          print(f"kernel: {release}")
+          if (major, minor) < (6, 5):
+              raise SystemExit("sessd requires Linux >= 6.5 (pidfd)")
+          PY
+
       - name: Set up Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
@@ -255,7 +268,7 @@ jobs:
           python3 tools/dev/run_property_matrix.py --quick --report property-matrix.json
           cat property-matrix.json
 
-      # 60 is a floor, not the current count (66): catching a drop means a
+      # 60 is a floor, not the current count (64): catching a drop means a
       # newly added test was silently unregistered from meson.build.
       - name: Verify new tests registered
         shell: bash
@@ -281,12 +294,12 @@ jobs:
           echo "no expected failures registered"
 
       # Disabled options are public build configurations: omitting the PAM,
-      # shadow, systemd, and audit sources must still compile cleanly.
+      # systemd, and audit sources must still compile cleanly.
       - name: Minimal build
         run: |
           rm -rf build-minimal
           meson setup build-minimal -Dtests=false \
-            -Dshadow=disabled -Dsystemd=disabled \
+            -Dsystemd=disabled \
             -Dpam=disabled -Daudit=disabled
           ninja -C build-minimal
 

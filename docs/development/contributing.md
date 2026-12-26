@@ -55,7 +55,7 @@ Allowed types: `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`,
 `refactor`, `revert`, `style`, `test`.
 
 Allowed scopes include: `core`, `log`, `cli`, `daemon`, `db`, `session`,
-`varlink`, `live-state`, `pid-monitor`, `shadow`, `pam`, `fallback`, `clients`,
+`varlink`, `live-state`, `pid-monitor`, `pam`, `fallback`, `clients`,
 `config`, `tools`, `meson`, `deps`, `packaging`, `ci`, `quality`, `repo`,
 `legal`, `tests`, `integration`, `fuzz`, `envs`, `adr`, `docs`, `readme`, `man`,
 `arch`, `security`, `migration`, `build`, `install`, `license`, `release`,

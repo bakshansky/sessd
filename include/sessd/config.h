@@ -16,8 +16,6 @@
 #define SESSD_CONFIG_DEFAULT_SOCKET_PATH "/run/sessd/io.sessd"
 #define SESSD_CONFIG_DEFAULT_LOG_LEVEL LOG_INFO
 #define SESSD_CONFIG_DEFAULT_PRUNE_AFTER_DAYS 365U
-#define SESSD_CONFIG_DEFAULT_WTMP_PATH "/var/log/wtmp"
-#define SESSD_CONFIG_DEFAULT_BTMP_PATH "/var/log/btmp"
 /* A line can hold a maximum-length path plus a key, separator, and comment.
  * The parser uses a fixed fgets() buffer (not getline()), so an overlong line
  * is rejected with a parse error instead of growing an allocation without
@@ -67,8 +65,6 @@ enum config_error_code {
  * owned by the struct. db_path and socket_path are absolute or relative to the
  * process working directory (never to the config file); realpath() is not
  * applied. log_level is a syslog priority. live_state is the startup mode.
- * shadow_wtmp/shadow_btmp enable the legacy writers, and the shadow_*_path
- * fields are their targets.
  *
  * ignored_keys counts unknown keys/sections (reported once after logging is
  * initialized, not fatal). error_line is the 1-based line of the last parse
@@ -76,7 +72,7 @@ enum config_error_code {
  * only when a file was opened and parsed successfully; it is false for
  * defaults and for every load error.
  *
- * The four fixed path buffers make this struct roughly 16 KiB. It is intended
+ * The two fixed path buffers make this struct roughly 8 KiB. It is intended
  * for a single long-lived instance in the daemon, not for stack allocation on
  * a hot path or recursive callers.
  */
@@ -86,10 +82,6 @@ struct sessd_config {
 	int                        log_level;
 	unsigned int               prune_after_days;
 	enum sessd_live_state_mode live_state;
-	bool                       shadow_wtmp;
-	bool                       shadow_btmp;
-	char                       shadow_wtmp_path[SESSD_MAX_PATH_LEN];
-	char                       shadow_btmp_path[SESSD_MAX_PATH_LEN];
 	size_t                     ignored_keys;
 	size_t                     error_line;
 	enum config_error_code     error_code;

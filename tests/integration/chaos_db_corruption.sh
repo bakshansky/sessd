@@ -6,6 +6,7 @@
 # manual recovery. Run as root in the rootful integration job.
 set -eu
 
+
 SESSD=${1:?usage: chaos_db_corruption.sh SESSD INSPECT PAM_MODULE PAM_HARNESS CALL}
 INSPECT=${2:?}
 PAM_MODULE=${3:?}
@@ -60,7 +61,7 @@ log_level = debug
 CONF
 
 start_daemon() {
-	"$SESSD" --foreground --config "$TMP/sessd.conf" >"$TMP/daemon.out" 2>"$TMP/daemon.err" &
+	"$ROOT/tests/helpers/daemon_launcher.sh" "$SESSD" --foreground --config "$TMP/sessd.conf" >"$TMP/daemon.out" 2>"$TMP/daemon.err" &
 	DAEMON_PID=$!
 	i=0
 	while [ "$i" -lt 100 ]; do

@@ -544,6 +544,7 @@ fixture_remove_tree(const char *root)
 	int  ignored;
 
 	(void)snprintf(command, sizeof(command), "rm -rf -- '%s'", root);
+	// NOLINTNEXTLINE(bugprone-command-processor,cert-env33-c): fixture uses fixed rm -rf/mkdir with a quoted temp path
 	ignored = system(command);
 	(void)ignored;
 }
@@ -556,6 +557,7 @@ fixture_create_tree(const char *root)
 
 	fixture_remove_tree(root);
 	(void)snprintf(command, sizeof(command), "mkdir -p -- '%s/spool'", root);
+	// NOLINTNEXTLINE(bugprone-command-processor,cert-env33-c): fixture uses fixed rm -rf/mkdir with a quoted temp path
 	ignored = system(command);
 	(void)ignored;
 }
@@ -631,7 +633,7 @@ setup_spool(const struct fixture *fixture)
 static int
 setup_config(const struct fixture *fixture)
 {
-	const char *text = "[general]\nlog_level = info\n\n[shadow]\nshadow_wtmp = false\n";
+	const char *text = "[general]\nlog_level = info\n";
 	FILE       *file = fopen(fixture->config_path, "w");
 
 	if (file == NULL) {
@@ -686,9 +688,6 @@ run_db_event_insert(const struct fixture *fixture)
 		.host = "host.example",
 		.service = "sshd",
 		.source_ip = "192.0.2.10",
-		.pid = 1234,
-		.pid_start_ticks = 5678,
-		.boot_id = "boot-1",
 	};
 	int rc = sessd_db_open(fixture->db_path, &db);
 
@@ -711,7 +710,6 @@ run_session_login(const struct fixture *fixture)
 		.tty = "pts/2",
 		.host = "host.example",
 		.service = "sshd",
-		.boot_id = "boot-1",
 	};
 	struct sessd_login_response response;
 	int                         rc = sessd_db_open(":memory:", &db);
@@ -793,9 +791,6 @@ run_spool_write(const struct fixture *fixture)
 		.host = "host.example",
 		.service = "sshd",
 		.source_ip = "192.0.2.10",
-		.pid = 1234,
-		.pid_start_ticks = 5678,
-		.boot_id = "boot-1",
 		.timestamp_us = 1000,
 	};
 	int rc = sessd_spool_init(&spool, fixture->spool_dir);
@@ -1113,8 +1108,8 @@ negative_control_leak(void)
 	sink = pointer;
 	*sink = 'x'; /* keep the allocation observable so it cannot be optimized out */
 	snapshot(&after);
-	ASSERT_TRUE(!snapshots_equal(&before, &after));
 	free(pointer);
+	ASSERT_TRUE(!snapshots_equal(&before, &after));
 	fault_reset();
 	return 0;
 }

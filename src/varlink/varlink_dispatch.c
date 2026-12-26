@@ -18,7 +18,6 @@
 #include "sessd/log.h"
 #include "sessd/pid_monitor.h"
 #include "sessd/session.h"
-#include "sessd/shadow.h"
 #include "sessd/util_string.h"
 #include "sessd/util_time.h"
 #include "sessd/varlink.h"
@@ -647,84 +646,14 @@ dispatch_get_info(void)
 	return parameters;
 }
 
-#ifdef HAVE_SHADOW
-static void
-shadow_record_login_from_db(struct sessd_db *db, struct sessd_shadow *shadow,
-                            const char *session_id, const struct sessd_login_request *request)
-{
-	struct sessd_session_t *rows = NULL;
-	size_t                  count = 0;
-
-	if (shadow == NULL || session_id == NULL) {
-		return;
-	}
-	if (sessd_db_session_list_active(db, &rows, &count) == 0) {
-		for (size_t index = 0; index < count; ++index) {
-			if (strcmp(rows[index].session_id, session_id) == 0) {
-				struct sessd_shadow_entry entry = {
-					.user = rows[index].user,
-					.tty = rows[index].tty,
-					.host = rows[index].host,
-					.pid = rows[index].pid,
-					.timestamp_us = rows[index].login_us,
-				};
-
-				(void)sessd_shadow_record_login(shadow, &entry);
-				sessd_db_sessions_free(rows);
-				return;
-			}
-		}
-		sessd_db_sessions_free(rows);
-	}
-	if (request != NULL) {
-		struct sessd_shadow_entry entry = {
-			.user = request->user,
-			.tty = request->tty,
-			.host = request->host,
-			.pid = request->pid,
-			.timestamp_us = 0,
-		};
-
-		(void)sessd_shadow_record_login(shadow, &entry);
-	}
-}
-#endif
-
-static bool
-find_active_session(struct sessd_db *db, const char *session_id, struct sessd_session_t **rows_out,
-                    size_t *count_out, size_t *index_out)
-{
-	struct sessd_session_t *rows = NULL;
-	size_t                  count = 0;
-
-	*rows_out = NULL;
-	*count_out = 0;
-	*index_out = 0;
-	if (session_id == NULL || session_id[0] == '\0') {
-		return false;
-	}
-	if (sessd_db_session_list_active(db, &rows, &count) != 0) {
-		return false;
-	}
-	for (size_t index = 0; index < count; ++index) {
-		if (strcmp(rows[index].session_id, session_id) == 0) {
-			*rows_out = rows;
-			*count_out = count;
-			*index_out = index;
-			return true;
-		}
-	}
-	sessd_db_sessions_free(rows);
-	return false;
-}
-
 struct dispatch_ctx {
 	struct sessd_db              *db;
 	struct sessd_session_manager *session;
 	struct sessd_live_state      *live_state;
-	struct sessd_shadow          *shadow;
+	struct sessd_pid_monitor     *monitor;
 	uid_t                         uid;
-	pid_t                         peer_pid;
+	pid_t                         peer_pid_log;
+	int                           peer_pidfd;
 	json_t                       *parameters;
 };
 
@@ -769,67 +698,83 @@ dispatch_interface_handler(struct dispatch_ctx *ctx)
 }
 
 /**
- * apply_peer_pid() - decide whether the request PID comes from SO_PEERCRED.
+ * apply_peer_identity() - decide whether the request uses the kernel peer pidfd.
  *
- * Trusting a client-supplied pid would let any local caller forge the field
- * used for netlink session close, so a live PAM call sets use_peer_pid=true and
- * omits pid: the kernel fills SO_PEERCRED translated into the daemon's PID
- * namespace, which is the host PID when the daemon runs on the host. The replay
- * path sets use_peer_pid=false because the original host PID is gone by then;
- * storing it as 0 is honest even though netlink then cannot close that event.
- * An absent field keeps the client's pid for legacy direct clients and the
- * two-phase Login path, which pass it explicitly.
+ * Trusting a client-supplied process identity would let any local caller forge
+ * the descriptor used to close sessions on exit, so a live PAM call sets
+ * use_peer_identity=true and the dispatcher takes SO_PEERPIDFD from the
+ * connection context. A replay or direct call sets false or omits the field and
+ * gets no peer identity (fail-closed): no session is bound to a pidfd.
+ * Requiring true when the connection carried no pidfd answers
+ * PeerIdentityUnavailable rather than silently accepting an unmonitored login.
  *
- * @return 0 on success, -EINVAL when use_peer_pid is present but not a boolean.
+ * @param ctx dispatch context carrying the connection's peer pidfd.
+ * @param request login request to fill.
+ * @param method method name for diagnostics.
+ *
+ * @return 0 on success, -EINVAL when use_peer_identity is not a boolean,
+ *         -EOPNOTSUPP when true was requested without a peer pidfd.
  */
 static int
-apply_peer_pid(struct dispatch_ctx *ctx, struct sessd_login_request *request, const char *method)
+apply_peer_identity(struct dispatch_ctx *ctx, struct sessd_login_request *request,
+                    const char *method)
 {
-	json_t *flag = json_object_get(ctx->parameters, "use_peer_pid");
+	const json_t *flag = json_object_get(ctx->parameters, "use_peer_identity");
 
-	if (flag == NULL) {
+	request->peer_pidfd = -1;
+	if (flag == NULL || json_is_null(flag)) {
 		return 0;
 	}
 	if (!json_is_boolean(flag)) {
 		return -EINVAL;
 	}
 	if (json_is_false(flag)) {
-		request->pid = 0;
-		request->pid_start_ticks = 0;
 		return 0;
 	}
-	if (ctx->peer_pid <= 0) {
-		request->pid = 0;
-		request->pid_start_ticks = 0;
-		sessd_log_warn("varlink: %s requested the peer pid, but SO_PEERCRED has none\n",
-		               method);
-		return 0;
+	if (ctx->peer_pidfd < 0) {
+		sessd_log_warn(
+			"varlink: %s requested the peer identity, but SO_PEERPIDFD has none\n",
+			method);
+		return -EOPNOTSUPP;
 	}
-	request->pid = ctx->peer_pid;
-	request->pid_start_ticks = 0;
-	{
-		int rc = sessd_pid_monitor_read_start_ticks(ctx->peer_pid,
-		                                            &request->pid_start_ticks);
-
-		if (rc != 0) {
-			request->pid_start_ticks = 0;
-			sessd_log_warn(
-				"varlink: cannot read /proc/%ld/stat for %s peer pid %ld: %s\n",
-				(long)ctx->peer_pid, method, (long)ctx->peer_pid, strerror(-rc));
-		}
-	}
+	request->peer_pidfd = ctx->peer_pidfd;
 	return 0;
+}
+
+/**
+ * bind_login_session() - bind a confirmed session id to the peer pidfd.
+ *
+ * Called only after the session row is committed so the pidfd monitor never
+ * points at a session that does not exist. The monitor owns registration of the
+ * pidfd in the poll set; an unregistered descriptor is a programming error and
+ * is logged rather than turning a committed login into a wire error.
+ *
+ * @param ctx dispatch context carrying the peer pidfd.
+ * @param request login request with the peer pidfd to bind.
+ * @param response response carrying the generated session id.
+ */
+static void
+bind_login_session(const struct dispatch_ctx *ctx, const struct sessd_login_request *request,
+                   const struct sessd_login_response *response)
+{
+	if (ctx->monitor == NULL || request->peer_pidfd < 0 || response->existing) {
+		return;
+	}
+	if (sessd_pid_monitor_bind_session(ctx->monitor, request->peer_pidfd,
+	                                   response->session_id) != 0) {
+		sessd_log_warn("varlink: cannot bind session %s to peer pidfd\n",
+		               response->session_id);
+	}
 }
 
 static json_t *
 login_handler(struct dispatch_ctx *ctx, bool confirmed)
 {
-	struct sessd_login_request  request = { 0 };
+	struct sessd_login_request  request = { .peer_pidfd = -1 };
 	struct sessd_login_response response;
 	json_t                     *result = json_object();
 	enum optional_state         state;
 	int64_t                     timestamp_us = 0;
-	int64_t                     pid_value = 0;
 	bool                        has_timestamp = false;
 	int64_t                     now_us = 0;
 	int                         rc;
@@ -837,9 +782,6 @@ login_handler(struct dispatch_ctx *ctx, bool confirmed)
 	if (result == NULL) {
 		return map_error(-ENOMEM);
 	}
-#ifndef HAVE_SHADOW
-	(void)ctx->shadow;
-#endif
 	request.event_id = json_string_value(json_object_get(ctx->parameters, "event_id"));
 	request.user = json_string_value(json_object_get(ctx->parameters, "user"));
 	request.tty = json_string_value(json_object_get(ctx->parameters, "tty"));
@@ -847,30 +789,22 @@ login_handler(struct dispatch_ctx *ctx, bool confirmed)
 	request.service = json_string_value(json_object_get(ctx->parameters, "service"));
 	request.source_ip = json_string_value(json_object_get(ctx->parameters, "source_ip"));
 	request.container = json_string_value(json_object_get(ctx->parameters, "container"));
-	request.boot_id = json_string_value(json_object_get(ctx->parameters, "boot_id"));
 	if (request.event_id == NULL || request.event_id[0] == '\0' || request.user == NULL ||
 	    request.user[0] == '\0') {
 		json_decref(result);
 		return sessd_varlink_error("io.sessd.Error.InvalidArgument",
 		                           "event_id and non-empty user are required");
 	}
-	state = get_optional_int(ctx->parameters, "pid", &pid_value);
-	if (state == OPTIONAL_WRONG_TYPE) {
+	rc = apply_peer_identity(ctx, &request, confirmed ? "LoginConfirmed" : "Login");
+	if (rc == -EINVAL) {
 		json_decref(result);
 		return sessd_varlink_error("io.sessd.Error.InvalidArgument",
-		                           "pid must be an integer");
+		                           "use_peer_identity must be a boolean");
 	}
-	request.pid = state == OPTIONAL_VALUE ? (pid_t)pid_value : 0;
-	state = get_optional_int(ctx->parameters, "pid_start_ticks", &request.pid_start_ticks);
-	if (state == OPTIONAL_WRONG_TYPE) {
+	if (rc == -EOPNOTSUPP) {
 		json_decref(result);
-		return sessd_varlink_error("io.sessd.Error.InvalidArgument",
-		                           "pid_start_ticks must be an integer");
-	}
-	if (apply_peer_pid(ctx, &request, confirmed ? "LoginConfirmed" : "Login") != 0) {
-		json_decref(result);
-		return sessd_varlink_error("io.sessd.Error.InvalidArgument",
-		                           "use_peer_pid must be a boolean");
+		return sessd_varlink_error("io.sessd.Error.PeerIdentityUnavailable",
+		                           "peer pidfd is unavailable");
 	}
 	if (confirmed) {
 		state = get_optional_int(ctx->parameters, "timestamp_us", &timestamp_us);
@@ -903,12 +837,9 @@ login_handler(struct dispatch_ctx *ctx, bool confirmed)
 		json_decref(result);
 		return map_error(rc);
 	}
-#ifdef HAVE_SHADOW
-	if (confirmed && !response.existing) {
-		shadow_record_login_from_db(ctx->session->db, ctx->shadow, response.session_id,
-		                            &request);
+	if (confirmed) {
+		bind_login_session(ctx, &request, &response);
 	}
-#endif
 	if (add_string(result, "session_id", response.session_id) != 0 ||
 	    add_string(result, "status", status_name(response.status)) != 0 ||
 	    add_bool(result, "existing", response.existing) != 0) {
@@ -933,12 +864,11 @@ dispatch_login_confirmed_handler(struct dispatch_ctx *ctx)
 static json_t *
 dispatch_login_failed_handler(struct dispatch_ctx *ctx)
 {
-	struct sessd_login_request  request = { 0 };
+	struct sessd_login_request  request = { .peer_pidfd = -1 };
 	struct sessd_login_response response;
 	json_t                     *result = json_object();
 	enum optional_state         state;
 	int64_t                     timestamp_us = 0;
-	int64_t                     pid_value = 0;
 	int64_t                     now_us = 0;
 	int                         rc;
 
@@ -952,30 +882,22 @@ dispatch_login_failed_handler(struct dispatch_ctx *ctx)
 	request.service = json_string_value(json_object_get(ctx->parameters, "service"));
 	request.source_ip = json_string_value(json_object_get(ctx->parameters, "source_ip"));
 	request.container = json_string_value(json_object_get(ctx->parameters, "container"));
-	request.boot_id = json_string_value(json_object_get(ctx->parameters, "boot_id"));
-	state = get_optional_int(ctx->parameters, "pid", &pid_value);
-	if (state == OPTIONAL_WRONG_TYPE) {
-		json_decref(result);
-		return sessd_varlink_error("io.sessd.Error.InvalidArgument",
-		                           "pid must be an integer");
-	}
-	request.pid = state == OPTIONAL_VALUE ? (pid_t)pid_value : 0;
-	state = get_optional_int(ctx->parameters, "pid_start_ticks", &request.pid_start_ticks);
-	if (state == OPTIONAL_WRONG_TYPE) {
-		json_decref(result);
-		return sessd_varlink_error("io.sessd.Error.InvalidArgument",
-		                           "pid_start_ticks must be an integer");
-	}
-	if (apply_peer_pid(ctx, &request, "LoginFailed") != 0) {
-		json_decref(result);
-		return sessd_varlink_error("io.sessd.Error.InvalidArgument",
-		                           "use_peer_pid must be a boolean");
-	}
 	if (request.event_id == NULL || request.event_id[0] == '\0' || request.user == NULL ||
 	    request.user[0] == '\0') {
 		json_decref(result);
 		return sessd_varlink_error("io.sessd.Error.InvalidArgument",
 		                           "event_id and non-empty user are required");
+	}
+	rc = apply_peer_identity(ctx, &request, "LoginFailed");
+	if (rc == -EINVAL) {
+		json_decref(result);
+		return sessd_varlink_error("io.sessd.Error.InvalidArgument",
+		                           "use_peer_identity must be a boolean");
+	}
+	if (rc == -EOPNOTSUPP) {
+		json_decref(result);
+		return sessd_varlink_error("io.sessd.Error.PeerIdentityUnavailable",
+		                           "peer pidfd is unavailable");
 	}
 	state = get_optional_int(ctx->parameters, "timestamp_us", &timestamp_us);
 	if (state == OPTIONAL_WRONG_TYPE) {
@@ -1003,21 +925,6 @@ dispatch_login_failed_handler(struct dispatch_ctx *ctx)
 		json_decref(result);
 		return map_error(rc);
 	}
-#ifdef HAVE_SHADOW
-	if (!response.existing && ctx->shadow != NULL) {
-		struct sessd_shadow_entry entry = {
-			.user = request.user,
-			.tty = request.tty,
-			.host = request.host,
-			.pid = request.pid,
-			.timestamp_us = timestamp_us,
-		};
-
-		(void)sessd_shadow_record_failed(ctx->shadow, &entry);
-	}
-#else
-	(void)ctx->shadow;
-#endif
 	if (add_string(result, "session_id", response.session_id) != 0 ||
 	    add_bool(result, "existing", response.existing) != 0) {
 		json_decref(result);
@@ -1030,25 +937,13 @@ static json_t *
 dispatch_confirm_handler(struct dispatch_ctx *ctx)
 {
 	const char *session_id = json_string_value(json_object_get(ctx->parameters, "session_id"));
-	struct sessd_event_lookup_t lookup;
-	bool                        already_confirmed;
-	int                         rc;
+	int         rc;
 
 	if (session_id == NULL) {
 		return sessd_varlink_error("io.sessd.Error.InvalidArgument",
 		                           "session_id is required");
 	}
-	already_confirmed =
-		sessd_db_event_find_by_session_id(ctx->session->db, session_id, &lookup) == 0 &&
-		lookup.status == SESSD_EVENT_CONFIRMED;
 	rc = sessd_session_confirm(ctx->session, session_id);
-#ifdef HAVE_SHADOW
-	if (rc == 0 && !already_confirmed) {
-		shadow_record_login_from_db(ctx->session->db, ctx->shadow, session_id, NULL);
-	}
-#else
-	(void)already_confirmed;
-#endif
 	if (rc != 0) {
 		return map_error(rc);
 	}
@@ -1062,17 +957,13 @@ dispatch_confirm_handler(struct dispatch_ctx *ctx)
 static json_t *
 dispatch_logout_handler(struct dispatch_ctx *ctx)
 {
-	const char             *session_id = NULL;
-	const char             *event_id = NULL;
-	enum optional_state     state;
-	int64_t                 logout_us = 0;
-	int64_t                 now_us = 0;
-	char                    resolved_id[SESSD_UUID_STR_LEN];
-	struct sessd_session_t *rows = NULL;
-	size_t                  count = 0;
-	size_t                  index = 0;
-	bool                    found = false;
-	int                     rc;
+	const char         *session_id = NULL;
+	const char         *event_id = NULL;
+	enum optional_state state;
+	int64_t             logout_us = 0;
+	int64_t             now_us = 0;
+	char                resolved_id[SESSD_UUID_STR_LEN];
+	int                 rc;
 
 	state = get_optional_string(ctx->parameters, "session_id", &session_id);
 	if (state == OPTIONAL_WRONG_TYPE) {
@@ -1121,22 +1012,7 @@ dispatch_logout_handler(struct dispatch_ctx *ctx)
 			session_id = resolved_id;
 		}
 	}
-	if (ctx->shadow != NULL) {
-		found = find_active_session(ctx->session->db, session_id, &rows, &count, &index);
-	}
 	rc = sessd_session_logout(ctx->session, session_id, logout_us);
-	if (rc == 0 && ctx->shadow != NULL && found) {
-		struct sessd_shadow_entry entry = {
-			.user = rows[index].user,
-			.tty = rows[index].tty,
-			.host = rows[index].host,
-			.pid = rows[index].pid,
-			.timestamp_us = logout_us,
-		};
-
-		(void)sessd_shadow_record_logout(ctx->shadow, &entry);
-	}
-	sessd_db_sessions_free(rows);
 	if (rc != 0) {
 		return map_error(rc);
 	}
@@ -1443,22 +1319,18 @@ structured_event_name(const char *method)
 }
 
 static void
-log_dispatch_event(const char *method, json_t *parameters, json_t *response, pid_t peer_pid)
+log_dispatch_event(const char *method, json_t *parameters, json_t *response, pid_t peer_pid_log)
 {
 	const char *event = structured_event_name(method);
 	const char *user;
 	const char *result = "ok";
 	json_t     *error;
-	json_t     *request_pid;
-	pid_t       pid;
 	int         priority = LOG_INFO;
 
 	if (event == NULL) {
 		return;
 	}
 	user = json_string_value(json_object_get(parameters, "user"));
-	request_pid = json_object_get(parameters, "pid");
-	pid = json_is_integer(request_pid) ? (pid_t)json_integer_value(request_pid) : peer_pid;
 	error = response == NULL ? NULL : json_object_get(response, "error");
 	if (response == NULL) {
 		result = "internal_error";
@@ -1474,13 +1346,13 @@ log_dispatch_event(const char *method, json_t *parameters, json_t *response, pid
 			result = "existing";
 		}
 	}
-	sessd_log_structured_json(priority, event, user, pid, result);
+	sessd_log_structured_json(priority, event, user, peer_pid_log, result);
 	if (response == NULL || json_is_string(error) || strcmp(event, "login_failed") == 0) {
-		sessd_log_audit(SESSD_AUDIT_ERROR, event, user, pid);
+		sessd_log_audit(SESSD_AUDIT_ERROR, event, user, peer_pid_log);
 	} else if (strcmp(event, "login_confirmed") == 0) {
-		sessd_log_audit(SESSD_AUDIT_LOGIN, event, user, pid);
+		sessd_log_audit(SESSD_AUDIT_LOGIN, event, user, peer_pid_log);
 	} else if (strcmp(event, "logout") == 0) {
-		sessd_log_audit(SESSD_AUDIT_ACCOUNT, event, user, pid);
+		sessd_log_audit(SESSD_AUDIT_ACCOUNT, event, user, peer_pid_log);
 	}
 }
 
@@ -1502,16 +1374,17 @@ static const struct method_entry methods[] = {
 
 json_t *
 sessd_varlink_dispatch(struct sessd_db *db, struct sessd_session_manager *session,
-                       struct sessd_live_state *live_state, struct sessd_shadow *shadow, uid_t uid,
-                       pid_t peer_pid, json_t *request)
+                       struct sessd_live_state *live_state, struct sessd_pid_monitor *monitor,
+                       uid_t uid, pid_t peer_pid_log, int peer_pidfd, json_t *request)
 {
 	struct dispatch_ctx ctx = {
 		.db = db,
 		.session = session,
 		.live_state = live_state,
-		.shadow = shadow,
+		.monitor = monitor,
 		.uid = uid,
-		.peer_pid = peer_pid,
+		.peer_pid_log = peer_pid_log,
+		.peer_pidfd = peer_pidfd,
 		.parameters = NULL,
 	};
 	const char *method;
@@ -1554,7 +1427,7 @@ sessd_varlink_dispatch(struct sessd_db *db, struct sessd_session_manager *sessio
 			                           "method requires root");
 		}
 		response = methods[index].handler(&ctx);
-		log_dispatch_event(method, ctx.parameters, response, ctx.peer_pid);
+		log_dispatch_event(method, ctx.parameters, response, ctx.peer_pid_log);
 		return response == NULL ? map_error(-ENOMEM) : response;
 	}
 	return sessd_varlink_error("io.sessd.Error.UnknownMethod", "unknown method");

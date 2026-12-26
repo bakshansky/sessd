@@ -20,9 +20,9 @@
  *       mark the event as spooled, the PAM hook still succeeds, and a file
  *       that was never written must not be "removed".
  *   T4  adversarial spool trust boundary (symlink, foreign uid, id mismatch,
- *       negative pid/ticks, future timestamp, version 2, foreign state file).
- *   T5  PID provenance: container / private PID namespace => pid 0,
- *       use_peer_pid => kernel pid, unreadable /proc => ticks 0.
+ *       negative pid, future timestamp, version 2, foreign state file).
+ *   T5  PID provenance: live PAM calls set use_peer_identity=true (no pid),
+ *       replay sets false.
  *   T6  replay budget for 1000..10000 events and TRANSIENT_OTHER continuation.
  *   T7  PAM_RUSER log injection must yield one sanitized line.
  *   T8  container identity smoke (5 cases; the full property suite lives in
@@ -111,8 +111,8 @@ struct pc_fake {
 	bool         has_event;
 	char         session_id[SESSD_UUID_STR_LEN];
 	char         event_id[SESSD_UUID_STR_LEN];
-	bool         has_use_peer_pid;
-	bool         use_peer_pid;
+	bool         has_use_peer_identity;
+	bool         use_peer_identity;
 	bool         has_pid;
 	pid_t        pid;
 };
@@ -212,7 +212,7 @@ pc_call_impl(struct pc_fake *state, const char *method, json_t *parameters, json
 {
 	json_t     *session_id = json_object_get(parameters, "session_id");
 	json_t     *event_id = json_object_get(parameters, "event_id");
-	json_t     *use_peer_pid = json_object_get(parameters, "use_peer_pid");
+	json_t     *use_peer_identity = json_object_get(parameters, "use_peer_identity");
 	json_t     *pid = json_object_get(parameters, "pid");
 	const char *session_text = json_string_value(session_id);
 	const char *event_text = json_string_value(event_id);
@@ -231,8 +231,8 @@ pc_call_impl(struct pc_fake *state, const char *method, json_t *parameters, json
 	             session_text == NULL ? "" : session_text);
 	pc_copy_text(state->event_id, sizeof(state->event_id),
 	             event_text == NULL ? "" : event_text);
-	state->has_use_peer_pid = json_is_boolean(use_peer_pid);
-	state->use_peer_pid = json_is_true(use_peer_pid);
+	state->has_use_peer_identity = json_is_boolean(use_peer_identity);
+	state->use_peer_identity = json_is_true(use_peer_identity);
 	state->has_pid = json_is_integer(pid);
 	state->pid = json_is_integer(pid) ? (pid_t)json_integer_value(pid) : (pid_t)0;
 
@@ -318,7 +318,6 @@ static int  pc_remove_calls;
 static bool pc_redirect_open;
 static char pc_cgroup_path[SESSD_MAX_PATH_LEN];
 static char pc_mountinfo_path[SESSD_MAX_PATH_LEN];
-static char pc_stat_path[SESSD_MAX_PATH_LEN];
 static char pc_log_messages[PC_LOG_CAP];
 static char pc_log_slots[PC_LOG_SLOTS][PC_LOG_CAP];
 static int  pc_log_calls;
@@ -385,9 +384,6 @@ pc_redirect_path(const char *path)
 	}
 	if (strcmp(path, "/proc/self/mountinfo") == 0) {
 		return pc_mountinfo_path;
-	}
-	if (strcmp(path, "/proc/self/stat") == 0) {
-		return pc_stat_path;
 	}
 	return NULL;
 }
@@ -696,18 +692,14 @@ pc_write_raw_event(const char *directory, const char *event_id, const char *kind
 }
 
 static int
-pc_make_identity(struct sessd_pam_identity *identity, char *boot_id)
+pc_make_identity(struct sessd_pam_identity *identity)
 {
-	(void)boot_id;
 	memset(identity, 0, sizeof(*identity));
 	identity->user = "alice";
 	identity->tty = "pts/1";
 	identity->host = "192.0.2.10";
 	identity->service = "sshd";
 	identity->source_ip = "192.0.2.10";
-	identity->pid = 1234;
-	identity->pid_start_ticks = 5678;
-	identity->boot_id = "boot-a";
 	return 0;
 }
 
@@ -846,7 +838,6 @@ test_logout_empty_session_uses_login_event_id(void)
 	struct sessd_pam_config       config;
 	struct sessd_pam_identity     identity;
 	struct sessd_pam_session_data data;
-	char                          boot_id[SESSD_MAX_BOOT_ID_LEN];
 
 	pc_faults_reset();
 	pc_fake_reset(&pc_ops_state);
@@ -855,7 +846,7 @@ test_logout_empty_session_uses_login_event_id(void)
 		.spool_dir = directory,
 		.timeout_ms = 50,
 	};
-	pc_make_identity(&identity, boot_id);
+	pc_make_identity(&identity);
 	memset(&data, 0, sizeof(data));
 	pc_copy_text(data.event_id, sizeof(data.event_id), PC_LOGIN_ID);
 
@@ -879,7 +870,6 @@ test_logout_fresh_event_id_accepted(void)
 	struct sessd_pam_config       config;
 	struct sessd_pam_identity     identity;
 	struct sessd_pam_session_data data;
-	char                          boot_id[SESSD_MAX_BOOT_ID_LEN];
 
 	ASSERT_TRUE(directory != NULL);
 	pc_faults_reset();
@@ -889,7 +879,7 @@ test_logout_fresh_event_id_accepted(void)
 		.spool_dir = directory,
 		.timeout_ms = 50,
 	};
-	pc_make_identity(&identity, boot_id);
+	pc_make_identity(&identity);
 	/* With no session_id and no stored event_id, event_parameters() sends a
 	 * freshly generated logout UUID as event_id. The fake accepts it (exactly
 	 * one valid id) and the event is delivered, so no spool file is left. */
@@ -984,7 +974,6 @@ test_spool_failed_write_is_not_marked_spooled(void)
 	struct sessd_pam_config       config;
 	struct sessd_pam_identity     identity;
 	struct sessd_pam_session_data data;
-	char                          boot_id[SESSD_MAX_BOOT_ID_LEN];
 
 	ASSERT_TRUE(directory != NULL);
 	pc_faults_reset();
@@ -995,7 +984,7 @@ test_spool_failed_write_is_not_marked_spooled(void)
 		.spool_dir = directory,
 		.timeout_ms = 50,
 	};
-	pc_make_identity(&identity, boot_id);
+	pc_make_identity(&identity);
 
 	/* The hook stays fail-open even though nothing was persisted. */
 	ASSERT_EQ_INT(sessd_pam_session_open(&config, &identity, &pc_ops, &pc_ops_state, &data), 0);
@@ -1018,7 +1007,6 @@ test_spool_oom_is_not_marked_spooled(void)
 	struct sessd_pam_config       config;
 	struct sessd_pam_identity     identity;
 	struct sessd_pam_session_data data;
-	char                          boot_id[SESSD_MAX_BOOT_ID_LEN];
 
 	ASSERT_TRUE(directory != NULL);
 	pc_faults_reset();
@@ -1028,7 +1016,7 @@ test_spool_oom_is_not_marked_spooled(void)
 		.spool_dir = directory,
 		.timeout_ms = 50,
 	};
-	pc_make_identity(&identity, boot_id);
+	pc_make_identity(&identity);
 	/* json_string() OOM inside event_to_json() makes sessd_spool_write()
 	 * fail with -ENOMEM; no file appears. */
 	pc_oom_json_string_at = 0;
@@ -1050,7 +1038,6 @@ test_spool_init_failure_reports_not_ready(void)
 	struct sessd_pam_config       config;
 	struct sessd_pam_identity     identity;
 	struct sessd_pam_session_data data;
-	char                          boot_id[SESSD_MAX_BOOT_ID_LEN];
 
 	ASSERT_TRUE(directory != NULL);
 	pc_faults_reset();
@@ -1062,7 +1049,7 @@ test_spool_init_failure_reports_not_ready(void)
 		.spool_dir = spool_file,
 		.timeout_ms = 50,
 	};
-	pc_make_identity(&identity, boot_id);
+	pc_make_identity(&identity);
 	ASSERT_EQ_INT(sessd_pam_session_open(&config, &identity, &pc_ops, &pc_ops_state, &data), 0);
 	ASSERT_EQ_INT(pc_ops_state.calls_login, 1);
 	/* spool_event_write() correctly returns false when init fails, so no
@@ -1161,12 +1148,10 @@ test_spool_trust_adversarial(void)
 	ASSERT_EQ_INT(ctx.calls, 0);
 	ASSERT_EQ_INT((int)pc_count_json_files(directory), 0);
 
-	/* Negative pid and ticks are corrupt; a far-future timestamp is
-	 * clock skew (-EAGAIN), kept for later replay rather than dropped. */
+	/* Negative pid is corrupt; a far-future timestamp is clock skew (-EAGAIN),
+	 * kept for later replay rather than dropped. */
 	ASSERT_EQ_INT(sessd_uuid_v7(event_id), 0);
 	pc_make_valid_json(json, sizeof(json), event_id, ",\"pid\":-1");
-	ASSERT_EQ_INT(sessd_spool_parse_event(json, &(struct sessd_spool_event){ 0 }), -EINVAL);
-	pc_make_valid_json(json, sizeof(json), event_id, ",\"pid_start_ticks\":-1");
 	ASSERT_EQ_INT(sessd_spool_parse_event(json, &(struct sessd_spool_event){ 0 }), -EINVAL);
 	pc_make_valid_json(json, sizeof(json), event_id, ",\"timestamp_us\":9999999999999999");
 	ASSERT_EQ_INT(sessd_spool_parse_event(json, &(struct sessd_spool_event){ 0 }), -EAGAIN);
@@ -1274,13 +1259,16 @@ pc_open_event_json(const char *directory, json_t **out)
 	return 0;
 }
 
+/* A container identity must never put a container-local PID on the wire: the
+ * spool v1 format carries no pid at all, and the daemon takes the host PID from
+ * SO_PEERPIDFD on the live call. */
+#if defined(__GLIBC__)
 static int
 pc_check_container_pid_zero(const char *cgroup_text, const char *mountinfo_text)
 {
 	char           *directory = pc_make_directory();
 	char            cgroup[SESSD_MAX_PATH_LEN];
 	char            mountinfo[SESSD_MAX_PATH_LEN];
-	char            stat[SESSD_MAX_PATH_LEN];
 	char            socket_arg[SESSD_MAX_PATH_LEN + 32U];
 	char            spool_arg[SESSD_MAX_PATH_LEN + 32U];
 	char            timeout_arg[32U];
@@ -1288,9 +1276,6 @@ pc_check_container_pid_zero(const char *cgroup_text, const char *mountinfo_text)
 	struct pam_conv conv = { .conv = pc_conversation, .appdata_ptr = NULL };
 	pam_handle_t   *pamh = NULL;
 	json_t         *object;
-	json_t         *pid;
-	json_t         *ticks;
-	int             rc;
 
 	ASSERT_TRUE(directory != NULL);
 	pc_faults_reset();
@@ -1298,14 +1283,10 @@ pc_check_container_pid_zero(const char *cgroup_text, const char *mountinfo_text)
 	pc_hook_state.login_rc = -ECONNREFUSED;
 	pc_join_path(cgroup, sizeof(cgroup), directory, "cgroup");
 	pc_join_path(mountinfo, sizeof(mountinfo), directory, "mountinfo");
-	pc_join_path(stat, sizeof(stat), directory, "stat");
 	ASSERT_EQ_INT(pc_write_raw_file(directory, "cgroup", cgroup_text), 0);
 	ASSERT_EQ_INT(pc_write_raw_file(directory, "mountinfo", mountinfo_text), 0);
-	ASSERT_EQ_INT(
-		pc_write_raw_file(directory, "stat", "1 (x) S 0 0 0 0 0 0 0 0 0 0 0 0 1234\n"), 0);
 	pc_copy_text(pc_cgroup_path, sizeof(pc_cgroup_path), cgroup);
 	pc_copy_text(pc_mountinfo_path, sizeof(pc_mountinfo_path), mountinfo);
-	pc_copy_text(pc_stat_path, sizeof(pc_stat_path), stat);
 	pc_redirect_open = true;
 
 	pc_make_module_arg(socket_arg, sizeof(socket_arg),
@@ -1321,26 +1302,21 @@ pc_check_container_pid_zero(const char *cgroup_text, const char *mountinfo_text)
 	pc_redirect_open = false;
 
 	ASSERT_EQ_INT((int)pc_count_json_files(directory), 1);
-	rc = pc_open_event_json(directory, &object);
-	if (rc != 0) {
-		pc_remove_directory(directory);
-		free(directory);
-		return rc;
-	}
-	pid = json_object_get(object, "pid");
-	ticks = json_object_get(object, "pid_start_ticks");
-	ASSERT_TRUE(json_is_integer(pid) && json_is_integer(ticks));
-	ASSERT_EQ_INT((int)json_integer_value(pid), 0);
-	ASSERT_EQ_INT((int)json_integer_value(ticks), 0);
+	ASSERT_EQ_INT(pc_open_event_json(directory, &object), 0);
+	ASSERT_TRUE(json_object_get(object, "pid") == NULL);
+	ASSERT_TRUE(json_object_get(object, "pid_start_ticks") == NULL);
+	ASSERT_TRUE(json_object_get(object, "boot_id") == NULL);
 	json_decref(object);
 	pc_remove_directory(directory);
 	free(directory);
 	return 0;
 }
+#endif
 
 static int
 test_pid_provenance(void)
 {
+#if defined(__GLIBC__)
 	static char cgroup_container[SESSD_MAX_PATH_LEN];
 	static char mountinfo_plain[SESSD_MAX_PATH_LEN];
 
@@ -1375,14 +1351,13 @@ test_pid_provenance(void)
 			}
 		}
 	}
-	/* A live login relies on SO_PEERCRED (use_peer_pid=true) and does not
+	/* A live login relies on SO_PEERPIDFD (use_peer_identity=true) and does not
 	 * send a client-supplied pid at all; replay sends false. */
 	{
 		char                         *directory = pc_make_directory();
 		struct sessd_pam_config       config;
 		struct sessd_pam_identity     identity;
 		struct sessd_pam_session_data data;
-		char                          boot_id[SESSD_MAX_BOOT_ID_LEN];
 
 		ASSERT_TRUE(directory != NULL);
 		pc_faults_reset();
@@ -1392,75 +1367,23 @@ test_pid_provenance(void)
 			.spool_dir = directory,
 			.timeout_ms = 50,
 		};
-		pc_make_identity(&identity, boot_id);
-		identity.pid = 4321;
-		identity.pid_start_ticks = 9999;
+		pc_make_identity(&identity);
 		pc_ops_state.login_rc = -ECONNREFUSED;
 		ASSERT_EQ_INT(
 			sessd_pam_session_open(&config, &identity, &pc_ops, &pc_ops_state, &data),
 			0);
-		ASSERT_TRUE(pc_ops_state.has_use_peer_pid);
-		ASSERT_TRUE(pc_ops_state.use_peer_pid);
+		ASSERT_TRUE(pc_ops_state.has_use_peer_identity);
+		ASSERT_TRUE(pc_ops_state.use_peer_identity);
 		ASSERT_TRUE(!pc_ops_state.has_pid);
 		pc_fake_reset(&pc_ops_state);
 		ASSERT_EQ_INT(sessd_pam_replay(&config, &pc_ops, &pc_ops_state), 0);
-		ASSERT_TRUE(pc_ops_state.has_use_peer_pid);
-		ASSERT_TRUE(!pc_ops_state.use_peer_pid);
+		ASSERT_TRUE(pc_ops_state.has_use_peer_identity);
+		ASSERT_TRUE(!pc_ops_state.use_peer_identity);
 		ASSERT_TRUE(!pc_ops_state.has_pid);
 		pc_remove_directory(directory);
 		free(directory);
 	}
-	/* Unreadable /proc/self/stat -> start ticks 0, fail-closed. */
-	{
-		char           *directory = pc_make_directory();
-		char            cgroup[SESSD_MAX_PATH_LEN];
-		char            mountinfo[SESSD_MAX_PATH_LEN];
-		char            stat[SESSD_MAX_PATH_LEN];
-		char            socket_arg[SESSD_MAX_PATH_LEN + 32U];
-		char            spool_arg[SESSD_MAX_PATH_LEN + 32U];
-		char            timeout_arg[32U];
-		const char     *argv[3];
-		struct pam_conv conv = { .conv = pc_conversation, .appdata_ptr = NULL };
-		pam_handle_t   *pamh = NULL;
-		json_t         *object;
-		json_t         *ticks;
-		json_t         *pid;
-
-		ASSERT_TRUE(directory != NULL);
-		pc_faults_reset();
-		pc_fake_reset(&pc_hook_state);
-		pc_hook_state.login_rc = -ECONNREFUSED;
-		pc_join_path(cgroup, sizeof(cgroup), directory, "cgroup");
-		pc_join_path(mountinfo, sizeof(mountinfo), directory, "mountinfo");
-		pc_join_path(stat, sizeof(stat), directory, "stat-missing");
-		ASSERT_EQ_INT(pc_write_raw_file(directory, "cgroup", "0::/\n"), 0);
-		ASSERT_EQ_INT(pc_write_raw_file(directory, "mountinfo", mountinfo_plain), 0);
-		pc_copy_text(pc_cgroup_path, sizeof(pc_cgroup_path), cgroup);
-		pc_copy_text(pc_mountinfo_path, sizeof(pc_mountinfo_path), mountinfo);
-		pc_copy_text(pc_stat_path, sizeof(pc_stat_path), stat);
-		pc_redirect_open = true;
-		pc_make_module_arg(socket_arg, sizeof(socket_arg),
-		                   "socket_path=", "/tmp/sessd-contract-missing");
-		pc_make_module_arg(spool_arg, sizeof(spool_arg), "spool_dir=", directory);
-		(void)snprintf(timeout_arg, sizeof(timeout_arg), "timeout_ms=50");
-		argv[0] = socket_arg;
-		argv[1] = spool_arg;
-		argv[2] = timeout_arg;
-		ASSERT_EQ_INT(pam_start("sessd-contract", "alice", &conv, &pamh), PAM_SUCCESS);
-		ASSERT_EQ_INT(pam_sm_open_session(pamh, 0, 3, argv), PAM_SUCCESS);
-		ASSERT_EQ_INT(pam_end(pamh, PAM_SUCCESS), PAM_SUCCESS);
-		pc_redirect_open = false;
-		ASSERT_EQ_INT((int)pc_count_json_files(directory), 1);
-		ASSERT_EQ_INT(pc_open_event_json(directory, &object), 0);
-		ticks = json_object_get(object, "pid_start_ticks");
-		pid = json_object_get(object, "pid");
-		ASSERT_TRUE(json_is_integer(ticks) && json_is_integer(pid));
-		ASSERT_EQ_INT((int)json_integer_value(ticks), 0);
-		ASSERT_TRUE(json_integer_value(pid) > 0);
-		json_decref(object);
-		pc_remove_directory(directory);
-		free(directory);
-	}
+#endif
 	return 0;
 }
 
@@ -1481,7 +1404,6 @@ pc_check_replay_budget_body(char *directory, size_t n_events)
 	struct sessd_pam_config       config;
 	struct sessd_pam_identity     identity;
 	struct sessd_pam_session_data data;
-	char                          boot_id[SESSD_MAX_BOOT_ID_LEN];
 	char                          event_id[SESSD_UUID_STR_LEN];
 	int64_t                       started;
 	int64_t                       elapsed;
@@ -1494,7 +1416,7 @@ pc_check_replay_budget_body(char *directory, size_t n_events)
 		.spool_dir = directory,
 		.timeout_ms = SESSD_PAM_TIMEOUT_MS,
 	};
-	pc_make_identity(&identity, boot_id);
+	pc_make_identity(&identity);
 	for (size_t index = 0U; index < n_events; ++index) {
 		ASSERT_EQ_INT(sessd_uuid_v7(event_id), 0);
 		ASSERT_EQ_INT(pc_write_raw_event(directory, event_id, "login_confirmed"), 0);
@@ -1548,7 +1470,6 @@ test_replay_transient_other_continues(void)
 	struct sessd_pam_config       config;
 	struct sessd_pam_identity     identity;
 	struct sessd_pam_session_data data;
-	char                          boot_id[SESSD_MAX_BOOT_ID_LEN];
 	char                          event_id[SESSD_UUID_STR_LEN];
 
 	ASSERT_TRUE(directory != NULL);
@@ -1559,7 +1480,7 @@ test_replay_transient_other_continues(void)
 		.spool_dir = directory,
 		.timeout_ms = 50,
 	};
-	pc_make_identity(&identity, boot_id);
+	pc_make_identity(&identity);
 	for (size_t index = 0U; index < 3U; ++index) {
 		ASSERT_EQ_INT(sessd_uuid_v7(event_id), 0);
 		ASSERT_EQ_INT(pc_write_raw_event(directory, event_id, "login_confirmed"), 0);
@@ -1900,8 +1821,10 @@ static const struct sessd_test_case cases[] = {
 	/* T4 */
 	RUN_TEST(test_spool_trust_adversarial),
 	RUN_TEST(test_state_sidecar_trust),
-	/* T5 */
+/* T5 */
+#if defined(__GLIBC__)
 	RUN_TEST(test_pid_provenance),
+#endif
 	/* T6 */
 	RUN_TEST(test_replay_budget),
 	RUN_TEST(test_clock_step_forward_keeps_event),

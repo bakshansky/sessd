@@ -11,30 +11,29 @@
 struct sessd_varlink_server;
 struct sessd_pid_monitor;
 struct sessd_live_state;
-struct sessd_shadow;
 struct sessd_db;
 struct sessd_session_manager;
 
 /**
  * struct daemon_ctx - pointers owned by main() and borrowed by the event loop.
  *
- * daemon_run() fills signal_pipe with a self-pipe and polls the varlink server,
- * PID monitor, live-state bus, and shadow inotify descriptors. It never frees
- * or take ownership of any pointer; main() destroys them after daemon_run()
+ * daemon_run() fills signal_pipe with a self-pipe and polls the Varlink server,
+ * pidfd PID monitor, live-state bus, and Varlink listener descriptors. It never
+ * frees or takes ownership of any pointer; main() destroys them after daemon_run()
  * returns.
  *
  * PENDING expiry has its own timer (next_abort_ms) because a 60-second window
  * must not stretch to the daily maintenance interval. When a pid monitor is
- * present it services that timer; otherwise daemon_run() falls back to the
- * standalone timer below so degraded/lost-monitor states never stall all
- * maintenance. db and session are borrowed only for that fallback.
+ * present it owns that timer and the daily maintenance timer; otherwise
+ * daemon_run() falls back to the standalone abort deadline so degraded/lost-
+ * monitor states never stall all maintenance. db and session are borrowed only
+ * for that fallback.
  */
 struct daemon_ctx {
 	int                           signal_pipe[SESSD_SIGNAL_PIPE_FDS];
 	struct sessd_varlink_server  *varlink;
 	struct sessd_pid_monitor     *pid_monitor;
 	struct sessd_live_state      *live_state;
-	struct sessd_shadow          *shadow;
 	struct sessd_db              *db;
 	struct sessd_session_manager *session;
 	int64_t                       next_abort_ms;

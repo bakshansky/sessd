@@ -684,7 +684,7 @@ prop_run(struct sessd_db *db, struct sessd_session_manager *session, struct sess
 			}
 		}
 		response = sessd_varlink_dispatch(db, session, live, NULL, op->uid, op->peer_pid,
-		                                  op->request);
+		                                  -1, op->request);
 		out->counters.ops_total += 1;
 		error_text = response == NULL
 		                     ? "internal_error"

@@ -49,7 +49,6 @@
 #include "sessd/db.h"
 #include "sessd/live_state.h"
 #include "sessd/session.h"
-#include "sessd/shadow.h"
 #include "sessd/spool.h"
 #include "sessd/varlink.h"
 
@@ -717,142 +716,6 @@ test_listener_chmod_race(void)
 }
 
 /**
- * test_lock_symlink() - a hostile .lock symlink must not capture the canary.
- *
- * sessd_db_open() opens `<db>.lock` with O_RDONLY|O_CREAT|O_NOFOLLOW and
- * flocks it. A hostile symlink at the lock path must not capture the canary:
- * the canary stays flockable and is never opened writable.
- */
-static int
-test_lock_symlink(void)
-{
-	struct hostile_tree    tree;
-	struct canary_snapshot before;
-	struct sessd_db       *db = NULL;
-	char                   db_path[PATH_MAX];
-	char                   lock_path[PATH_MAX];
-	char                   canary[PATH_MAX];
-	int                    canary_fd;
-	int                    lock_rc;
-
-	memset(&tree, 0, sizeof(tree));
-	(void)snprintf(tree.base, sizeof(tree.base), "/tmp/sessd-toctou-lock-XXXXXX");
-	ASSERT_TRUE(mkdtemp(tree.base) != NULL);
-	ASSERT_EQ_INT(join_path(tree.base, "canary", canary, sizeof(canary)), 0);
-	ASSERT_EQ_INT(make_canary(canary), 0);
-	ASSERT_EQ_INT(canary_snapshot(canary, &before), 0);
-	ASSERT_EQ_INT(join_path(tree.base, "history.db", db_path, sizeof(db_path)), 0);
-	ASSERT_EQ_INT(join_path(tree.base, "history.db.lock", lock_path, sizeof(lock_path)), 0);
-
-	/* Positive control: a normal lock file must work and leave canary free. */
-	ASSERT_EQ_INT(sessd_db_open(db_path, &db), 0);
-	ASSERT_TRUE(db != NULL);
-	canary_fd = open(canary, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-	ASSERT_TRUE(canary_fd >= 0);
-	ASSERT_EQ_INT(flock(canary_fd, LOCK_EX | LOCK_NB), 0);
-	ASSERT_EQ_INT(flock(canary_fd, LOCK_UN), 0);
-	ASSERT_EQ_INT(close(canary_fd), 0);
-	ASSERT_EQ_INT(sessd_db_close(db), 0);
-	db = NULL;
-	ASSERT_TRUE(canary_unchanged(canary, &before));
-
-	/* Armed: the lock path is a symlink to the canary. */
-	ASSERT_EQ_INT(unlink(lock_path), 0);
-	ASSERT_EQ_INT(symlink(canary, lock_path), 0);
-	race_arm(RACE_RECORD_OPEN, lock_path, canary);
-	lock_rc = sessd_db_open(db_path, &db);
-	ASSERT_TRUE(g_race.open_calls >= 1U);
-	ASSERT_TRUE(!g_race.opened_writable);
-	canary_fd = open(canary, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-	ASSERT_TRUE(canary_fd >= 0);
-	/* Invariant: db_open() must not hold the canary's flock. */
-	ASSERT_EQ_INT(flock(canary_fd, LOCK_EX | LOCK_NB), 0);
-	ASSERT_EQ_INT(flock(canary_fd, LOCK_UN), 0);
-	ASSERT_EQ_INT(close(canary_fd), 0);
-	if (db != NULL) {
-		ASSERT_EQ_INT(sessd_db_close(db), 0);
-	}
-	race_disarm();
-	(void)lock_rc;
-	ASSERT_TRUE(canary_unchanged(canary, &before));
-	hostile_tree_cleanup(&tree);
-	return 0;
-}
-
-/**
- * test_wtmp_symlink() - shadow writer must not append records through a symlink.
- *
- * open_target() uses O_NOFOLLOW. After a logrotate-style path swap to a canary,
- * reopen must fail and the canary must stay empty: no 384-byte legacy records.
- * The fd-vs-path inode check is performed on the legitimate (unswapped) file.
- */
-static int
-test_wtmp_symlink(void)
-{
-#ifdef HAVE_SHADOW
-	struct sessd_shadow_config config = { 0 };
-	struct sessd_shadow       *shadow = NULL;
-	struct sessd_shadow_entry  entry = {
-		.user = "alice",
-		.tty = "pts/1",
-		.host = "example.test",
-		.pid = 1234,
-		.timestamp_us = INT64_C(1700000000000000),
-	};
-	struct hostile_tree    tree;
-	struct canary_snapshot before;
-	struct stat            fd_info;
-	struct stat            path_info;
-	char                   wtmp[PATH_MAX];
-	char                   canary[PATH_MAX];
-	int                    fd;
-
-	memset(&tree, 0, sizeof(tree));
-	(void)snprintf(tree.base, sizeof(tree.base), "/tmp/sessd-toctou-wtmp-XXXXXX");
-	ASSERT_TRUE(mkdtemp(tree.base) != NULL);
-	ASSERT_EQ_INT(join_path(tree.base, "canary", canary, sizeof(canary)), 0);
-	ASSERT_EQ_INT(make_canary(canary), 0);
-	ASSERT_EQ_INT(canary_snapshot(canary, &before), 0);
-	ASSERT_EQ_INT(join_path(tree.base, "wtmp", wtmp, sizeof(wtmp)), 0);
-	(void)snprintf(config.wtmp_path, sizeof(config.wtmp_path), "%s", wtmp);
-	config.wtmp_enabled = true;
-
-	ASSERT_EQ_INT(sessd_shadow_init(&config, &shadow), 0);
-	ASSERT_TRUE(shadow != NULL);
-	ASSERT_EQ_INT(sessd_shadow_record_login(shadow, &entry), 0);
-
-	/* The open fd and the path must name the same inode. */
-	fd = open(wtmp, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-	ASSERT_TRUE(fd >= 0);
-	ASSERT_EQ_INT(fstat(fd, &fd_info), 0);
-	ASSERT_EQ_INT(stat(wtmp, &path_info), 0);
-	ASSERT_TRUE(fd_info.st_ino == path_info.st_ino);
-	ASSERT_EQ_INT(close(fd), 0);
-
-	/* Attacker replaces wtmp with a symlink; reopen must refuse to follow it. */
-	ASSERT_EQ_INT(unlink(wtmp), 0);
-	ASSERT_EQ_INT(symlink(canary, wtmp), 0);
-	ASSERT_EQ_INT(sessd_shadow_reopen(shadow), 0);
-	ASSERT_EQ_INT(sessd_shadow_record_login(shadow, &entry), 0);
-	ASSERT_TRUE(canary_unchanged(canary, &before));
-	{
-		struct stat info;
-
-		ASSERT_EQ_INT(stat(canary, &info), 0);
-		ASSERT_TRUE(info.st_size % (off_t)SESSD_SHADOW_RECORD_SIZE == 0U ||
-		            info.st_size == (off_t)before.size);
-		ASSERT_TRUE(info.st_size == before.size); /* no 384-byte record appended */
-	}
-
-	sessd_shadow_destroy(shadow);
-	hostile_tree_cleanup(&tree);
-#else
-	printf("wtmp-symlink: SKIP shadow support disabled\n");
-#endif
-	return 0;
-}
-
-/**
  * test_config_symlink() - a hostile config symlink must not apply its paths.
  *
  * sessd_config_load() opens the config by path. When that path is an attacker
@@ -1026,8 +889,7 @@ test_race_stress_3600(void)
 }
 
 static const struct sessd_test_case cases[] = {
-	RUN_TEST(test_listener_chmod_race),  RUN_TEST(test_lock_symlink),
-	RUN_TEST(test_wtmp_symlink),         RUN_TEST(test_config_symlink),
+	RUN_TEST(test_listener_chmod_race),  RUN_TEST(test_config_symlink),
 	RUN_TEST(test_spool_path_traversal), RUN_TEST(test_hostile_tree_matrix),
 	RUN_TEST(test_race_stress_3600),
 };

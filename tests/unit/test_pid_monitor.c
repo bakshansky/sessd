@@ -4,152 +4,33 @@
 #include "harness.h"
 
 #include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/types.h>
+#include <sys/un.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
-
-#include <linux/cn_proc.h>
-#include <linux/connector.h>
-#include <linux/netlink.h>
 
 #include "sessd/common.h"
 #include "sessd/db.h"
 #include "sessd/maintenance.h"
 #include "sessd/pid_monitor.h"
 #include "sessd/session.h"
-
-struct fake_event {
-	pid_t   pid;
-	int64_t start_ticks;
-	bool    has_start_ticks;
-};
-
-struct fake_state {
-	int               boot_result;
-	char              boot_id[SESSD_MAX_BOOT_ID_LEN];
-	int               probe_result;
-	int               ticks_result;
-	int64_t           ticks;
-	int               open_result;
-	int               recv_error;
-	struct fake_event events[8];
-	size_t            event_count;
-	size_t            event_index;
-	int               close_calls;
-	/* Keep netlink_recv returning an event forever, so the drain loop cannot
-	 * rely on the fake running out of data to stop. */
-	bool infinite_events;
-	/* Same idea for EINTR: retrying must also respect the iteration cap. */
-	bool infinite_eintr;
-	int  recv_calls;
-};
-
-static struct fake_state fake;
+#include "sessd/util_string.h"
 
 struct fixture {
 	struct sessd_db             *db;
 	struct sessd_session_manager session;
 	struct sessd_pid_monitor     monitor;
-};
-
-static void
-fake_reset(void)
-{
-	fake = (struct fake_state){ 0 };
-	fake.boot_result = 0;
-	fake.boot_id[0] = '\0';
-	fake.open_result = -EPERM;
-}
-
-static int
-fake_read_boot_id(char *out, size_t size)
-{
-	size_t index;
-
-	if (fake.boot_result != 0) {
-		return fake.boot_result;
-	}
-	for (index = 0; index + 1U < size && fake.boot_id[index] != '\0'; ++index) {
-		out[index] = fake.boot_id[index];
-	}
-	out[index] = '\0';
-	return 0;
-}
-
-static int
-fake_read_start_ticks(pid_t pid, int64_t *out)
-{
-	(void)pid;
-	if (fake.ticks_result != 0) {
-		return fake.ticks_result;
-	}
-	*out = fake.ticks;
-	return 0;
-}
-
-static int
-fake_probe_alive(pid_t pid)
-{
-	(void)pid;
-	return fake.probe_result;
-}
-
-static int
-fake_netlink_open(void)
-{
-	return fake.open_result;
-}
-
-static int
-fake_netlink_recv(int fd, pid_t *pid, int64_t *start_ticks, bool *has_start_ticks)
-{
-	(void)fd;
-	fake.recv_calls += 1;
-	if (fake.infinite_eintr) {
-		return -EINTR;
-	}
-	if (fake.infinite_events) {
-		*pid = 4242;
-		*start_ticks = 0;
-		*has_start_ticks = false;
-		return 1;
-	}
-	if (fake.recv_error != 0) {
-		int error = fake.recv_error;
-
-		fake.recv_error = 0;
-		return error;
-	}
-	if (fake.event_index >= fake.event_count) {
-		return 0;
-	}
-	*pid = fake.events[fake.event_index].pid;
-	*start_ticks = fake.events[fake.event_index].start_ticks;
-	*has_start_ticks = fake.events[fake.event_index].has_start_ticks;
-	fake.event_index += 1U;
-	return 1;
-}
-
-static void
-fake_netlink_close(int fd)
-{
-	(void)fd;
-	fake.close_calls += 1;
-}
-
-static const struct sessd_pid_monitor_ops fake_ops = {
-	.read_boot_id = fake_read_boot_id,
-	.read_start_ticks = fake_read_start_ticks,
-	.probe_alive = fake_probe_alive,
-	.netlink_open = fake_netlink_open,
-	.netlink_recv = fake_netlink_recv,
-	.netlink_close = fake_netlink_close,
 };
 
 static int
@@ -160,9 +41,9 @@ fixture_init(struct fixture *fixture, int64_t now_ms)
 	ASSERT_EQ_INT(sessd_session_init(&fixture->session, fixture->db,
 	                                 SESSD_SESSION_DEFAULT_TIMEOUT_US),
 	              0);
-	ASSERT_EQ_INT(sessd_pid_monitor_init(&fixture->monitor, fixture->db, &fixture->session,
-	                                     &fake_ops, now_ms),
-	              0);
+	ASSERT_EQ_INT(
+		sessd_pid_monitor_init(&fixture->monitor, fixture->db, &fixture->session, now_ms),
+		0);
 	return 0;
 }
 
@@ -171,11 +52,34 @@ fixture_destroy(struct fixture *fixture)
 {
 	sessd_pid_monitor_destroy(&fixture->monitor);
 	(void)sessd_db_close(fixture->db);
+	fixture->db = NULL;
 }
 
 static int
-insert_process_session(struct fixture *fixture, const char *session_id, const char *user,
-                       int64_t login_us, pid_t pid, int64_t start_ticks, const char *boot_id)
+session_logout_us(struct fixture *fixture, const char *session_id, int64_t *out_logout_us)
+{
+	struct sessd_session_filter filter = { .limit = SESSD_DB_MAX_LIMIT };
+	struct sessd_session_t     *sessions = NULL;
+	size_t                      count = 0;
+	int                         rc;
+
+	rc = sessd_db_session_list(fixture->db, &filter, &sessions, &count);
+	if (rc != 0) {
+		return rc;
+	}
+	*out_logout_us = -1;
+	for (size_t index = 0; index < count; ++index) {
+		if (strcmp(sessions[index].session_id, session_id) == 0) {
+			*out_logout_us = sessions[index].logout_us;
+			break;
+		}
+	}
+	sessd_db_sessions_free(sessions);
+	return *out_logout_us >= 0 ? 0 : -ENOENT;
+}
+
+static int
+insert_process_session(struct fixture *fixture, const char *session_id, int64_t login_us)
 {
 	struct sessd_event_t event = {
 		.event_id = session_id,
@@ -183,19 +87,22 @@ insert_process_session(struct fixture *fixture, const char *session_id, const ch
 		.timestamp_us = login_us,
 		.type = SESSD_EVENT_LOGIN,
 		.status = SESSD_EVENT_CONFIRMED,
-		.user = user,
+		.user = "alice",
 		.tty = "pts/0",
 		.host = "host-a",
 		.service = "sshd",
 		.source_ip = "10.0.0.1",
 		.container = NULL,
-		.pid = pid,
-		.pid_start_ticks = start_ticks,
-		.boot_id = boot_id,
+		.pid = 0,
+		.boot_id = "boot-a",
 		.logout_us = 0,
 	};
+	int64_t logout_us = -1;
 
-	return sessd_db_event_insert(fixture->db, &event, NULL);
+	ASSERT_EQ_INT(sessd_db_event_insert(fixture->db, &event, NULL), 0);
+	ASSERT_EQ_INT(session_logout_us(fixture, session_id, &logout_us), 0);
+	ASSERT_TRUE(logout_us == 0);
+	return 0;
 }
 
 /**
@@ -232,299 +139,229 @@ count_open_sessions(struct fixture *fixture)
 	return (int)count;
 }
 
-static int
-test_parse_stat(void)
+static void
+finish_child(pid_t child)
 {
-	static const char normal[] =
-		"321 (bash) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 777 20";
-	static const char spaced[] =
-		"322 (my prog) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 888 20";
-	static const char paren[] =
-		"323 (a)b) R 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 999 20";
-	pid_t   pid = 0;
-	int64_t ticks = 0;
+	int status = 0;
 
-	ASSERT_EQ_INT(sessd_pid_monitor_parse_stat(normal, &pid, &ticks), 0);
-	ASSERT_TRUE(pid == 321);
-	ASSERT_TRUE(ticks == 777);
-	ASSERT_EQ_INT(sessd_pid_monitor_parse_stat(spaced, &pid, &ticks), 0);
-	ASSERT_TRUE(pid == 322);
-	ASSERT_TRUE(ticks == 888);
-	ASSERT_EQ_INT(sessd_pid_monitor_parse_stat(paren, &pid, &ticks), 0);
-	ASSERT_TRUE(pid == 323);
-	ASSERT_TRUE(ticks == 999);
-	ASSERT_EQ_INT(sessd_pid_monitor_parse_stat("garbage", &pid, &ticks), -EINVAL);
-	ASSERT_EQ_INT(sessd_pid_monitor_parse_stat("1 (x) S 1", &pid, &ticks), -EINVAL);
-	ASSERT_EQ_INT(sessd_pid_monitor_parse_stat(NULL, &pid, &ticks), -EINVAL);
-	ASSERT_EQ_INT(sessd_pid_monitor_parse_stat(normal, NULL, &ticks), -EINVAL);
-	return 0;
+	(void)kill(child, SIGTERM);
+	(void)waitpid(child, &status, 0);
 }
 
+/**
+ * test_pidfd_exit_closes_session() - a readable pidfd closes its bound session.
+ *
+ * The child runs until the parent has registered the pidfd and bound the
+ * session; SIGTERM then makes the pidfd readable with POLLIN. Only session_id
+ * identifies the row, so no host PID or capability is needed.
+ */
 static int
-test_default_proc_ops(void)
-{
-	const struct sessd_pid_monitor_ops *ops = sessd_pid_monitor_default_ops();
-	char                                boot_id[SESSD_MAX_BOOT_ID_LEN];
-	int64_t                             ticks = 0;
-	int                                 rc;
-
-	ASSERT_EQ_INT(ops->read_start_ticks(getpid(), &ticks), 0);
-	ASSERT_TRUE(ticks > 0);
-	ASSERT_EQ_INT(ops->probe_alive(getpid()), 0);
-	ASSERT_EQ_INT(ops->probe_alive(0), -ESRCH);
-	rc = ops->read_boot_id(boot_id, sizeof(boot_id));
-	ASSERT_EQ_INT(rc, 0);
-	ASSERT_TRUE(boot_id[0] != '\0');
-	return 0;
-}
-
-static int
-test_handle_exit(void)
-{
-	struct fixture fixture;
-
-	fake_reset();
-	int64_t closed = 0;
-
-	ASSERT_EQ_INT(fixture_init(&fixture, 1000), 0);
-	ASSERT_EQ_INT(insert_process_session(&fixture, "exit-1", "alice", 100, 500, 50, "boot-a"),
-	              0);
-	ASSERT_EQ_INT(insert_process_session(&fixture, "exit-2", "bob", 200, 500, 50, "boot-a"), 0);
-	ASSERT_EQ_INT(insert_process_session(&fixture, "exit-3", "carol", 300, 600, 60, "boot-a"),
-	              0);
-	ASSERT_EQ_INT(insert_process_session(&fixture, "exit-4", "dave", 400, 0, 0, "boot-a"), 0);
-
-	ASSERT_EQ_INT(sessd_pid_monitor_handle_exit(&fixture.monitor, 500, 50, true, &closed), 0);
-	ASSERT_TRUE(closed == 2);
-	ASSERT_EQ_INT(sessd_pid_monitor_handle_exit(&fixture.monitor, 600, 61, true, &closed), 0);
-	ASSERT_TRUE(closed == 0);
-	ASSERT_EQ_INT(sessd_pid_monitor_handle_exit(&fixture.monitor, 0, 0, false, &closed), 0);
-	ASSERT_TRUE(closed == 0);
-	ASSERT_EQ_INT(sessd_pid_monitor_handle_exit(&fixture.monitor, 600, 60, true, &closed), 0);
-	ASSERT_TRUE(closed == 1);
-	ASSERT_EQ_INT(count_open_sessions(&fixture), 1);
-	fixture_destroy(&fixture);
-	return 0;
-}
-
-static int
-test_netlink_drain(void)
-{
-	struct fixture fixture;
-	int64_t        closed = 0;
-
-	fake_reset();
-	fake.open_result = 42;
-	ASSERT_EQ_INT(fixture_init(&fixture, 1000), 0);
-	ASSERT_EQ_INT(sessd_pid_monitor_netlink_fd(&fixture.monitor), 42);
-	ASSERT_EQ_INT(insert_process_session(&fixture, "nl-1", "alice", 100, 700, 70, "boot-a"), 0);
-
-	fake.events[0] =
-		(struct fake_event){ .pid = 700, .start_ticks = 0, .has_start_ticks = false };
-	fake.event_count = 1;
-	ASSERT_EQ_INT(sessd_pid_monitor_netlink_drain(&fixture.monitor, &closed), 0);
-	ASSERT_TRUE(closed == 1);
-
-	fake.recv_error = -ENOBUFS;
-	ASSERT_EQ_INT(sessd_pid_monitor_netlink_drain(&fixture.monitor, &closed), 0);
-	ASSERT_TRUE(closed == 0);
-	ASSERT_EQ_INT(sessd_pid_monitor_netlink_fd(&fixture.monitor), 42);
-
-	fake.recv_error = -EINTR;
-	fake.event_index = 0;
-	fake.event_count = 0;
-	ASSERT_EQ_INT(sessd_pid_monitor_netlink_drain(&fixture.monitor, &closed), 0);
-
-	fake.recv_error = -EIO;
-	ASSERT_EQ_INT(sessd_pid_monitor_netlink_drain(&fixture.monitor, &closed), 0);
-	ASSERT_EQ_INT(sessd_pid_monitor_netlink_fd(&fixture.monitor), -1);
-	ASSERT_TRUE(fake.close_calls == 1);
-	fixture_destroy(&fixture);
-	return 0;
-}
-
-static int
-test_poll_dead(void)
-{
-	struct fixture fixture;
-
-	fake_reset();
-	int64_t closed = 0;
-
-	ASSERT_EQ_INT(fixture_init(&fixture, 1000), 0);
-	ASSERT_EQ_INT(insert_process_session(&fixture, "poll-1", "a", 100, 800, 80, "boot-a"), 0);
-	ASSERT_EQ_INT(insert_process_session(&fixture, "poll-2", "b", 200, 801, 81, "boot-a"), 0);
-	ASSERT_EQ_INT(insert_process_session(&fixture, "poll-3", "c", 300, 802, 82, "boot-a"), 0);
-	ASSERT_EQ_INT(insert_process_session(&fixture, "poll-4", "d", 400, 803, 83, "boot-a"), 0);
-	ASSERT_EQ_INT(insert_process_session(&fixture, "poll-5", "e", 500, 804, 84, "boot-a"), 0);
-	ASSERT_EQ_INT(insert_process_session(&fixture, "poll-6", "f", 600, 0, 0, "boot-a"), 0);
-
-	/* probe_alive is shared by all rows, so a single ESRCH close every pid row
-	 * at once; the count below checks they all get closed. */
-	fake.probe_result = -ESRCH;
-	ASSERT_EQ_INT(sessd_pid_monitor_poll_dead(&fixture.monitor, &closed), 0);
-	ASSERT_TRUE(closed == 5);
-	ASSERT_EQ_INT(count_open_sessions(&fixture), 1);
-
-	ASSERT_EQ_INT(insert_process_session(&fixture, "poll-7", "g", 700, 805, 85, "boot-a"), 0);
-	fake.probe_result = 0;
-	fake.ticks_result = 0;
-	fake.ticks = 86;
-	ASSERT_EQ_INT(sessd_pid_monitor_poll_dead(&fixture.monitor, &closed), 0);
-	ASSERT_TRUE(closed == 1);
-
-	ASSERT_EQ_INT(insert_process_session(&fixture, "poll-8", "h", 800, 806, 86, "boot-a"), 0);
-	fake.ticks = 86;
-	ASSERT_EQ_INT(sessd_pid_monitor_poll_dead(&fixture.monitor, &closed), 0);
-	ASSERT_TRUE(closed == 0);
-
-	ASSERT_EQ_INT(insert_process_session(&fixture, "poll-9", "i", 900, 807, 87, "boot-a"), 0);
-	fake.probe_result = -EPERM;
-	ASSERT_EQ_INT(sessd_pid_monitor_poll_dead(&fixture.monitor, &closed), 0);
-	ASSERT_TRUE(closed == 0);
-
-	fake.probe_result = -EINVAL;
-	ASSERT_EQ_INT(sessd_pid_monitor_poll_dead(&fixture.monitor, &closed), 0);
-	ASSERT_TRUE(closed == 0);
-	fixture_destroy(&fixture);
-	return 0;
-}
-
-static int
-test_run_due(void)
+test_pidfd_exit_closes_session(void)
 {
 	struct fixture                  fixture;
 	struct sessd_maintenance_result result = { 0 };
+	pid_t                           child = 0;
+	int                             pidfd;
+	int64_t                         closed = -1;
+	int64_t                         logout_us = -1;
+	struct pollfd                   descriptor;
 
-	fake_reset();
-	fake.boot_result = 0;
-	fake.boot_id[0] = 'b';
-	fake.boot_id[1] = '\0';
-	fake.probe_result = -ESRCH;
 	ASSERT_EQ_INT(fixture_init(&fixture, 1000), 0);
-	ASSERT_TRUE(strcmp(sessd_pid_monitor_boot_id(&fixture.monitor), "b") == 0);
-	ASSERT_EQ_INT(sessd_pid_monitor_timeout_ms(&fixture.monitor, 1000), 30000);
-	ASSERT_EQ_INT(insert_process_session(&fixture, "due-1", "alice", 100, 900, 90, "a"), 0);
+	child = fork();
+	ASSERT_TRUE(child >= 0);
+	if (child == 0) {
+		for (;;) {
+			struct timespec delay = { .tv_sec = 0, .tv_nsec = 10000000L };
 
-	ASSERT_EQ_INT(sessd_pid_monitor_run_due(&fixture.monitor, 31000, 1000000, &result), 0);
-	ASSERT_EQ_INT(count_open_sessions(&fixture), 0);
-	ASSERT_EQ_INT(sessd_pid_monitor_run_due(&fixture.monitor, 61000, 1000000, &result), 0);
-	ASSERT_EQ_INT(count_open_sessions(&fixture), 0);
-	ASSERT_TRUE(result.recovered == 0);
+			(void)nanosleep(&delay, NULL);
+		}
+	}
+	pidfd = (int)syscall(SYS_pidfd_open, child, 0U);
+	ASSERT_TRUE(pidfd >= 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_register_pidfd(&fixture.monitor, pidfd, child), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_bind_session(&fixture.monitor, pidfd, "pidfd-exit-1"), 0);
+	ASSERT_EQ_INT(insert_process_session(&fixture, "pidfd-exit-1", 100), 0);
+	ASSERT_EQ_INT(insert_process_session(&fixture, "pidfd-other", 200), 0);
+	ASSERT_EQ_INT(count_open_sessions(&fixture), 2);
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_count(&fixture.monitor), 1U);
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_at(&fixture.monitor, 0U), pidfd);
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_at(&fixture.monitor, 1U), -1);
 
-	ASSERT_EQ_INT(insert_process_session(&fixture, "due-2", "bob", 200, 901, 91, "old"), 0);
-	fake.probe_result = 0;
-	fake.ticks = 91;
-	ASSERT_EQ_INT(
-		sessd_pid_monitor_run_due(&fixture.monitor, 61000 + 86400000, 2000000, &result), 0);
-	ASSERT_TRUE(result.recovered == 1);
+	ASSERT_EQ_INT(kill(child, SIGTERM), 0);
+	descriptor.fd = pidfd;
+	descriptor.events = POLLIN;
+	descriptor.revents = 0;
+	ASSERT_TRUE(poll(&descriptor, 1, 2000) == 1);
+	ASSERT_TRUE((descriptor.revents & POLLIN) != 0);
+
+	ASSERT_EQ_INT(sessd_pid_monitor_handle_pidfd_exit(&fixture.monitor, pidfd, &closed), 0);
+	ASSERT_TRUE(closed == 1);
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_count(&fixture.monitor), 0U);
+	ASSERT_EQ_INT(session_logout_us(&fixture, "pidfd-exit-1", &logout_us), 0);
+	ASSERT_TRUE(logout_us == 100);
+	ASSERT_EQ_INT(session_logout_us(&fixture, "pidfd-other", &logout_us), 0);
+	ASSERT_TRUE(logout_us == 0);
+	ASSERT_EQ_INT(count_open_sessions(&fixture), 1);
+	ASSERT_EQ_INT(sessd_pid_monitor_run_due(&fixture.monitor, 1000, 1000000, &result), 0);
+
+	finish_child(child);
 	fixture_destroy(&fixture);
-	return 0;
-}
-
-static int
-test_guards(void)
-{
-	pid_t                           pid = 0;
-	int64_t                         ticks = 0;
-	int64_t                         closed = 0;
-	struct sessd_maintenance_result result;
-
-	ASSERT_EQ_INT(sessd_pid_monitor_init(NULL, NULL, NULL, NULL, 0), -EINVAL);
-	ASSERT_EQ_INT(sessd_pid_monitor_timeout_ms(NULL, 0), -1);
-	ASSERT_EQ_INT(sessd_pid_monitor_netlink_fd(NULL), -1);
-	ASSERT_TRUE(strcmp(sessd_pid_monitor_boot_id(NULL), "") == 0);
-	ASSERT_EQ_INT(sessd_pid_monitor_handle_exit(NULL, 1, 0, false, &closed), -EINVAL);
-	ASSERT_EQ_INT(sessd_pid_monitor_poll_dead(NULL, &closed), -EINVAL);
-	ASSERT_EQ_INT(sessd_pid_monitor_run_due(NULL, 0, 0, &result), -EINVAL);
-	ASSERT_EQ_INT(sessd_pid_monitor_netlink_drain(NULL, &closed), 0);
-	sessd_pid_monitor_destroy(NULL);
-	ASSERT_EQ_INT(sessd_pid_monitor_parse_stat("", &pid, &ticks), -EINVAL);
-	return 0;
-}
-
-static int
-test_netlink_rejects_short_payload(void)
-{
-	const struct sessd_pid_monitor_ops *ops = sessd_pid_monitor_default_ops();
-	union {
-		struct nlmsghdr alignment;
-		unsigned char bytes[NLMSG_SPACE(sizeof(struct cn_msg) + sizeof(struct proc_event))];
-	} message;
-	struct nlmsghdr  *header;
-	struct cn_msg    *connector;
-	struct proc_event event = { 0 };
-	int               sockets[2];
-	pid_t             pid = 0;
-	int64_t           ticks = 0;
-	bool              has_start_ticks = false;
-
-	ASSERT_TRUE(ops != NULL && ops->netlink_recv != NULL);
-	ASSERT_EQ_INT(socketpair(AF_UNIX, SOCK_DGRAM, 0, sockets), 0);
-	memset(&message, 0, sizeof(message));
-	header = (struct nlmsghdr *)message.bytes;
-	connector = (struct cn_msg *)NLMSG_DATA(header);
-
-	header->nlmsg_len = NLMSG_LENGTH(sizeof(struct cn_msg) + sizeof(struct proc_event));
-	header->nlmsg_type = NLMSG_DONE;
-	header->nlmsg_pid = (uint32_t)getpid();
-	connector->id.idx = CN_IDX_PROC;
-	connector->id.val = CN_VAL_PROC;
-	connector->len = (uint16_t)sizeof(event);
-	event.what = PROC_EVENT_EXIT;
-	event.event_data.exit.process_pid = 4242;
-	/* cn_msg.data is only 4-byte aligned, so build proc_event on the stack and
-	 * memcpy it in: a cast here would be an unaligned access on strict ABIs. */
-	memcpy(connector->data, &event, sizeof(event));
-
-	ASSERT_TRUE(send(sockets[0], message.bytes, header->nlmsg_len, 0) ==
-	            (ssize_t)header->nlmsg_len);
-	ASSERT_EQ_INT(ops->netlink_recv(sockets[1], &pid, &ticks, &has_start_ticks), 1);
-	ASSERT_EQ_INT((int)pid, 4242);
-
-	/* A truncated netlink frame must not be parsed from the previous event's
-	 * leftover stack bytes. */
-	header->nlmsg_len = NLMSG_LENGTH(sizeof(struct cn_msg));
-	ASSERT_TRUE(send(sockets[0], message.bytes, header->nlmsg_len, 0) ==
-	            (ssize_t)header->nlmsg_len);
-	ASSERT_EQ_INT(ops->netlink_recv(sockets[1], &pid, &ticks, &has_start_ticks), 0);
-
-	ASSERT_EQ_INT(close(sockets[0]), 0);
-	ASSERT_EQ_INT(close(sockets[1]), 0);
 	return 0;
 }
 
 /**
- * test_netlink_drain_is_bounded() - a stream of exits cannot stall the loop.
- *
- * With an endlessly readable socket the drain must stop after 256 iterations
- * and return control to poll(). The next call resumes the queue.
+ * test_pidfd_reuses_no_caps() - table registration, reuse, and failure guards.
  */
 static int
-test_netlink_drain_is_bounded(void)
+test_pidfd_reuses_no_caps(void)
 {
 	struct fixture fixture;
-	int64_t        closed = 0;
+	pid_t          child = 0;
+	int            pidfd;
+	int            pipe_fds[2];
+	int            first_pidfd;
+	int64_t        closed = -1;
 
-	fake_reset();
-	fake.open_result = 42;
 	ASSERT_EQ_INT(fixture_init(&fixture, 1000), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_register_pidfd(NULL, 0, 0), -EINVAL);
+	ASSERT_EQ_INT(sessd_pid_monitor_register_pidfd(&fixture.monitor, -1, 0), -EINVAL);
+	ASSERT_EQ_INT(sessd_pid_monitor_bind_session(&fixture.monitor, 42, NULL), -EINVAL);
+	ASSERT_EQ_INT(sessd_pid_monitor_bind_session(&fixture.monitor, 42, ""), -EINVAL);
+	ASSERT_EQ_INT(sessd_pid_monitor_bind_session(&fixture.monitor, 42, "unregistered"),
+	              -ENOENT);
+	ASSERT_EQ_INT(sessd_pid_monitor_unregister_pidfd(NULL, 42), -EINVAL);
+	ASSERT_EQ_INT(sessd_pid_monitor_unregister_pidfd(&fixture.monitor, -1), -EINVAL);
+	ASSERT_EQ_INT(sessd_pid_monitor_unregister_pidfd(&fixture.monitor, 42), -ENOENT);
+	ASSERT_EQ_INT(sessd_pid_monitor_handle_pidfd_exit(&fixture.monitor, -1, &closed), -EINVAL);
+	ASSERT_EQ_INT(sessd_pid_monitor_handle_pidfd_exit(&fixture.monitor, 42, &closed), -ENOENT);
 
-	fake.infinite_events = true;
-	fake.recv_calls = 0;
-	ASSERT_EQ_INT(sessd_pid_monitor_netlink_drain(&fixture.monitor, &closed), 0);
-	ASSERT_EQ_INT(fake.recv_calls, 256);
+	child = fork();
+	ASSERT_TRUE(child >= 0);
+	if (child == 0) {
+		for (;;) {
+			struct timespec delay = { .tv_sec = 0, .tv_nsec = 10000000L };
 
-	/* The fd stays open, so the next drain resumes the queue rather than
-	 * losing the events that did not fit in this batch. */
-	ASSERT_EQ_INT(sessd_pid_monitor_netlink_fd(&fixture.monitor), 42);
-	fake.recv_calls = 0;
-	fake.infinite_events = false;
-	fake.event_index = 0;
-	fake.event_count = 0;
-	ASSERT_EQ_INT(sessd_pid_monitor_netlink_drain(&fixture.monitor, &closed), 0);
-	ASSERT_EQ_INT(fake.recv_calls, 1);
+			(void)nanosleep(&delay, NULL);
+		}
+	}
+	pidfd = (int)syscall(SYS_pidfd_open, child, 0U);
+	ASSERT_TRUE(pidfd >= 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_register_pidfd(&fixture.monitor, pidfd, child), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_register_pidfd(&fixture.monitor, pidfd, child), -EEXIST);
+	ASSERT_EQ_INT(sessd_pid_monitor_bind_session(&fixture.monitor, pidfd, "reuse-1"), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_bind_session(&fixture.monitor, pidfd, "reuse-2"), 0);
+	ASSERT_EQ_INT(insert_process_session(&fixture, "reuse-1", 100), 0);
+	ASSERT_EQ_INT(insert_process_session(&fixture, "reuse-2", 200), 0);
 
+	/* Unregister closes the pidfd without touching sessions, freeing the slot
+	 * for another peer pidfd. */
+	ASSERT_EQ_INT(sessd_pid_monitor_unregister_pidfd(&fixture.monitor, pidfd), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_count(&fixture.monitor), 0U);
+	ASSERT_EQ_INT(count_open_sessions(&fixture), 2);
+
+	/* A new pidfd for the same child binds and closes only "reuse-2" (the
+	 * latest binding), never the earlier session of that same peer. */
+	pidfd = (int)syscall(SYS_pidfd_open, child, 0U);
+	ASSERT_TRUE(pidfd >= 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_register_pidfd(&fixture.monitor, pidfd, child), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_bind_session(&fixture.monitor, pidfd, "reuse-2"), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_handle_pidfd_exit(&fixture.monitor, pidfd, &closed), 0);
+	ASSERT_TRUE(closed == 1);
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_count(&fixture.monitor), 0U);
+	ASSERT_EQ_INT(count_open_sessions(&fixture), 1);
+	finish_child(child);
+
+	/* A full table rejects a new pidfd with -ENOSPC without taking ownership. */
+	ASSERT_EQ_INT(pipe(pipe_fds), 0);
+	for (size_t index = 0; index < SESSD_MAX_PIDFDS; ++index) {
+		int fds[2];
+
+		ASSERT_EQ_INT(pipe(fds), 0);
+		if (index == 0U) {
+			first_pidfd = fds[0];
+		}
+		ASSERT_EQ_INT(sessd_pid_monitor_register_pidfd(&fixture.monitor, fds[0], 0), 0);
+		ASSERT_EQ_INT(sessd_pid_monitor_pidfd_at(&fixture.monitor, index), fds[0]);
+		(void)close(fds[1]);
+	}
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_count(&fixture.monitor), SESSD_MAX_PIDFDS);
+	ASSERT_EQ_INT(sessd_pid_monitor_register_pidfd(&fixture.monitor, pipe_fds[0], 0), -ENOSPC);
+	ASSERT_EQ_INT(close(pipe_fds[0]), 0);
+	ASSERT_EQ_INT(close(pipe_fds[1]), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_unregister_pidfd(&fixture.monitor, first_pidfd), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_count(&fixture.monitor), SESSD_MAX_PIDFDS - 1U);
+	fixture_destroy(&fixture);
+	return 0;
+}
+
+/**
+ * test_peer_pidfd_identity() - SO_PEERPIDFD pins the exact peer process.
+ *
+ * An accepted UNIX socket obtains a pidfd through the same kernel mechanism
+ * as the Varlink server; the monitor closes only the session bound to that
+ * pidfd, never another session of the same host process.
+ */
+static int
+test_peer_pidfd_identity(void)
+{
+	struct fixture     fixture;
+	int64_t            logout_us = -1;
+	struct sockaddr_un address = { 0 };
+	char               template[] = "/tmp/sessd-pidfd-peer-XXXXXX";
+	char               socket_path[SESSD_MAX_PATH_LEN];
+	int                listener;
+	int                client;
+	int                accepted;
+	int                peer = -1;
+	socklen_t          length = sizeof(peer);
+	int64_t            closed = -1;
+
+	ASSERT_TRUE(mkdtemp(template) != NULL);
+	ASSERT_TRUE(strlen(template) + 10U < sizeof(socket_path));
+	ASSERT_EQ_INT(sessd_strlcpy(socket_path, sizeof(socket_path), template), 0);
+	ASSERT_TRUE(strlen(socket_path) + 10U < sizeof(socket_path));
+	(void)strcat(socket_path, "/io.sessd");
+
+	listener = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	ASSERT_TRUE(listener >= 0);
+	address.sun_family = AF_UNIX;
+	ASSERT_TRUE(strlen(socket_path) < sizeof(address.sun_path));
+	(void)strcpy(address.sun_path, socket_path);
+	ASSERT_EQ_INT(bind(listener, (const struct sockaddr *)&address, sizeof(address)), 0);
+	ASSERT_EQ_INT(listen(listener, 1), 0);
+
+	ASSERT_EQ_INT(fixture_init(&fixture, 1000), 0);
+	client = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	ASSERT_TRUE(client >= 0);
+	ASSERT_EQ_INT(connect(client, (const struct sockaddr *)&address, sizeof(address)), 0);
+	accepted = accept(listener, NULL, NULL);
+	ASSERT_TRUE(accepted >= 0);
+	ASSERT_EQ_INT(getsockopt(accepted, SOL_SOCKET, SO_PEERPIDFD, &peer, &length), 0);
+	ASSERT_TRUE(peer >= 0);
+	ASSERT_EQ_INT(length, (socklen_t)sizeof(peer));
+	ASSERT_EQ_INT(sessd_pid_monitor_register_pidfd(&fixture.monitor, peer, getpid()), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_bind_session(&fixture.monitor, peer, "peer-1"), 0);
+	ASSERT_EQ_INT(insert_process_session(&fixture, "peer-1", 100), 0);
+	ASSERT_EQ_INT(insert_process_session(&fixture, "peer-2", 200), 0);
+
+	/* While the peer socket is alive, the pidfd is not readable. */
+	{
+		struct pollfd descriptor = { .fd = peer, .events = POLLIN, .revents = 0 };
+
+		ASSERT_EQ_INT(poll(&descriptor, 1, 0), 0);
+	}
+	ASSERT_EQ_INT(close(client), 0);
+	ASSERT_EQ_INT(close(accepted), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_handle_pidfd_exit(&fixture.monitor, peer, &closed), 0);
+	ASSERT_TRUE(closed == 1);
+	ASSERT_EQ_INT(session_logout_us(&fixture, "peer-1", &logout_us), 0);
+	ASSERT_TRUE(logout_us == 100);
+	ASSERT_EQ_INT(session_logout_us(&fixture, "peer-2", &logout_us), 0);
+	ASSERT_TRUE(logout_us == 0);
+
+	(void)close(listener);
+	(void)unlink(socket_path);
+	(void)rmdir(template);
 	fixture_destroy(&fixture);
 	return 0;
 }
@@ -533,8 +370,7 @@ test_netlink_drain_is_bounded(void)
  * test_pending_abort_uses_short_timer() - PENDING expiry is not daily.
  *
  * At 60 seconds the abort deadline is due; at 61 seconds the row is aborted
- * even though the daily maintenance deadline (60s first delay is shared, but
- * full maintenance recovery/prune path) is not due until much later.
+ * even though the full maintenance pass is not due until later.
  */
 static int
 test_pending_abort_uses_short_timer(void)
@@ -545,12 +381,11 @@ test_pending_abort_uses_short_timer(void)
 	int64_t                         now_us = INT64_C(1000000000);
 	int64_t                         pending_us = now_us - INT64_C(120000000);
 
-	fake_reset();
 	ASSERT_EQ_INT(fixture_init(&fixture, 1000), 0);
+	ASSERT_TRUE(strcmp(sessd_pid_monitor_boot_id(&fixture.monitor), "") != 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_timeout_ms(&fixture.monitor, 1000), 60000);
 	ASSERT_EQ_INT(insert_pending_session(&fixture, "short-abort", pending_us), 0);
 
-	/* 60 seconds later the abort timer fires, before the /proc poll (30s)
-	 * or the daily maintenance pass. */
 	ASSERT_EQ_INT(sessd_pid_monitor_run_due(&fixture.monitor, 61000, now_us, &result), 0);
 	ASSERT_TRUE(result.aborted == 1);
 	ASSERT_EQ_INT(sessd_db_event_find_by_session_id(fixture.db, "short-abort", &lookup), 0);
@@ -576,7 +411,6 @@ test_abort_runs_when_db_degraded(void)
 	int64_t                         pending_us = now_us - INT64_C(120000000);
 	struct sessd_maintenance_result result = { 0 };
 
-	fake_reset();
 	ASSERT_EQ_INT(fixture_init(&fixture, 1000), 0);
 	ASSERT_EQ_INT(insert_pending_session(&fixture, "degraded-abort", pending_us), 0);
 	fixture.session.db_degraded = true;
@@ -598,40 +432,27 @@ test_abort_runs_when_db_degraded(void)
 	return 0;
 }
 
-/**
- * test_drain_eintr_bounded() - even EINTR retries respect the 256 cap.
- */
 static int
-test_drain_eintr_bounded(void)
+test_guards(void)
 {
-	struct fixture fixture;
-	int64_t        closed = 0;
+	struct sessd_maintenance_result result;
+	int64_t                         closed = 0;
 
-	fake_reset();
-	fake.open_result = 42;
-	ASSERT_EQ_INT(fixture_init(&fixture, 1000), 0);
-	fake.infinite_eintr = true;
-	fake.recv_calls = 0;
-	fake.infinite_events = false;
-	ASSERT_EQ_INT(sessd_pid_monitor_netlink_drain(&fixture.monitor, &closed), 0);
-	ASSERT_EQ_INT(fake.recv_calls, 256);
-	fixture_destroy(&fixture);
+	ASSERT_EQ_INT(sessd_pid_monitor_init(NULL, NULL, NULL, 0), -EINVAL);
+	ASSERT_EQ_INT(sessd_pid_monitor_timeout_ms(NULL, 0), -1);
+	ASSERT_TRUE(strcmp(sessd_pid_monitor_boot_id(NULL), "") == 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_count(NULL), 0U);
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_at(NULL, 0U), -1);
+	ASSERT_EQ_INT(sessd_pid_monitor_handle_pidfd_exit(NULL, 1, &closed), -EINVAL);
+	ASSERT_EQ_INT(sessd_pid_monitor_run_due(NULL, 0, 0, &result), -EINVAL);
+	sessd_pid_monitor_destroy(NULL);
 	return 0;
 }
 
 static const struct sessd_test_case cases[] = {
-	RUN_TEST(test_parse_stat),
-	RUN_TEST(test_default_proc_ops),
-	RUN_TEST(test_handle_exit),
-	RUN_TEST(test_netlink_drain),
-	RUN_TEST(test_poll_dead),
-	RUN_TEST(test_run_due),
-	RUN_TEST(test_guards),
-	RUN_TEST(test_netlink_rejects_short_payload),
-	RUN_TEST(test_netlink_drain_is_bounded),
-	RUN_TEST(test_pending_abort_uses_short_timer),
-	RUN_TEST(test_abort_runs_when_db_degraded),
-	RUN_TEST(test_drain_eintr_bounded),
+	RUN_TEST(test_pidfd_exit_closes_session),   RUN_TEST(test_pidfd_reuses_no_caps),
+	RUN_TEST(test_peer_pidfd_identity),         RUN_TEST(test_pending_abort_uses_short_timer),
+	RUN_TEST(test_abort_runs_when_db_degraded), RUN_TEST(test_guards),
 };
 
 TEST_MAIN(cases)

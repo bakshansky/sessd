@@ -48,9 +48,9 @@ Ownership of the example config and AppArmor profile follows
 The pre-install script creates the `sessd` account and group and sets the
 paths in [installed paths and modes](conventions.md#installed-paths-and-modes).
 
-See [service account](conventions.md#service-account) for the `utmp` group and the
-rule that the daemon refuses to run as root. The spool is written by root and
-read as group `sessd`.
+See [service account](conventions.md#service-account) for the rule that the
+daemon refuses to run as root and needs Linux >= 6.5 (`SO_PEERPIDFD`) with no
+capabilities. The spool is written by root and read as group `sessd`.
 
 ## Config
 
@@ -64,7 +64,8 @@ Service manager: OpenRC. The service is not enabled automatically.
 sudo rc-update add sessd default && sudo rc-service sessd start
 ```
 
-The daemon needs `CAP_NET_ADMIN` and `CAP_SYS_PTRACE`.
+The daemon runs as `sessd:sessd` with no Linux capabilities on Linux >= 6.5
+(`SO_PEERPIDFD`).
 
 ## PAM (opt-in)
 

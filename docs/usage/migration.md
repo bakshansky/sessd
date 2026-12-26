@@ -17,8 +17,15 @@ The database uses WAL mode; `auto_vacuum` stays off, and space is reclaimed by
 The decisions behind the importer is recorded in
 [ADR-0010](../adr/0010-legacy-and-migration.md). Command-line options, exit
 status, and the full counter list are in
-[`sessd-migrate(8)`](../man/sessd-migrate.8). To inspect a file without
-importing it, use `last2 -f FILE` or `lastb2 -f FILE`.
+[`sessd-migrate(8)`](../man/sessd-migrate.8). To inspect an external historical
+file without importing it, use `last2 -f FILE` or `lastb2 -f FILE`.
+
+`sessd-migrate` is strictly a one-way offline importer of external historical
+files (wtmp, btmp, lastlog, wtmpdb, lastlog2). sessd does not write
+wtmp/btmp/lastlog at runtime: SQLite is the sole authoritative runtime store,
+and PAM/native tools already write wtmp. There is no `--from-sessd-v1` option;
+a previous sessd database is already in the current schema and needs no
+import.
 
 ## What is imported
 

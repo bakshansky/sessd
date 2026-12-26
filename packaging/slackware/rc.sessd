@@ -38,8 +38,6 @@ sessd_start() {
 
 	setpriv --reuid=sessd --regid=sessd --clear-groups \
 		--bounding-set=-all \
-		--inh-caps=+net_admin,+sys_ptrace \
-		--ambient-caps=+net_admin,+sys_ptrace \
 		--no-new-privs \
 		/usr/sbin/sessd --foreground --config /etc/sessd/sessd.conf &
 	echo $! >"$PIDFILE"

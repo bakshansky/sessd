@@ -6,6 +6,7 @@
 # io.sessd description must be byte-identical to docs/protocol.varlink.
 set -eu
 
+
 SESSD=${1:?usage: varlink_introspect.sh SESSD}
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 SOURCE_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
@@ -38,7 +39,7 @@ live_state = disabled
 log_level = error
 CONF
 
-"$SESSD" --foreground --config "$TMP/sessd.conf" >"$TMP/daemon.out" 2>"$TMP/daemon.err" &
+"$SOURCE_ROOT/tests/helpers/daemon_launcher.sh" "$SESSD" --foreground --config "$TMP/sessd.conf" >"$TMP/daemon.out" 2>"$TMP/daemon.err" &
 DAEMON_PID=$!
 i=0
 while [ "$i" -lt 100 ]; do

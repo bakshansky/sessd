@@ -7,6 +7,7 @@
 
 Required:
 
+- Linux >= 6.5 (for `SO_PEERPIDFD`);
 - Meson 0.61 or newer;
 - Ninja;
 - a C11 compiler (GCC or Clang) with POSIX.1-2008;
@@ -39,7 +40,6 @@ Useful options:
 | :--- | :--- | :--- | :--- |
 | `systemd` | `auto`, `enabled`, `disabled` | `auto` | build logind support when libsystemd is usable |
 | `pam` | `auto`, `enabled`, `disabled` | `auto` | build `pam_sessd.so` when PAM is available |
-| `shadow` | `auto`, `enabled`, `disabled` | `auto` | build the legacy wtmp/btmp writer |
 | `audit` | `auto`, `enabled`, `disabled` | `auto` | send Linux audit records when libaudit exists |
 | `tests` | boolean | `true` | build unit and integration tests |
 | `fuzz` | boolean | `false` | build libFuzzer harnesses (PAM is auto-disabled in fuzz builds) |

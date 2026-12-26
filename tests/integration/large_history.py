@@ -153,7 +153,7 @@ def call(socket_path: str, method: str, parameters: dict) -> None:
 
 LAST2_QUERY = (
     "SELECT session_id, event_id, user, tty, host, service, timestamp_us, "
-    "logout_us, status, type, pid, pid_start_ticks FROM events "
+    "logout_us, status, type, pid FROM events "
     "WHERE type IN (1, 3) AND status IN (1, 2) AND user = ? "
     "ORDER BY timestamp_us DESC, id DESC LIMIT ?"
 )
@@ -275,7 +275,6 @@ def main() -> int:
             f"socket_path = {socket_path}\n"
             "live_state = disabled\n"
             "log_level = error\n"
-            "\n[shadow]\nwtmp = false\nbtmp = false\n"
         )
 
     failures = []

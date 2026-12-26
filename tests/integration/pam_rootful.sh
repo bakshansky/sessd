@@ -6,6 +6,7 @@
 # su, login and cron. Run as root inside the rootful job container.
 set -eu
 
+
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 BUILD=${1:-"$ROOT/build-pam"}
 SESSD="$BUILD/sessd-test"
@@ -13,7 +14,6 @@ PAM_MODULE="$BUILD/src/pam/pam_sessd.so"
 HARNESS="$BUILD/tests/integration/pam-harness"
 LASTB2="$BUILD/clients/lastb2"
 COUNT="$ROOT/tests/integration/db_session_count.py"
-WCHECK="$ROOT/tests/helpers/wtmp_check.py"
 TMP=$(mktemp -d /tmp/sessd-pam-it.XXXXXX)
 SPOOL=/var/lib/sessd/spool
 DAEMON_PID=""
@@ -63,14 +63,8 @@ cat >"$TMP/sessd.conf" <<CONF
 db_path = $TMP/history.db
 socket_path = $TMP/io.sessd
 log_level = debug
-
-[shadow]
-wtmp = true
-wtmp_path = $TMP/wtmp
-btmp = true
-btmp_path = $TMP/btmp
 CONF
-"$SESSD" --foreground --config "$TMP/sessd.conf" >"$TMP/daemon.out" 2>"$TMP/daemon.err" &
+"$ROOT/tests/helpers/daemon_launcher.sh" "$SESSD" --foreground --config "$TMP/sessd.conf" >"$TMP/daemon.out" 2>"$TMP/daemon.err" &
 DAEMON_PID=$!
 
 i=0
@@ -215,7 +209,6 @@ done
 wait_failed sessdtest sshd 3 || fail "failed PAM logins were not recorded"
 "$HARNESS" auth sshd sessdtest testpass || fail "pam-harness correct password failed"
 wait_failed sessdtest sshd 3 || fail "successful auth changed the failed count"
-python3 "$WCHECK" "$TMP/btmp" sessdtest failed 3 || fail "btmp shadow records missing"
 "$LASTB2" --socket "$TMP/io.sessd" -u sessdtest >"$TMP/lastb.out" 2>"$TMP/lastb.err" ||
 	fail "lastb2 daemon query failed"
 grep -q sessdtest "$TMP/lastb.out" || fail "lastb2 did not show the failed user"
@@ -246,11 +239,6 @@ SSH_PIDS=$!
 wait_open sessdtest sshd || fail "publickey sshd session not recorded"
 wait "$SSH_PIDS" || fail "publickey ssh failed"
 wait_closed sessdtest sshd || fail "publickey sshd session not closed"
-python3 "$WCHECK" "$TMP/wtmp" sessdtest login 1 || fail "wtmp login record missing"
-python3 "$WCHECK" "$TMP/wtmp" sessdtest logout 1 || fail "wtmp logout record missing"
-if command -v last >/dev/null 2>&1; then
-	last -f "$TMP/wtmp" | grep -q sessdtest || fail "last cannot read the shadow wtmp"
-fi
 echo "pam-rootful: sshd publickey ok"
 
 # sshd does not call pam_sm_authenticate for publickey authentication. A wrong
@@ -266,25 +254,12 @@ count=$(python3 "$COUNT" "$TMP/history.db" sessdtest sshd failed)
 [ "$count" -eq 3 ] || fail "publickey failure changed the PAM failed count: $count"
 echo "pam-rootful: publickey failures are outside PAM auth"
 
-# logrotate-style rename: the daemon must reopen the path for the next login.
-mv "$TMP/wtmp" "$TMP/wtmp.1"
-i=0
-while [ "$i" -lt 50 ]; do
-	[ -e "$TMP/wtmp" ] && break
-	sleep 0.1
-	i=$((i + 1))
-done
-[ -e "$TMP/wtmp" ] || fail "wtmp was not reopened after rotation"
-echo "pam-rootful: wtmp rotation reopen ok"
-
 sshpass -p testpass ssh $SSH_OPTS -o PreferredAuthentications=password -o PubkeyAuthentication=no \
 	sessdtest@127.0.0.1 'sleep 3' >"$TMP/ssh-pass.out" 2>"$TMP/ssh-pass.err" &
 SSH_PIDS=$!
 wait_open sessdtest sshd || fail "password sshd session not recorded"
 wait "$SSH_PIDS" || fail "password ssh failed"
 wait_closed sessdtest sshd || fail "password sshd session not closed"
-python3 "$WCHECK" "$TMP/wtmp" sessdtest login 1 || fail "wtmp did not follow rotation"
-python3 "$WCHECK" "$TMP/wtmp.1" sessdtest login 1 || fail "old wtmp lost records"
 echo "pam-rootful: sshd password ok"
 
 su -s /bin/sh -c 'sleep 2' sessdtest >"$TMP/su.out" 2>"$TMP/su.err" &
@@ -404,7 +379,7 @@ while kill -0 "$DAEMON_PID" 2>/dev/null && [ "$i" -lt 100 ]; do
 done
 wait "$DAEMON_PID" 2>/dev/null || true
 sleep 30
-"$SESSD" --foreground --config "$TMP/sessd.conf" >"$TMP/daemon2.out" 2>"$TMP/daemon2.err" &
+"$ROOT/tests/helpers/daemon_launcher.sh" "$SESSD" --foreground --config "$TMP/sessd.conf" >"$TMP/daemon2.out" 2>"$TMP/daemon2.err" &
 DAEMON_PID=$!
 i=0
 while [ "$i" -lt 100 ]; do
@@ -415,8 +390,6 @@ done
 [ -S "$TMP/io.sessd" ] || fail "daemon did not restart"
 wait_count chaosuser sshd total 10 || fail "chaos sessions not replayed"
 wait_count chaosuser sshd open 0 || fail "chaos replay left ghost sessions"
-python3 "$WCHECK" "$TMP/wtmp" chaosuser login 10 || fail "chaos logins missing from wtmp"
-python3 "$WCHECK" "$TMP/wtmp" chaosuser logout 10 || fail "chaos logouts missing from wtmp"
 echo "pam-rootful: chaos replay ok"
 
 # Debian uninstall must remove the spool. The RPM scriptlets are exercised by

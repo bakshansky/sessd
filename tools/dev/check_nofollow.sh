@@ -10,7 +10,7 @@
 #   * src/db.c: open(<lock path>, O_CREAT) without O_NOFOLLOW
 #   * src/varlink/varlink_server.c: path-based chmod(path) after bind() or
 #     missing umask() around bind() (a path swap can redirect the chmod)
-#   * src/pam/spool.c / src/shadow.c / src/main.c: lstat(path) followed by
+#   * src/pam/spool.c / src/main.c: lstat(path) followed by
 #     chmod(path) on the same path (lstat->chmod race; use fd-based fchmod)
 
 set -euo pipefail
@@ -25,7 +25,7 @@ case ${1:-} in
 usage: $0
 
 Report symlink/TOCTOU hazards in db.c lock creation, varlink socket chmod,
-and spool/shadow lstat->chmod sequences. Exit 1 when a finding is present.
+and spool lstat->chmod sequences. Exit 1 when a finding is present.
 EOF
 		exit 0
 		;;
@@ -95,8 +95,8 @@ if [ -f "$vl_file" ]; then
 	fi
 fi
 
-# 3. spool/shadow: lstat(path) then chmod(path) on the same path (TOCTOU).
-for file in src/pam/spool.c src/shadow.c src/main.c; do
+# 3. spool: lstat(path) then chmod(path) on the same path (TOCTOU).
+for file in src/pam/spool.c src/main.c; do
 	[ -f "$file" ] || continue
 	mapfile -t lines < "$file"
 	lstat_re='lstat\(([A-Za-z_][A-Za-z0-9_]*),'

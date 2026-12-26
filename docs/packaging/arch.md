@@ -49,8 +49,9 @@ the other stages remove both to avoid a file conflict.
 The install script creates the `sessd` account and group and sets the paths in
 [installed paths and modes](conventions.md#installed-paths-and-modes).
 
-See [service account](conventions.md#service-account) for the `utmp` group and the
-rule that the daemon refuses to run as root.
+See [service account](conventions.md#service-account) for the rule that the
+daemon refuses to run as root and needs Linux >= 6.5 (`SO_PEERPIDFD`) with no
+capabilities.
 
 ## Config
 
@@ -64,7 +65,8 @@ Service manager: systemd. The service is not enabled automatically.
 sudo systemctl enable --now sessd
 ```
 
-The daemon needs `CAP_NET_ADMIN` and `CAP_SYS_PTRACE`.
+The daemon runs as `sessd:sessd` with no Linux capabilities on Linux >= 6.5
+(`SO_PEERPIDFD`).
 
 ## PAM (opt-in)
 

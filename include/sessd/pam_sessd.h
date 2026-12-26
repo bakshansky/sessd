@@ -37,11 +37,7 @@ struct sessd_pam_config {
  * item is absent. user and tty are the login identity; host is PAM_RHOST,
  * source_ip is its normalized IP literal when host is an IP. service is the
  * PAM service name. ruser is logged only and is not persisted. container is
- * the resolved container ID/name, or NULL/empty on a host. pid is the PID in
- * the initial PID namespace when it is known; a container session sets it to 0
- * because a private PID namespace exposes only container-local PIDs.
- * pid_start_ticks identify the session leader (0 when unknown); boot_id is the
- * current boot.
+ * the resolved container ID/name, or NULL/empty on a host.
  */
 struct sessd_pam_identity {
 	const char *user;
@@ -51,9 +47,6 @@ struct sessd_pam_identity {
 	const char *source_ip;
 	const char *ruser;
 	const char *container;
-	pid_t       pid;
-	int64_t     pid_start_ticks;
-	const char *boot_id;
 };
 
 /**

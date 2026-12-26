@@ -1058,7 +1058,6 @@ insert_login(struct fixture *fixture, const char *event_id, const char *session_
 		.source_ip = "10.0.0.1",
 		.container = NULL,
 		.pid = 100,
-		.pid_start_ticks = 200,
 		.boot_id = "boot-a",
 		.logout_us = 0,
 	};
@@ -1786,7 +1785,7 @@ test_status_reports_corruption(void)
 
 	request = json_pack("{s:s}", "method", "io.sessd.Status");
 	ASSERT_TRUE(request != NULL);
-	response = sessd_varlink_dispatch(db, &session, live, NULL, 0, 0, request);
+	response = sessd_varlink_dispatch(db, &session, live, NULL, 0, 0, -1, request);
 	json_decref(request);
 	ASSERT_TRUE(response != NULL);
 	ASSERT_TRUE(json_is_false(json_object_get(response, "healthy")));

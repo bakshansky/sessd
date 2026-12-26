@@ -4,6 +4,9 @@
 
 set -eu
 
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+
+
 SESSD="$1"
 TMPDIR=""
 DAEMON_PID=""
@@ -83,7 +86,7 @@ grep -q "unknown option" "$TMPDIR/unknown.err" ||
 	fail "--unknown does not report an unknown option"
 
 exec 3<>"$READY_FIFO"
-SESSD_READY_FD=3 "$SESSD" --foreground --config "$CONFIG" \
+SESSD_READY_FD=3 "$ROOT/tests/helpers/daemon_launcher.sh" "$SESSD" --foreground --config "$CONFIG" \
 	>"$TMPDIR/foreground.out" 2>"$TMPDIR/foreground.err" 3>&3 &
 foreground_pid=$!
 wait_ready
@@ -98,7 +101,7 @@ grep -q "shutting down" "$TMPDIR/foreground.err" ||
 	fail "--foreground did not log shutdown"
 
 exec 3<>"$READY_FIFO"
-SESSD_READY_FD=3 "$SESSD" --config "$CONFIG" \
+SESSD_READY_FD=3 "$ROOT/tests/helpers/daemon_launcher.sh" "$SESSD" --config "$CONFIG" \
 	>"$TMPDIR/daemon.out" 2>"$TMPDIR/daemon.err" 3>&3 &
 daemon_parent=$!
 set +e

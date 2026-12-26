@@ -552,7 +552,6 @@ jobs:
           # rootful jobs by tests/skip-manifest.json.
           allowed_skips = {
               "integration - sessd:systemd-privileges",
-              "integration - sessd:pid-monitor-netlink",
               "integration - sessd:reload-sighup",
               "integration - sessd:two-phase-kill",
               "integration - sessd:load-throughput",
@@ -1064,15 +1063,15 @@ jobs:
       - name: Build
         run: ninja -C build-root
 
-      # CAP_NET_ADMIN is available via sudo on the disposable GitHub VM.
-      # A skip here means the runner is misconfigured, so fail.
-      - name: Netlink integration (must not skip)
+      # pidfd monitor needs no capabilities; a skip means the runner is
+      # misconfigured, so fail.
+      - name: Pidfd integration (must not skip)
         shell: bash
         run: |
           set -eo pipefail
-          sudo -n ./build-root/tests/integration/test-pid-monitor-netlink | tee /tmp/netlink.out
-          if grep -q '# SKIP' /tmp/netlink.out; then
-            echo "pid-monitor netlink test was skipped; CAP_NET_ADMIN is missing" >&2
+          ./build-root/tests/integration/test-pid-monitor-pidfd | tee /tmp/pidfd.out
+          if grep -q '# SKIP' /tmp/pidfd.out; then
+            echo "pidfd monitor test was skipped" >&2
             exit 1
           fi
 
@@ -1104,7 +1103,7 @@ jobs:
           # live-systemd-vm job instead. This rootful VM has no systemd PID 1, hence
           # the test always exits 77 here and is not in the required list.
           required = {
-              "pid-monitor-netlink",
+              "pid-monitor-pidfd",
               "privilege-gate",
               "pam-authfail-stack",
           }
@@ -1388,7 +1387,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          rm -f /tmp/netlink.out
+          rm -f /tmp/pidfd.out
 
   containerized-sessd:
     name: Containerized sessd

@@ -6,8 +6,8 @@
 ## wtmp_check.py
 
 `wtmp_check.py` validates and counts fixed 384-byte legacy utmp records. The
-files are committed, not generated ad hoc, so shadow integration tests are
-reproducible and a failure point at a script we can debug.
+fixtures are committed, not generated ad hoc, so offline legacy-reader
+integration tests are reproducible and a failure point at a script we can debug.
 
 Why Python:
 

@@ -221,10 +221,14 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	 *       bit 4: force spool write failure (unwritable spool path)
 	 *   [1..7] unused; kept so the control byte is mutated independently.
 	 */
-	authfail = data[0] & 1U;
-	control = (data[0] >> 1) & 3U;
-	result = (data[0] >> 3) & 1U;
-	fail_write = (data[0] >> 4) & 1U;
+	{
+		unsigned byte = (unsigned)data[0];
+
+		authfail = byte & 1U;
+		control = (byte >> 1U) & 3U;
+		result = (byte >> 3U) & 1U;
+		fail_write = (byte >> 4U) & 1U;
+	}
 	fuzz_daemon_down = result != 0U;
 	fuzz_call_count = 0;
 

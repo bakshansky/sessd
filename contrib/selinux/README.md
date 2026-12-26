@@ -8,8 +8,9 @@ SELinux-enabled host. See [limitations.md](../../docs/limitations.md) and
 [security.md](../../docs/security.md).
 
 The module defines the daemon domain (`sessd_t`), state types for
-`/var/lib/sessd`, the spool, `/run/sessd`, and configuration, and grants
-`net_admin` and `sys_ptrace`, UNIX/netlink sockets, and read access to `/proc`.
+`/var/lib/sessd`, the spool, `/run/sessd`, and configuration, and grants UNIX
+sockets and read access to `/proc`; the daemon runs with no capabilities, no
+netlink sockets, and no ptrace.
 
 ## Build and load manually
 

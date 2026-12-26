@@ -4,8 +4,9 @@
 # Installing sessd
 
 Installs the 0.1.0 release from a distribution package or from source. The
-daemon runs as the unprivileged `sessd` account and requires only
-`CAP_NET_ADMIN` and `CAP_SYS_PTRACE`.
+daemon runs as the unprivileged `sessd` account with zero Linux capabilities
+and requires Linux >= 6.5 (`SO_PEERPIDFD`). SQLite is the sole authoritative
+runtime store; sessd does not write wtmp, btmp, or lastlog.
 
 For architecture, security, and operational details, see
 [docs/README.md](docs/README.md).
@@ -16,7 +17,6 @@ Native packages are provided for Debian/Ubuntu, Fedora/Rocky Linux/openSUSE,
 Arch Linux, Alpine, Void Linux, Gentoo Linux, and Slackware. Each package:
 
 - creates the `sessd` user and group;
-- grants the two capabilities through the service manager or a wrapper;
 - creates `/var/lib/sessd` (`0700 sessd:sessd`) and
   `/var/lib/sessd/spool` (`2770 root:sessd`);
 - installs `/etc/sessd/sessd.conf` as the default configuration.
@@ -143,10 +143,10 @@ sudo sv start sessd
 sudo /etc/rc.d/rc.sessd start         # Slackware
 ```
 
-The daemon refuses to run as root and requires both capabilities in the
-effective, permitted, and bounding sets. If it exits with a capability error,
-check `AmbientCapabilities` in the unit or the capability wrapper in the init
-script.
+The daemon refuses to run as root and starts with zero Linux capabilities
+(`CapInh=CapPrm=CapEff=CapBnd=CapAmb=0`, `NoNewPrivs=1`). It requires Linux
+>= 6.5 for `SO_PEERPIDFD` at `accept(2)`. If it exits with a privilege error,
+check the service user and `NoNewPrivileges=yes` in the unit or init script.
 
 ## Verify
 
@@ -178,5 +178,5 @@ spool; back up `/var/lib/sessd` first if the history is needed.
 
 Read [docs/limitations.md](docs/limitations.md) before deploying: Alpine PAM,
 Alpine `last`, publickey failures, SELinux runtime coverage, aarch64 QEMU
-validation, Slackware `setpriv`, replayed container PIDs, and the 2106 legacy
-writer boundary.
+validation, Slackware util-linux `setpriv`, replayed container PIDs, and the
+offline legacy file formats.

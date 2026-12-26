@@ -256,7 +256,8 @@ add_session(struct fixture *fixture, const char *event_id, const char *user, con
 		.user = user,
 		.tty = tty,
 		.service = "sshd",
-		.pid = pid,
+		.pid_log = pid,
+		.boot_id_log = "",
 	};
 	struct sessd_login_response response;
 
@@ -267,6 +268,7 @@ static int
 add_pam_session_fixed(struct fixture *fixture, const char *event_id, const char *session_id,
                       const char *user, const char *tty, pid_t pid, int64_t login_us)
 {
+	(void)pid;
 	struct sessd_event_t event = {
 		.event_id = event_id,
 		.session_id = session_id,
@@ -288,6 +290,7 @@ add_container_session_fixed(struct fixture *fixture, const char *event_id, const
                             const char *user, const char *tty, pid_t pid, const char *container,
                             int64_t login_us)
 {
+	(void)pid;
 	struct sessd_event_t event = {
 		.event_id = event_id,
 		.session_id = session_id,
@@ -355,7 +358,20 @@ test_systemd_dedup(void)
 	size_t                         count = 0;
 
 	ASSERT_EQ_INT(fixture_init(&fixture), 0);
-	ASSERT_EQ_INT(add_session(&fixture, "pam-1", "alice", "pts/1", 100), 0);
+	{
+		struct sessd_event_t ev = { 0 };
+
+		ev.event_id = "pam-1";
+		ev.session_id = "pam-session-1";
+		ev.timestamp_us = 1700000000000000;
+		ev.type = SESSD_EVENT_LOGIN;
+		ev.status = SESSD_EVENT_CONFIRMED;
+		ev.user = "alice";
+		ev.tty = "pts/1";
+		ev.service = "sshd";
+		ev.pid = 100;
+		ASSERT_EQ_INT(sessd_db_event_insert(fixture.db, &ev, NULL), 0);
+	}
 	fake_reset();
 	fake.count = 2;
 	fake.ids[0] = "c1";
@@ -412,7 +428,20 @@ test_systemd_empty(void)
 	size_t                         count = 0;
 
 	ASSERT_EQ_INT(fixture_init(&fixture), 0);
-	ASSERT_EQ_INT(add_session(&fixture, "pam-1", "alice", "pts/1", 100), 0);
+	{
+		struct sessd_event_t ev = { 0 };
+
+		ev.event_id = "pam-1";
+		ev.session_id = "pam-session-1";
+		ev.timestamp_us = 1700000000000000;
+		ev.type = SESSD_EVENT_LOGIN;
+		ev.status = SESSD_EVENT_CONFIRMED;
+		ev.user = "alice";
+		ev.tty = "pts/1";
+		ev.service = "sshd";
+		ev.pid = 100;
+		ASSERT_EQ_INT(sessd_db_event_insert(fixture.db, &ev, NULL), 0);
+	}
 	fake_reset();
 	fake.count = 0;
 	ASSERT_EQ_INT(sessd_live_state_init(SESSD_LIVE_STATE_SYSTEMD, fixture.db, &fixture.session,
@@ -439,7 +468,20 @@ test_logind_failure(void)
 	size_t                         count = 0;
 
 	ASSERT_EQ_INT(fixture_init(&fixture), 0);
-	ASSERT_EQ_INT(add_session(&fixture, "pam-1", "alice", "pts/1", 100), 0);
+	{
+		struct sessd_event_t ev = { 0 };
+
+		ev.event_id = "pam-1";
+		ev.session_id = "pam-session-1";
+		ev.timestamp_us = 1700000000000000;
+		ev.type = SESSD_EVENT_LOGIN;
+		ev.status = SESSD_EVENT_CONFIRMED;
+		ev.user = "alice";
+		ev.tty = "pts/1";
+		ev.service = "sshd";
+		ev.pid = 100;
+		ASSERT_EQ_INT(sessd_db_event_insert(fixture.db, &ev, NULL), 0);
+	}
 	fake_reset();
 	fake.get_sessions_rc = -EIO;
 	ASSERT_EQ_INT(sessd_live_state_init(SESSD_LIVE_STATE_SYSTEMD, fixture.db, &fixture.session,

@@ -21,16 +21,15 @@ Use one thread: a single `poll(2)` event loop with synchronous SQLite writes.
 - No `pthread_create`, mutex, condition variable, or worker queue in `src/`.
 - One SQLite handle owned by the daemon.
 - The loop polls the signal self-pipe, the Varlink listener and clients, the
-  logind D-Bus descriptor, the netlink connector, and the shadow inotify
-  descriptor.
+  logind D-Bus descriptor, and the peer pidfds obtained at `accept(2)` with
+  `SO_PEERPIDFD`.
 - Maintenance runs from the same loop on a timer.
 - Signals only set `sig_atomic_t` flags or write to the self-pipe; `SIGPIPE` is
   ignored and `SIGHUP` sets `g_reload_pending`, an OR flag which the loop services
   without doing configuration work in the handler, because malloc and INI
   parsing are not async-signal-safe.
-- One netlink drain is capped at 256 exit events so a fork storm cannot
-  monopolize the loop; the remainder is handled on the next pass, thus clients
-  still get served in a single process.
+- A pidfd becoming readable closes the live session on process exit without any
+  capability, `/proc` polling, or netlink daemon.
 - A 60-second PENDING expiry timer feeds the poll timeout; the pid monitor owns
   it when active and a standalone deadline does so otherwise, so PENDING
   sessions expire without waiting for the daily maintenance pass.
@@ -46,7 +45,7 @@ block the loop for one commit; PAM has a 500 ms deadline and spools the event,
 so a login is not denied. `Status` and read queries wait behind the writer.
 
 Shutdown is sequential: the Varlink server is destroyed first, which closes
-clients and unlinks the socket; then the pid monitor, shadow, and live state
-are torn down and the database is closed before a clean-shutdown marker is
-written. `main()` returns 0 on success. TSan runs in CI for the UUIDv7 atomic
-test and to catch a future thread introduction.
+clients, their pidfds, and unlinks the socket; then live state is torn down and
+the database is closed before a clean-shutdown marker is written. `main()`
+returns 0 on success. TSan runs in CI for the UUIDv7 atomic test and to catch a
+future thread introduction.

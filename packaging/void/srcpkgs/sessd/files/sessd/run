@@ -15,7 +15,5 @@ exec 2>&1
 # cannot regain a capability later through a setuid helper.
 exec /usr/bin/setpriv --reuid=sessd --regid=sessd --clear-groups \
 	--bounding-set=-all \
-	--inh-caps=+net_admin,+sys_ptrace \
-	--ambient-caps=+net_admin,+sys_ptrace \
 	--no-new-privs \
 	/usr/sbin/sessd --foreground ${OPTS:---config /etc/sessd/sessd.conf}

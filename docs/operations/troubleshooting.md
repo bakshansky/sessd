@@ -19,11 +19,13 @@ sv status sessd               # runit
 The first startup check rejects an invalid privilege environment:
 
 - `sessd must not run as root` -- start it through the service manager or a
-  `capsh`/`setpriv` wrapper; the binary exits when `geteuid() == 0`.
-- `requires CAP_NET_ADMIN and CAP_SYS_PTRACE` -- the effective set is not exactly
-  those two capabilities (a required bit is missing or an extra bit is present).
-  Check `AmbientCapabilities` in the unit, `--capabilities` in the OpenRC
-  script, or `setpriv --inh-caps/--ambient-caps` in runit/Slackware.
+  `setpriv` wrapper; the binary exits when `geteuid() == 0`.
+- `requires zero capabilities` / `capabilities present` -- the effective,
+  permitted, bounding, or ambient capability set is not empty, or `NoNewPrivs`
+  is not set. Check `CapabilityBoundingSet=` in the unit and
+  `setpriv --bounding-set=-all --no-new-privs` in runit/Slackware/OpenRC.
+- `SO_PEERPIDFD unavailable` -- the kernel is older than Linux 6.5. The daemon
+  needs `SO_PEERPIDFD` to monitor live sessions without capabilities.
 - `configuration error` -- fix the reported file and line. Invalid values fail
   startup instead of being replaced by defaults.
 - `database open failed` / `database permissions failed` -- ensure
@@ -111,16 +113,18 @@ who2 --socket /run/sessd/io.sessd
 
 ## Sessions do not close
 
-A live PAM session closes through the PID monitor when its process exits. A
-replayed login has no live peer and stays open until a PAM logout or retention.
-A containerized daemon must run with `--pid=host` to see host PIDs. See
-[../limitations.md](../limitations.md).
+A live PAM session closes when the daemon's `poll(2)` loop sees the peer pidfd
+from `SO_PEERPIDFD` become readable as the process exits. A replayed login has
+no live peer pidfd and stays open until a PAM logout or retention. A
+containerized daemon must run with `--pid=host` so `SO_PEERPIDFD` returns a host
+pidfd. See [../limitations.md](../limitations.md).
 
 ## Historical data looks wrong
 
 Use `last2 --json` to see exact microsecond timestamps and `source`. Imported
 rows are identified by deterministic event IDs; they are not marked with a
-separate flag. Verify a source file with:
+separate flag. sessd does not write wtmp or btmp; verify an external historical
+source file with:
 
 ```sh
 last2 -f /var/log/wtmp.1

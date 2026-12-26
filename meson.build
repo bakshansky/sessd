@@ -173,13 +173,6 @@ if not fortify_predefined
 	)
 endif
 
-# auto and enabled both build the legacy shadow writer; disabled compiles it
-# out completely. The header turns the API into no-op macros in that case.
-shadow_enabled = get_option('shadow') != 'disabled'
-if shadow_enabled
-	add_project_arguments('-DHAVE_SHADOW', language: 'c')
-endif
-
 if cc.has_argument('-fstack-protector-strong')
 	add_project_arguments('-fstack-protector-strong', language: 'c')
 endif
@@ -213,20 +206,6 @@ sessd_exe = executable(
 	pie: true,
 	install: true,
 	install_dir: get_option('sbindir'),
-)
-
-# Functional integration tests need a daemon that can run in a rootless CI
-# container without capabilities. This binary is never installed; the real
-# sessd executable always enforces the non-root/capability contract.
-sessd_test_exe = executable(
-	'sessd-test',
-	'src/main.c',
-	include_directories: [sessd_source_inc, sessd_build_inc],
-	link_with: [sessd_core, sessd_daemon],
-	dependencies: sessd_daemon_deps,
-	c_args: ['-DSESSD_TEST_ALLOW_UNPRIVILEGED=1'],
-	pie: true,
-	install: false,
 )
 
 install_man(

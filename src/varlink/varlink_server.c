@@ -38,9 +38,11 @@ _Static_assert(SESSD_MAX_MESSAGE_SIZE_DECIMAL == (int)SESSD_MAX_MESSAGE_SIZE,
 /**
  * struct varlink_client - one accepted connection.
  *
- * fd is -1 for a free slot. uid/gid/pid are captured once with SO_PEERCRED at
- * accept() and deliberately never re-read: re-reading would give no benefit
- * (credentials are fixed for a UNIX socket) and would race with close/reuse.
+ * fd is -1 for a free slot. uid/gid/peer_pid_log are captured once with
+ * SO_PEERCRED at accept() and deliberately never re-read: re-reading would give
+ * no benefit (credentials are fixed for a UNIX socket) and would race with
+ * close/reuse. peer_pidfd is the kernel pidfd from SO_PEERPIDFD, or -1 when
+ * unavailable; peer_pid_log is log-only and never used to identify a session.
  * input/output are fixed buffers owned by the slot; input_length/output_length/
  * output_sent track partial frames so a slow peer cannot force a realloc.
  * last_active_ms uses CLOCK_MONOTONIC so wall-clock jumps cannot expire a live
@@ -49,9 +51,10 @@ _Static_assert(SESSD_MAX_MESSAGE_SIZE_DECIMAL == (int)SESSD_MAX_MESSAGE_SIZE,
  */
 struct varlink_client {
 	int           fd;
+	int           peer_pidfd;
 	uid_t         uid;
 	gid_t         gid;
-	pid_t         pid;
+	pid_t         peer_pid_log;
 	unsigned char input[SESSD_MAX_MESSAGE_SIZE];
 	size_t        input_length;
 	char          output[SESSD_MAX_RESPONSE_SIZE];
@@ -66,8 +69,10 @@ struct varlink_client {
  *
  * socket_path is a NUL-terminated copy, not a pointer into argv, because the
  * server unlinks it at destroy time, long after main() may have reused that
- * memory. db, session, live_state, and shadow are borrowed from main() and must
- * outlive the server - the destructor does not own them. io is the injectable
+ * memory. db, session, and live_state are borrowed from main() and must
+ * outlive the server - the destructor does not own them. pid_monitor is also
+ * borrowed from main() and passed to the dispatcher so a live LoginConfirmed
+ * can bind its session_id to the connection's peer pidfd. io is the injectable
  * syscall surface so tests can simulate accept/read/write failures without
  * real sockets. clients is a fixed array of SESSD_MAX_CONNECTIONS slots; the
  * hard bound is the DoS guard from ADR-0002 (an unlimited list of sockets would
@@ -81,7 +86,7 @@ struct sessd_varlink_server {
 	struct sessd_db              *db;
 	struct sessd_session_manager *session;
 	struct sessd_live_state      *live_state;
-	struct sessd_shadow          *shadow;
+	struct sessd_pid_monitor     *pid_monitor;
 	struct sessd_varlink_io_ops   io;
 	int                           idle_timeout_ms;
 	struct varlink_client         clients[SESSD_MAX_CONNECTIONS];
@@ -124,10 +129,14 @@ client_reset(struct varlink_client *client)
 	if (client->fd >= 0) {
 		(void)close(client->fd);
 	}
+	if (client->peer_pidfd >= 0) {
+		(void)close(client->peer_pidfd);
+	}
 	client->fd = -1;
+	client->peer_pidfd = -1;
 	client->uid = 0;
 	client->gid = 0;
-	client->pid = 0;
+	client->peer_pid_log = 0;
 	client->input_length = 0;
 	client->output_length = 0;
 	client->output_sent = 0;
@@ -159,10 +168,28 @@ default_write(int fd, const void *buffer, size_t length)
 	return write(fd, buffer, length);
 }
 
+static int
+default_peer_pidfd(int fd)
+{
+	int       pidfd = -1;
+	socklen_t length = sizeof(pidfd);
+
+	if (getsockopt(fd, SOL_SOCKET, SO_PEERPIDFD, &pidfd, &length) != 0 ||
+	    length != sizeof(pidfd) || pidfd < 0) {
+		return -1;
+	}
+	if (fcntl(pidfd, F_SETFD, FD_CLOEXEC) < 0) {
+		(void)close(pidfd);
+		return -1;
+	}
+	return pidfd;
+}
+
 static const struct sessd_varlink_io_ops default_io_ops = {
 	.accept = default_accept,
 	.read = default_read,
 	.write = default_write,
+	.peer_pidfd = default_peer_pidfd,
 };
 
 static int
@@ -313,9 +340,9 @@ client_process_message(struct varlink_client *client, struct sessd_varlink_serve
 	if (request == NULL) {
 		response = sessd_varlink_error("io.sessd.Error.InvalidArgument", "invalid JSON");
 	} else {
-		response =
-			sessd_varlink_dispatch(server->db, server->session, server->live_state,
-			                       server->shadow, client->uid, client->pid, request);
+		response = sessd_varlink_dispatch(
+			server->db, server->session, server->live_state, server->pid_monitor,
+			client->uid, client->peer_pid_log, client->peer_pidfd, request);
 		json_decref(request);
 	}
 	if (response == NULL) {
@@ -578,9 +605,9 @@ listener_open(const char *path, int *out_fd)
 int
 sessd_varlink_server_init_with_ops(struct sessd_varlink_server **out, struct sessd_db *db,
                                    struct sessd_session_manager *session,
-                                   struct sessd_live_state *live_state, struct sessd_shadow *shadow,
-                                   const char *socket_path, int idle_timeout_ms,
-                                   const struct sessd_varlink_io_ops *ops)
+                                   struct sessd_live_state      *live_state,
+                                   struct sessd_pid_monitor *pid_monitor, const char *socket_path,
+                                   int idle_timeout_ms, const struct sessd_varlink_io_ops *ops)
 {
 	struct sessd_varlink_server *server;
 	int                          rc;
@@ -611,7 +638,7 @@ sessd_varlink_server_init_with_ops(struct sessd_varlink_server **out, struct ses
 	server->db = db;
 	server->session = session;
 	server->live_state = live_state;
-	server->shadow = shadow;
+	server->pid_monitor = pid_monitor;
 	server->io = default_io_ops;
 	if (ops != NULL) {
 		if (ops->accept != NULL) {
@@ -623,10 +650,14 @@ sessd_varlink_server_init_with_ops(struct sessd_varlink_server **out, struct ses
 		if (ops->write != NULL) {
 			server->io.write = ops->write;
 		}
+		if (ops->peer_pidfd != NULL) {
+			server->io.peer_pidfd = ops->peer_pidfd;
+		}
 	}
 	server->idle_timeout_ms = idle_timeout_ms;
 	for (index = 0; index < SESSD_MAX_CONNECTIONS; ++index) {
 		server->clients[index].fd = -1;
+		server->clients[index].peer_pidfd = -1;
 	}
 	for (index = 0; index <= strlen(socket_path); ++index) {
 		server->socket_path[index] = socket_path[index];
@@ -644,11 +675,12 @@ sessd_varlink_server_init_with_ops(struct sessd_varlink_server **out, struct ses
 int
 sessd_varlink_server_init(struct sessd_varlink_server **out, struct sessd_db *db,
                           struct sessd_session_manager *session,
-                          struct sessd_live_state *live_state, struct sessd_shadow *shadow,
-                          const char *socket_path, int idle_timeout_ms)
+                          struct sessd_live_state      *live_state,
+                          struct sessd_pid_monitor *pid_monitor, const char *socket_path,
+                          int idle_timeout_ms)
 {
-	return sessd_varlink_server_init_with_ops(out, db, session, live_state, shadow, socket_path,
-	                                          idle_timeout_ms, NULL);
+	return sessd_varlink_server_init_with_ops(out, db, session, live_state, pid_monitor,
+	                                          socket_path, idle_timeout_ms, NULL);
 }
 
 int
@@ -727,14 +759,6 @@ sessd_varlink_server_drain(struct sessd_varlink_server *server, int timeout_ms)
 }
 
 void
-sessd_varlink_server_set_shadow(struct sessd_varlink_server *server, struct sessd_shadow *shadow)
-{
-	if (server != NULL) {
-		server->shadow = shadow;
-	}
-}
-
-void
 sessd_varlink_server_destroy(struct sessd_varlink_server *server)
 {
 	size_t index;
@@ -777,6 +801,15 @@ sessd_varlink_server_client_fd(const struct sessd_varlink_server *server, size_t
 }
 
 int
+sessd_varlink_server_client_pidfd(const struct sessd_varlink_server *server, size_t index)
+{
+	if (server == NULL || index >= SESSD_MAX_CONNECTIONS) {
+		return -1;
+	}
+	return server->clients[index].peer_pidfd;
+}
+
+int
 sessd_varlink_server_accept_all(struct sessd_varlink_server *server)
 {
 	if (server == NULL) {
@@ -786,9 +819,12 @@ sessd_varlink_server_accept_all(struct sessd_varlink_server *server)
 		/* Start with an impossible uid and fill it only from SO_PEERCRED. If
 		 * the option is missing or truncated we keep this sentinel and the
 		 * root-only gate rejects the call; guessing uid 0 here would be a
-		 * privilege escalation, so failing closed is the safe default. */
+		 * privilege escalation, so failing closed is the safe default. The
+		 * peer pidfd is equally mandatory: without it the daemon cannot
+		 * detect process exit, so the connection is dropped. */
 		struct ucred credentials = { .uid = (uid_t)-1, .gid = (gid_t)-1, .pid = -1 };
 		socklen_t    credentials_size = sizeof(credentials);
+		int          peer_pidfd = -1;
 		struct varlink_client *slot = NULL;
 		int                    fd;
 		int                    rc;
@@ -857,6 +893,11 @@ sessd_varlink_server_accept_all(struct sessd_varlink_server *server)
 			(void)close(fd);
 			continue;
 		}
+		peer_pidfd = server->io.peer_pidfd(fd);
+		if (peer_pidfd < 0) {
+			(void)close(fd);
+			continue;
+		}
 		for (index = 0; index < SESSD_MAX_CONNECTIONS; ++index) {
 			if (server->clients[index].fd < 0) {
 				slot = &server->clients[index];
@@ -872,13 +913,15 @@ sessd_varlink_server_accept_all(struct sessd_varlink_server *server)
 			ssize_t ignored = server->io.write(fd, too_many, sizeof(too_many) - 1U);
 
 			(void)ignored;
+			(void)close(peer_pidfd);
 			(void)close(fd);
 			continue;
 		}
 		slot->fd = fd;
+		slot->peer_pidfd = peer_pidfd;
 		slot->uid = credentials.uid;
 		slot->gid = credentials.gid;
-		slot->pid = credentials.pid;
+		slot->peer_pid_log = credentials.pid;
 		slot->input_length = 0;
 		slot->output_length = 0;
 		slot->output_sent = 0;

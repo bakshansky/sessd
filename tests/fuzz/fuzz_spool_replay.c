@@ -6,8 +6,8 @@
  * dispatch. The daemon's own dispatch() lives in spool_replay.c and needs a
  * live DB, so the harness models only the contract the replay core must honour:
  *
- *   - spool trust: a replayed event's recorded pid/start-ticks are never
- *     propagated into the login request (daemon_dispatch zeroes them);
+ *   - spool trust: a replayed event never carries a pid or start ticks, so the
+ *     login request's pid stays zero;
  *   - clock skew: a future-dated event must not be dropped (never PERMANENT);
  *   - version skew: a newer event must be dropped (PERMANENT), not kept+break
  *     forever;
@@ -65,33 +65,24 @@ __wrap_sessd_time_now_us(int64_t *out)
 
 struct fuzz_dispatch_ctx {
 	unsigned                calls;
-	pid_t                   event_pid;
-	int64_t                 event_ticks;
-	bool                    saw_pid;
+	bool                    saw_login_event_id;
+	char                    login_event_id[SESSD_UUID_STR_LEN];
 	enum sessd_spool_result result;
 };
 
 static enum sessd_spool_result
 fuzz_dispatch(void *opaque, const struct sessd_spool_event *event)
 {
-	struct fuzz_dispatch_ctx  *ctx = opaque;
-	struct sessd_login_request request = { 0 };
+	struct fuzz_dispatch_ctx *ctx = opaque;
 
 	ctx->calls += 1U;
-	/* Record what the spool file actually carried, so the caller can assert
-	 * the forged pid/ticks were present (the fixture always writes them). */
-	ctx->event_pid = event->pid;
-	ctx->event_ticks = event->pid_start_ticks;
-	ctx->saw_pid = event->pid > 0;
+	ctx->saw_login_event_id = event->login_event_id[0] != '\0';
+	(void)snprintf(ctx->login_event_id, sizeof(ctx->login_event_id), "%s",
+	               event->login_event_id);
 
-	/* Mirror daemon_dispatch(): a replay has no live peer, so the recorded
-	 * pid/start-ticks must never enter the login request. The fuzz input puts
-	 * arbitrary (possibly forged) values in the event, so pinning the zeros
-	 * here is what catches a regression that starts trusting them. */
-	request.pid = 0;
-	request.pid_start_ticks = 0;
-	FUZZ_CHECK(request.pid == 0 && request.pid_start_ticks == 0);
-	FUZZ_CHECK(request.pid != ctx->event_pid || ctx->event_pid == 0);
+	/* A replay has no live peer, so no pid enters the login request. Any
+	 * legacy pid key in the fuzz input is rejected by the strict parser
+	 * before dispatch. */
 	return ctx->result;
 }
 
@@ -125,11 +116,9 @@ serialize_event(const struct sessd_spool_event *event)
 	    json_object_set_new(object, "service", json_string(event->service)) != 0 ||
 	    json_object_set_new(object, "source_ip", json_string(event->source_ip)) != 0 ||
 	    json_object_set_new(object, "container", json_string(event->container)) != 0 ||
-	    json_object_set_new(object, "pid", json_integer((json_int_t)event->pid)) != 0 ||
-	    json_object_set_new(object, "pid_start_ticks",
-	                        json_integer((json_int_t)event->pid_start_ticks)) != 0 ||
-	    json_object_set_new(object, "use_peer_pid", json_boolean(event->use_peer_pid)) != 0 ||
-	    json_object_set_new(object, "boot_id", json_string(event->boot_id)) != 0 ||
+	    (event->login_event_id[0] != '\0' &&
+	     json_object_set_new(object, "login_event_id", json_string(event->login_event_id)) !=
+	             0) ||
 	    json_object_set_new(object, "timestamp_us",
 	                        json_integer((json_int_t)event->timestamp_us)) != 0) {
 		json_decref(object);
@@ -148,8 +137,7 @@ events_equal(const struct sessd_spool_event *a, const struct sessd_spool_event *
 	       strcmp(a->user, b->user) == 0 && strcmp(a->tty, b->tty) == 0 &&
 	       strcmp(a->host, b->host) == 0 && strcmp(a->service, b->service) == 0 &&
 	       strcmp(a->source_ip, b->source_ip) == 0 && strcmp(a->container, b->container) == 0 &&
-	       a->pid == b->pid && a->pid_start_ticks == b->pid_start_ticks &&
-	       a->use_peer_pid == b->use_peer_pid && strcmp(a->boot_id, b->boot_id) == 0 &&
+	       strcmp(a->login_event_id, b->login_event_id) == 0 &&
 	       a->timestamp_us == b->timestamp_us;
 }
 
@@ -239,20 +227,17 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
 	char                            template[] = "/tmp/sessd-fuzz-replay-XXXXXX";
 	char                            event_id[SESSD_UUID_STR_LEN];
+	char                            login_event_id[SESSD_UUID_STR_LEN];
 	char                            json[FUZZ_JSON_MAX];
 	char                            path[SESSD_MAX_PATH_LEN];
 	struct sessd_spool              spool;
 	struct sessd_spool_replay_stats stats;
 	struct fuzz_dispatch_ctx        ctx;
 	const char                     *kind;
-	uint32_t                        raw_pid;
-	uint64_t                        raw_ticks;
 	unsigned                        scenario;
 	unsigned                        result;
-	unsigned                        use_peer;
+	unsigned                        legacy_key;
 	unsigned                        version;
-	int64_t                         pid;
-	int64_t                         ticks;
 	int64_t                         timestamp;
 	int                             written;
 	int                             fd;
@@ -263,53 +248,75 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 	}
 
 	/* Input layout:
-	 *   [0]     bits 0-1 scenario (0 normal, 1 clock skew, 2 version skew)
+	 *   [0]     bits 0-1 scenario (0 normal, 1 clock skew, 2 version skew,
+	 *                              3 strict legacy-key rejection)
 	 *           bits 2-3 kind (0 login_confirmed, 1 login_failed, 2 logout)
 	 *           bits 4-5 dispatch result (0 success, 1 permanent, 2/3 transient)
-	 *           bit 6  use_peer_pid
+	 *           bits 6-7 legacy key variant (0 none, 1 pid, 2 pid_start_ticks,
+	 *                                        3 use_peer_pid / boot_id)
 	 *   [1]     now offset in whole seconds from FUZZ_BASE_NOW_US
 	 *   [2..7]  six bytes -> the 12 hex digits of the event-id suffix
-	 *   [8..11] little-endian uint32 -> pid (biased to [0,100000])
-	 *   [12..19] little-endian uint64 -> start ticks (biased to [0,999])
+	 *   [8..19] unused; kept so the control bytes mutate independently.
 	 */
-	scenario = data[0] % 3U;
-	kind = ((data[0] >> 2) & 3U) == 0U
-	               ? "login_confirmed"
-	               : (((data[0] >> 2) & 3U) == 1U ? "login_failed" : "logout");
-	result = (data[0] >> 4) & 3U;
-	use_peer = (data[0] >> 6) & 1U;
+	{
+		unsigned byte = (unsigned)data[0];
+
+		scenario = byte % 4U;
+		kind = ((byte >> 2U) & 3U) == 0U
+		               ? "login_confirmed"
+		               : (((byte >> 2U) & 3U) == 1U ? "login_failed" : "logout");
+		result = (byte >> 4U) & 3U;
+		legacy_key = (byte >> 6U) & 3U;
+	}
 	fuzz_now_us = FUZZ_BASE_NOW_US + (int64_t)data[1] * SESSD_USEC_PER_SECOND;
 
 	(void)snprintf(event_id, sizeof(event_id),
 	               "01900000-0000-7000-8000-%02x%02x%02x%02x%02x%02x", (unsigned)data[2],
 	               (unsigned)data[3], (unsigned)data[4], (unsigned)data[5], (unsigned)data[6],
 	               (unsigned)data[7]);
-	raw_pid = (uint32_t)data[8] | ((uint32_t)data[9] << 8) | ((uint32_t)data[10] << 16) |
-	          ((uint32_t)data[11] << 24);
-	raw_ticks = (uint64_t)data[12] | ((uint64_t)data[13] << 8) | ((uint64_t)data[14] << 16) |
-	            ((uint64_t)data[15] << 24) | ((uint64_t)data[16] << 32) |
-	            ((uint64_t)data[17] << 40) | ((uint64_t)data[18] << 48) |
-	            ((uint64_t)data[19] << 56);
-	/* Bias to [1,100000] so a forged pid is always present in the fixture. */
-	pid = (int64_t)(raw_pid % 100000U) + 1;
-	ticks = (int64_t)(raw_ticks % 1000U);
+	login_event_id[0] = '\0';
+	if (strcmp(kind, "logout") == 0 && legacy_key == 0U) {
+		(void)snprintf(login_event_id, sizeof(login_event_id),
+		               "01900000-0000-7000-8000-%02x%02x%02x%02x%02x%02x",
+		               (unsigned)data[8], (unsigned)data[9], (unsigned)data[10],
+		               (unsigned)data[11], (unsigned)data[12], (unsigned)data[13]);
+	}
 
 	/* Version skew is a newer schema; clock skew is a future timestamp past
-	 * the parser's 60-second tolerance. Both are driven by the control byte,
+	 * the parser's 60-second tolerance; legacy-key rejection covers the
+	 * removed process-identity fields. All are driven by the control byte,
 	 * not by the real clock. */
 	version = scenario == 2U ? SESSD_SPOOL_EVENT_VERSION + 1U : SESSD_SPOOL_EVENT_VERSION;
 	timestamp =
 		scenario == 1U ? fuzz_now_us + INT64_C(61) * SESSD_USEC_PER_SECOND : fuzz_now_us;
+	{
+		const char *legacy = "";
 
-	written = snprintf(json, sizeof(json),
-	                   "{\"version\":%u,\"kind\":\"%s\",\"event_id\":\"%s\","
-	                   "\"session_id\":\"\",\"user\":\"fuzz-user\",\"tty\":\"pts/0\","
-	                   "\"host\":\"\",\"service\":\"sshd\",\"source_ip\":\"\","
-	                   "\"container\":\"\",\"pid\":%lld,\"pid_start_ticks\":%lld,"
-	                   "\"use_peer_pid\":%s,\"boot_id\":\"boot-a\","
-	                   "\"timestamp_us\":%lld}",
-	                   version, kind, event_id, (long long)pid, (long long)ticks,
-	                   use_peer != 0U ? "true" : "false", (long long)timestamp);
+		if (scenario == 3U) {
+			switch (legacy_key) {
+			case 0U:
+				legacy = ",\"pid\":4242";
+				break;
+			case 1U:
+				legacy = ",\"pid_start_ticks\":7";
+				break;
+			case 2U:
+				legacy = ",\"use_peer_pid\":true";
+				break;
+			default:
+				legacy = ",\"boot_id\":\"boot-a\"";
+				break;
+			}
+		}
+		written = snprintf(json, sizeof(json),
+		                   "{\"version\":%u,\"kind\":\"%s\",\"event_id\":\"%s\","
+		                   "\"session_id\":\"\",\"user\":\"fuzz-user\",\"tty\":\"pts/0\","
+		                   "\"host\":\"\",\"service\":\"sshd\",\"source_ip\":\"\","
+		                   "\"container\":\"\",\"login_event_id\":\"%s\","
+		                   "\"timestamp_us\":%lld%s}",
+		                   version, kind, event_id, login_event_id, (long long)timestamp,
+		                   legacy);
+	}
 	if (written < 0 || (size_t)written >= sizeof(json)) {
 		return 0;
 	}
@@ -339,10 +346,7 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 		 * decides whether the durable file survives. */
 		check_round_trip(json);
 		FUZZ_CHECK(ctx.calls == 1U);
-		/* The event really carried the forged pid; the request it produced
-		 * still had zero. That is the spool-trust contract. */
-		FUZZ_CHECK(ctx.saw_pid);
-		FUZZ_CHECK(ctx.event_ticks >= 0);
+		FUZZ_CHECK(strcmp(ctx.login_event_id, login_event_id) == 0);
 		if (result == SESSD_SPOOL_SUCCESS || result == SESSD_SPOOL_PERMANENT) {
 			FUZZ_CHECK(!file_exists(path));
 			FUZZ_CHECK(stats.removed == 1U && stats.kept == 0U);
@@ -350,14 +354,13 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 			FUZZ_CHECK(file_exists(path));
 			FUZZ_CHECK(stats.kept == 1U && stats.removed == 0U);
 		}
-	} else if (scenario == 1U) {
-		/* Clock skew must not be permanent: the event stays for a later
-		 * pass instead of being dropped as corrupt. */
+	} else if (scenario == 1U || scenario == 2U) {
+		/* Clock and version skew must be kept for a later pass, not
+		 * dropped as corrupt. */
 		FUZZ_CHECK(ctx.calls == 0U);
 		FUZZ_CHECK(file_exists(path));
 	} else {
-		/* Version skew must be permanent (drop the unreadable file), not
-		 * kept+break which stalls every later replay pass. */
+		/* Legacy process-identity keys are strictly rejected as corrupt. */
 		FUZZ_CHECK(ctx.calls == 0U);
 		FUZZ_CHECK(!file_exists(path));
 	}

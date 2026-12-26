@@ -45,9 +45,9 @@ RPM additionally ships an AppArmor profile.
 
 ## Service account
 
-Join `sessd` to group `utmp` when that group exists, for the optional
-wtmp/btmp writer. The daemon runs as `sessd:sessd` and refuses to run as root.
-See [security.md](../security.md) for the privilege model.
+The daemon runs as `sessd:sessd` with no Linux capabilities and refuses to run
+as root. It requires Linux >= 6.5 for `SO_PEERPIDFD`-based PID monitoring. See
+[security.md](../security.md) for the privilege model.
 
 ## Ownership of example config and profile
 

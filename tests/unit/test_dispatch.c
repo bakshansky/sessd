@@ -4,6 +4,8 @@
 #include "harness.h"
 
 #include <errno.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 #include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -14,6 +16,7 @@
 #include "sessd/common.h"
 #include "sessd/db.h"
 #include "sessd/live_state.h"
+#include "sessd/pid_monitor.h"
 #include "sessd/session.h"
 #include "sessd/util_string.h"
 #include "sessd/util_time.h"
@@ -85,13 +88,15 @@ struct dispatch_fixture {
 	struct sessd_db             *db;
 	struct sessd_session_manager session;
 	struct sessd_live_state     *live;
+	struct sessd_pid_monitor    *monitor;
 	pid_t                        peer_pid;
+	int                          peer_pidfd;
 };
 
 static int
 fixture_init(struct dispatch_fixture *fixture)
 {
-	*fixture = (struct dispatch_fixture){ 0 };
+	*fixture = (struct dispatch_fixture){ .peer_pidfd = -1 };
 	ASSERT_EQ_INT(sessd_db_open(":memory:", &fixture->db), 0);
 	ASSERT_EQ_INT(sessd_session_init(&fixture->session, fixture->db,
 	                                 SESSD_SESSION_DEFAULT_TIMEOUT_US),
@@ -123,8 +128,9 @@ call(struct dispatch_fixture *fixture, const char *method, json_t *parameters, u
 		parameters = json_object();
 	}
 	(void)json_object_set_new(request, "parameters", parameters);
-	response = sessd_varlink_dispatch(fixture->db, &fixture->session, fixture->live, NULL, uid,
-	                                  fixture->peer_pid, request);
+	response = sessd_varlink_dispatch(fixture->db, &fixture->session, fixture->live,
+	                                  fixture->monitor, uid, fixture->peer_pid,
+	                                  fixture->peer_pidfd, request);
 	json_decref(request);
 	return response;
 }
@@ -173,7 +179,6 @@ insert_event(struct dispatch_fixture *fixture, const char *id, const char *user,
 		.host = "host-a",
 		.service = "sshd",
 		.pid = 100,
-		.pid_start_ticks = 200,
 		.boot_id = "boot-a",
 	};
 
@@ -216,7 +221,6 @@ insert_container_event(struct dispatch_fixture *fixture, const char *id, const c
 		.service = "sshd",
 		.container = container,
 		.pid = pid,
-		.pid_start_ticks = (int64_t)pid + 1,
 		.boot_id = "boot-a",
 	};
 
@@ -307,7 +311,7 @@ find_active_pid(struct dispatch_fixture *fixture, const char *event_id, pid_t *o
 	for (size_t index = 0; index < count; ++index) {
 		if (strcmp(rows[index].event_id, event_id) == 0) {
 			*out_pid = rows[index].pid;
-			*out_ticks = rows[index].pid_start_ticks;
+			*out_ticks = 0;
 			rc = 0;
 			break;
 		}
@@ -317,69 +321,103 @@ find_active_pid(struct dispatch_fixture *fixture, const char *event_id, pid_t *o
 }
 
 static int
-test_peer_pid_resolution(void)
+test_peer_identity_unavailable(void)
 {
 	struct dispatch_fixture fixture;
 	json_t                 *response;
-	json_t                 *parameters;
 	pid_t                   pid = 0;
-	int64_t                 ticks = 0;
 
 	ASSERT_EQ_INT(fixture_init(&fixture), 0);
+
+	/* A live login that requests the peer identity without a pidfd fails
+	 * closed: neither a client-supplied pid nor pid 0 may be accepted. */
+	response = call(&fixture, "io.sessd.LoginConfirmed",
+	                json_pack("{s:s,s:s,s:b}", "event_id", "peer-unavailable", "user", "alice",
+	                          "use_peer_identity", 1),
+	                0);
+	ASSERT_TRUE(response_error(response) != NULL &&
+	            strcmp(response_error(response), "io.sessd.Error.PeerIdentityUnavailable") ==
+	                    0);
+	json_decref(response);
+	ASSERT_EQ_INT(find_active_pid(&fixture, "peer-unavailable", &pid, &(int64_t){ 0 }),
+	              -ENOENT);
+
+	/* Replay explicitly disables the peer identity and stores pid 0. */
+	response = call(&fixture, "io.sessd.LoginConfirmed",
+	                json_pack("{s:s,s:s,s:b}", "event_id", "peer-replay", "user", "alice",
+	                          "use_peer_identity", 0),
+	                0);
+	ASSERT_TRUE(response_error(response) == NULL);
+	json_decref(response);
+	ASSERT_EQ_INT(find_active_pid(&fixture, "peer-replay", &pid, &(int64_t){ 0 }), 0);
+	ASSERT_EQ_INT((int)pid, 0);
+
+	/* Absent or null use_peer_identity is fail-closed (no peer identity). */
+	response = call(&fixture, "io.sessd.LoginConfirmed",
+	                json_pack("{s:s,s:s}", "event_id", "peer-absent", "user", "alice"), 0);
+	ASSERT_TRUE(response_error(response) == NULL);
+	json_decref(response);
+	ASSERT_EQ_INT(find_active_pid(&fixture, "peer-absent", &pid, &(int64_t){ 0 }), 0);
+	ASSERT_EQ_INT((int)pid, 0);
+
+	response = call(&fixture, "io.sessd.LoginFailed",
+	                json_pack("{s:s,s:s,s:n}", "event_id", "peer-null", "user", "alice",
+	                          "use_peer_identity"),
+	                0);
+	ASSERT_TRUE(response_error(response) == NULL);
+	json_decref(response);
+
+	fixture_destroy(&fixture);
+	return 0;
+}
+
+static int
+test_peer_pid_resolution(void)
+{
+	struct dispatch_fixture  fixture;
+	json_t                  *response;
+	json_t                  *parameters;
+	struct sessd_pid_monitor monitor;
+	int64_t                  ticks = 0;
+	pid_t                    pid = 0;
+	int                      pidfd;
+
+	ASSERT_EQ_INT(fixture_init(&fixture), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_init(&monitor, fixture.db, &fixture.session, 0), 0);
+	fixture.monitor = &monitor;
+	pidfd = (int)syscall(SYS_pidfd_open, getpid(), 0U);
+	ASSERT_TRUE(pidfd >= 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_register_pidfd(&monitor, pidfd, getpid()), 0);
+	fixture.peer_pidfd = pidfd;
 	fixture.peer_pid = getpid();
+
 	parameters = login_parameters("peer-live", "alice", "pts/0");
 	ASSERT_TRUE(parameters != NULL);
-	(void)json_object_set_new(parameters, "use_peer_pid", json_true());
-	(void)json_object_set_new(parameters, "pid", json_integer(999));
-	(void)json_object_set_new(parameters, "pid_start_ticks", json_integer(999));
+	(void)json_object_set_new(parameters, "use_peer_identity", json_true());
 	response = call(&fixture, "io.sessd.LoginConfirmed", parameters, 0);
 	ASSERT_TRUE(response_error(response) == NULL);
 	json_decref(response);
 	ASSERT_EQ_INT(find_active_pid(&fixture, "peer-live", &pid, &ticks), 0);
-	ASSERT_EQ_INT((int)pid, (int)getpid());
-	ASSERT_TRUE(ticks > 0);
+	ASSERT_EQ_INT((int)pid, 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_count(&monitor), 1U);
 
 	parameters = login_parameters("peer-replay", "alice", "pts/1");
 	ASSERT_TRUE(parameters != NULL);
-	(void)json_object_set_new(parameters, "use_peer_pid", json_false());
-	(void)json_object_set_new(parameters, "pid", json_integer(999));
-	(void)json_object_set_new(parameters, "pid_start_ticks", json_integer(999));
+	(void)json_object_set_new(parameters, "use_peer_identity", json_false());
 	response = call(&fixture, "io.sessd.LoginConfirmed", parameters, 0);
 	ASSERT_TRUE(response_error(response) == NULL);
 	json_decref(response);
 	ASSERT_EQ_INT(find_active_pid(&fixture, "peer-replay", &pid, &ticks), 0);
 	ASSERT_EQ_INT((int)pid, 0);
-	ASSERT_TRUE(ticks == 0);
-
-	fixture.peer_pid = 0;
-	parameters = login_parameters("peer-missing", "alice", "pts/2");
-	ASSERT_TRUE(parameters != NULL);
-	(void)json_object_set_new(parameters, "use_peer_pid", json_true());
-	response = call(&fixture, "io.sessd.LoginConfirmed", parameters, 0);
-	ASSERT_TRUE(response_error(response) == NULL);
-	json_decref(response);
-	ASSERT_EQ_INT(find_active_pid(&fixture, "peer-missing", &pid, &ticks), 0);
-	ASSERT_EQ_INT((int)pid, 0);
-	ASSERT_TRUE(ticks == 0);
-
-	fixture.peer_pid = (pid_t)INT_MAX;
-	parameters = login_parameters("peer-dead", "alice", "pts/3");
-	ASSERT_TRUE(parameters != NULL);
-	(void)json_object_set_new(parameters, "use_peer_pid", json_true());
-	response = call(&fixture, "io.sessd.LoginConfirmed", parameters, 0);
-	ASSERT_TRUE(response_error(response) == NULL);
-	json_decref(response);
-	ASSERT_EQ_INT(find_active_pid(&fixture, "peer-dead", &pid, &ticks), 0);
-	ASSERT_EQ_INT((int)pid, INT_MAX);
-	ASSERT_TRUE(ticks == 0);
 
 	parameters = login_parameters("peer-invalid", "alice", "pts/4");
 	ASSERT_TRUE(parameters != NULL);
-	(void)json_object_set_new(parameters, "use_peer_pid", json_string("yes"));
+	(void)json_object_set_new(parameters, "use_peer_identity", json_string("yes"));
 	response = call(&fixture, "io.sessd.LoginConfirmed", parameters, 0);
 	ASSERT_TRUE(strcmp(response_error(response), "io.sessd.Error.InvalidArgument") == 0);
 	json_decref(response);
 
+	sessd_pid_monitor_destroy(&monitor);
 	fixture_destroy(&fixture);
 	return 0;
 }
@@ -1025,7 +1063,7 @@ test_dispatch_infrastructure(void)
 	request = json_array();
 	ASSERT_TRUE(request != NULL);
 	response = sessd_varlink_dispatch(fixture.db, &fixture.session, fixture.live, NULL, 0, 0,
-	                                  request);
+	                                  -1, request);
 	json_decref(request);
 	ASSERT_TRUE(strcmp(response_error(response), "io.sessd.Error.InvalidArgument") == 0);
 	json_decref(response);
@@ -1033,7 +1071,7 @@ test_dispatch_infrastructure(void)
 	request = json_object();
 	ASSERT_TRUE(request != NULL);
 	response = sessd_varlink_dispatch(fixture.db, &fixture.session, fixture.live, NULL, 0, 0,
-	                                  request);
+	                                  -1, request);
 	json_decref(request);
 	ASSERT_TRUE(strcmp(response_error(response), "io.sessd.Error.InvalidArgument") == 0);
 	json_decref(response);
@@ -1041,7 +1079,7 @@ test_dispatch_infrastructure(void)
 	request = json_pack("{s:s}", "method", "io.sessd.Unknown");
 	ASSERT_TRUE(request != NULL);
 	response = sessd_varlink_dispatch(fixture.db, &fixture.session, fixture.live, NULL, 0, 0,
-	                                  request);
+	                                  -1, request);
 	json_decref(request);
 	ASSERT_TRUE(strcmp(response_error(response), "io.sessd.Error.UnknownMethod") == 0);
 	json_decref(response);
@@ -1181,7 +1219,7 @@ test_dispatch_jansson_oom(void)
 
 	oom_begin(OOM_OBJECT);
 	response = sessd_varlink_dispatch(fixture.db, &fixture.session, fixture.live, NULL, 0, 0,
-	                                  request);
+	                                  -1, request);
 	oom_end();
 	ASSERT_TRUE(response != NULL);
 	ASSERT_TRUE(strcmp(response_error(response), "io.sessd.Error.Internal") == 0);
@@ -1189,7 +1227,7 @@ test_dispatch_jansson_oom(void)
 
 	oom_begin(OOM_ARRAY);
 	response = sessd_varlink_dispatch(fixture.db, &fixture.session, fixture.live, NULL, 0, 0,
-	                                  request);
+	                                  -1, request);
 	oom_end();
 	ASSERT_TRUE(response != NULL);
 	ASSERT_TRUE(strcmp(response_error(response), "io.sessd.Error.Internal") == 0);
@@ -1197,7 +1235,7 @@ test_dispatch_jansson_oom(void)
 
 	oom_begin(OOM_STRING);
 	response = sessd_varlink_dispatch(fixture.db, &fixture.session, fixture.live, NULL, 0, 0,
-	                                  request);
+	                                  -1, request);
 	oom_end();
 	ASSERT_TRUE(response != NULL);
 	ASSERT_TRUE(strcmp(response_error(response), "io.sessd.Error.Internal") == 0);
@@ -1326,9 +1364,17 @@ test_optional_parameter_types(void)
 	ASSERT_EQ_INT(fixture_init(&fixture), 0);
 
 	/* ?int/ ?string wrong types must be rejected, not silently defaulted. */
-	response = call(
-		&fixture, "io.sessd.LoginConfirmed",
-		json_pack("{s:s,s:s,s:s}", "event_id", "opt-1", "user", "alice", "pid", "x"), 0);
+	response = call(&fixture, "io.sessd.LoginConfirmed",
+	                json_pack("{s:s,s:s,s:s}", "event_id", "opt-1", "user", "alice",
+	                          "timestamp_us", "bad"),
+	                0);
+	ASSERT_TRUE(strcmp(response_error(response), "io.sessd.Error.InvalidArgument") == 0);
+	json_decref(response);
+
+	response = call(&fixture, "io.sessd.Login",
+	                json_pack("{s:s,s:s,s:s}", "event_id", "opt-1a", "user", "alice",
+	                          "use_peer_identity", "bad"),
+	                0);
 	ASSERT_TRUE(strcmp(response_error(response), "io.sessd.Error.InvalidArgument") == 0);
 	json_decref(response);
 
@@ -1342,10 +1388,10 @@ test_optional_parameter_types(void)
 	/* Explicit null is the same as absent for optional fields; callers that
 	 * build parameters from JSON with all keys present must not get a type
 	 * error only because a value was null. */
-	response = call(&fixture, "io.sessd.LoginConfirmed",
-	                json_pack("{s:s,s:s,s:n,s:n}", "event_id", "opt-3", "user", "alice", "pid",
-	                          "timestamp_us"),
-	                0);
+	response = call(
+		&fixture, "io.sessd.LoginConfirmed",
+		json_pack("{s:s,s:s,s:n}", "event_id", "opt-3", "user", "alice", "timestamp_us"),
+		0);
 	ASSERT_TRUE(response_error(response) == NULL);
 	json_decref(response);
 
@@ -1364,9 +1410,8 @@ test_optional_parameter_types(void)
 	ASSERT_TRUE(strcmp(response_error(response), "io.sessd.Error.InvalidArgument") == 0);
 	json_decref(response);
 
-	response =
-		call(&fixture, "io.sessd.LoginFailed",
-		     json_pack("{s:s,s:s,s:i}", "event_id", "opt-4", "user", "alice", "pid", 1), 0);
+	response = call(&fixture, "io.sessd.LoginFailed",
+	                json_pack("{s:s,s:s}", "event_id", "opt-4", "user", "alice"), 0);
 	ASSERT_TRUE(response_error(response) == NULL);
 	json_decref(response);
 
@@ -1466,31 +1511,37 @@ test_peer_pid_all_write_methods(void)
 	int64_t                 ticks = 0;
 
 	ASSERT_EQ_INT(fixture_init(&fixture), 0);
-	fixture.peer_pid = getpid();
 
-	/* LoginFailed honours use_peer_pid just like LoginConfirmed. */
+	/* LoginFailed honours use_peer_identity just like LoginConfirmed. */
 	response = call(&fixture, "io.sessd.LoginFailed",
-	                json_pack("{s:s,s:s,s:b,s:i}", "event_id", "peer-failed", "user", "alice",
-	                          "use_peer_pid", 1, "pid", 999),
+	                json_pack("{s:s,s:s,s:b}", "event_id", "peer-failed", "user", "alice",
+	                          "use_peer_identity", 1),
+	                0);
+	ASSERT_TRUE(strcmp(response_error(response), "io.sessd.Error.PeerIdentityUnavailable") ==
+	            0);
+	json_decref(response);
+
+	response = call(&fixture, "io.sessd.LoginFailed",
+	                json_pack("{s:s,s:s,s:b}", "event_id", "peer-failed-replay", "user",
+	                          "alice", "use_peer_identity", 0),
 	                0);
 	ASSERT_TRUE(response_error(response) == NULL);
 	json_decref(response);
 
-	/* use_peer_pid=false zeroes both fields even on replay. */
+	/* use_peer_identity=false stores pid 0 even on replay. */
 	response = call(&fixture, "io.sessd.LoginConfirmed",
-	                json_pack("{s:s,s:s,s:b,s:i,s:i}", "event_id", "peer-pending", "user",
-	                          "alice", "use_peer_pid", 0, "pid", 999, "pid_start_ticks", 999),
+	                json_pack("{s:s,s:s,s:b}", "event_id", "peer-pending", "user", "alice",
+	                          "use_peer_identity", 0),
 	                0);
 	ASSERT_TRUE(response_error(response) == NULL);
 	json_decref(response);
 	ASSERT_EQ_INT(find_active_pid(&fixture, "peer-pending", &pid, &ticks), 0);
 	ASSERT_EQ_INT((int)pid, 0);
-	ASSERT_TRUE(ticks == 0);
 
 	/* A non-boolean flag is rejected on every write method. */
 	response = call(&fixture, "io.sessd.Login",
 	                json_pack("{s:s,s:s,s:s}", "event_id", "peer-invalid-login", "user",
-	                          "alice", "use_peer_pid", "yes"),
+	                          "alice", "use_peer_identity", "yes"),
 	                0);
 	ASSERT_TRUE(strcmp(response_error(response), "io.sessd.Error.InvalidArgument") == 0);
 	json_decref(response);
@@ -1502,6 +1553,7 @@ test_peer_pid_all_write_methods(void)
 static const struct sessd_test_case cases[] = {
 	RUN_TEST(test_login_happy),
 	RUN_TEST(test_login_confirmed_happy),
+	RUN_TEST(test_peer_identity_unavailable),
 	RUN_TEST(test_peer_pid_resolution),
 	RUN_TEST(test_container_views_and_status),
 	RUN_TEST(test_login_duplicate_is_idempotent),

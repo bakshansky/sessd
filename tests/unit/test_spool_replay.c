@@ -18,9 +18,9 @@
 #include "sessd/common.h"
 #include "sessd/db.h"
 #include "sessd/session.h"
-#include "sessd/shadow.h"
 #include "sessd/spool.h"
 #include "sessd/spool_replay.h"
+#include "sessd/util_string.h"
 #include "sessd/util_time.h"
 #include "sessd/util_uuid.h"
 
@@ -137,36 +137,6 @@ write_event(struct sessd_spool *spool, const char *event_id, enum sessd_spool_ki
 		event.service[index] = "sshd"[index];
 	}
 	event.timestamp_us = timestamp_us;
-	return sessd_spool_write(spool, &event);
-}
-
-static int
-write_event_with_pid(struct sessd_spool *spool, const char *event_id, enum sessd_spool_kind kind,
-                     const char *session_id, const char *user, const char *tty,
-                     int64_t timestamp_us, pid_t pid, int64_t pid_start_ticks)
-{
-	struct sessd_spool_event event = { 0 };
-
-	event.version = SESSD_SPOOL_EVENT_VERSION;
-	event.kind = kind;
-	for (size_t index = 0; index <= strlen(event_id); ++index) {
-		event.event_id[index] = event_id[index];
-	}
-	for (size_t index = 0; index <= strlen(session_id); ++index) {
-		event.session_id[index] = session_id[index];
-	}
-	for (size_t index = 0; index <= strlen(user); ++index) {
-		event.user[index] = user[index];
-	}
-	for (size_t index = 0; index <= strlen(tty); ++index) {
-		event.tty[index] = tty[index];
-	}
-	for (size_t index = 0; index <= strlen("sshd"); ++index) {
-		event.service[index] = "sshd"[index];
-	}
-	event.timestamp_us = timestamp_us;
-	event.pid = pid;
-	event.pid_start_ticks = pid_start_ticks;
 	return sessd_spool_write(spool, &event);
 }
 
@@ -445,7 +415,7 @@ test_startup_replay(void)
 	              0);
 	ASSERT_EQ_INT((int)count_json(directory), 3);
 
-	ASSERT_EQ_INT(sessd_daemon_spool_replay(db, &manager, NULL, directory), 0);
+	ASSERT_EQ_INT(sessd_daemon_spool_replay(db, &manager, directory), 0);
 	ASSERT_EQ_INT((int)count_json(directory), 0);
 	ASSERT_EQ_INT(sessd_db_session_list_active(db, &active, &count), 0);
 	ASSERT_EQ_INT((int)count, 2);
@@ -456,7 +426,7 @@ test_startup_replay(void)
 	/* A second pass is idempotent and does not create duplicates: replay runs
 	 * again after every crash, so re-applying the same event must not double
 	 * count sessions. */
-	ASSERT_EQ_INT(sessd_daemon_spool_replay(db, &manager, NULL, directory), 0);
+	ASSERT_EQ_INT(sessd_daemon_spool_replay(db, &manager, directory), 0);
 	ASSERT_EQ_INT(sessd_db_session_list_active(db, &active, &count), 0);
 	ASSERT_EQ_INT((int)count, 2);
 	sessd_db_sessions_free(active);
@@ -475,6 +445,43 @@ test_startup_replay(void)
  * Startup replay dispatches SESSD_SPOOL_LOGIN_FAILED through
  * sessd_session_login_failed().
  */
+static int
+test_strict_legacy_keys_rejected(void)
+{
+	static const char *const legacy[] = { "\"pid\":4242", "\"pid_start_ticks\":7",
+	                                      "\"use_peer_pid\":true", "\"boot_id\":\"boot-a\"" };
+	struct sessd_spool       spool;
+	struct sessd_spool_replay_stats stats;
+	char                            template[] = "/tmp/sessd-spool-legacy-XXXXXX";
+	char                           *directory = mkdtemp(template);
+	char                            event_id[SESSD_UUID_STR_LEN];
+	char                            json[512];
+	char                            name[64];
+	char                            path[SESSD_MAX_PATH_LEN];
+
+	ASSERT_TRUE(directory != NULL);
+	ASSERT_EQ_INT(sessd_spool_init(&spool, directory), 0);
+	for (size_t index = 0; index < SESSD_ARRAY_SIZE(legacy); ++index) {
+		ASSERT_EQ_INT(sessd_uuid_v7(event_id), 0);
+		(void)snprintf(json, sizeof(json),
+		               "{\"version\":1,\"kind\":\"login_confirmed\",\"event_id\":\"%s\","
+		               "\"user\":\"alice\",\"timestamp_us\":0,%s}",
+		               event_id, legacy[index]);
+		ASSERT_EQ_INT(sessd_spool_parse_event(json, &(struct sessd_spool_event){ 0 }),
+		              -EINVAL);
+		(void)snprintf(name, sizeof(name), "%s.json", event_id);
+		ASSERT_EQ_INT(write_text_file(directory, name, json), 0);
+		ASSERT_EQ_INT(join_path(directory, name, path, sizeof(path)), 0);
+	}
+	ASSERT_EQ_INT(sessd_spool_replay(&spool, success_dispatch, NULL, &stats), 0);
+	ASSERT_EQ_INT((int)stats.processed, (int)SESSD_ARRAY_SIZE(legacy));
+	ASSERT_EQ_INT((int)stats.removed, 0);
+	ASSERT_EQ_INT((int)count_json(directory), 0);
+
+	remove_directory(directory);
+	return 0;
+}
+
 static int
 test_startup_replay_login_failed_keeps_session(void)
 {
@@ -509,7 +516,7 @@ test_startup_replay_login_failed_keeps_session(void)
 	              0);
 	ASSERT_EQ_INT((int)count_json(directory), 1);
 
-	ASSERT_EQ_INT(sessd_daemon_spool_replay(db, &manager, NULL, directory), 0);
+	ASSERT_EQ_INT(sessd_daemon_spool_replay(db, &manager, directory), 0);
 	ASSERT_EQ_INT(sessd_db_session_list_active(db, &active, &count), 0);
 	ASSERT_EQ_INT((int)count, 1);
 	sessd_db_sessions_free(active);
@@ -518,49 +525,6 @@ test_startup_replay_login_failed_keeps_session(void)
 	ASSERT_TRUE(strcmp(failed[0].user, "alice") == 0);
 	sessd_db_faileds_free(failed);
 	ASSERT_EQ_INT((int)count_json(directory), 0);
-
-	remove_directory(directory);
-	ASSERT_EQ_INT(sessd_db_close(db), 0);
-	return 0;
-}
-
-/**
- * test_startup_replay_login_pid_zero() - characterize C2.
- *
- * A replay has no live peer process, so the stored PID must be zero. Keeping
- * the old PID lets a later netlink exit close an unrelated process's session.
- *
- * Daemon replay clears request.pid/request.pid_start_ticks.
- */
-static int
-test_startup_replay_login_pid_zero(void)
-{
-	struct sessd_db             *db = NULL;
-	struct sessd_session_manager manager;
-	struct sessd_session_t      *active = NULL;
-	size_t                       count = 0;
-	struct sessd_spool           spool;
-	char                         template[] = "/tmp/sessd-spool-pid-zero-XXXXXX";
-	char                        *directory = mkdtemp(template);
-	char                         event_id[SESSD_UUID_STR_LEN];
-	int64_t                      now_us = 0;
-
-	ASSERT_TRUE(directory != NULL);
-	ASSERT_EQ_INT(sessd_db_open(":memory:", &db), 0);
-	ASSERT_EQ_INT(sessd_session_init(&manager, db, SESSD_SESSION_DEFAULT_TIMEOUT_US), 0);
-	ASSERT_EQ_INT(sessd_time_now_us(&now_us), 0);
-	ASSERT_EQ_INT(sessd_spool_init(&spool, directory), 0);
-	ASSERT_EQ_INT(sessd_uuid_v7(event_id), 0);
-	ASSERT_EQ_INT(write_event_with_pid(&spool, event_id, SESSD_SPOOL_LOGIN_CONFIRMED, "",
-	                                   "alice", "pts/a", now_us, 4242, 123456),
-	              0);
-
-	ASSERT_EQ_INT(sessd_daemon_spool_replay(db, &manager, NULL, directory), 0);
-	ASSERT_EQ_INT(sessd_db_session_list_active(db, &active, &count), 0);
-	ASSERT_EQ_INT((int)count, 1);
-	ASSERT_EQ_INT((int)active[0].pid, 0);
-	ASSERT_EQ_INT((int)active[0].pid_start_ticks, 0);
-	sessd_db_sessions_free(active);
 
 	remove_directory(directory);
 	ASSERT_EQ_INT(sessd_db_close(db), 0);
@@ -652,77 +616,6 @@ test_spool_init_creates_shared_directory(void)
 }
 
 static int
-shadow_join(const char *directory, const char *name, char *out, size_t size)
-{
-	size_t directory_length = strlen(directory);
-	size_t name_length = strlen(name);
-	size_t index;
-
-	if (directory_length + 1U + name_length + 1U > size) {
-		return -ENAMETOOLONG;
-	}
-	for (index = 0; index < directory_length; ++index) {
-		out[index] = directory[index];
-	}
-	out[directory_length] = '/';
-	for (index = 0; index < name_length; ++index) {
-		out[directory_length + 1U + index] = name[index];
-	}
-	out[directory_length + 1U + name_length] = '\0';
-	return 0;
-}
-
-static int
-test_replay_does_not_duplicate_shadow(void)
-{
-	struct sessd_db             *db = NULL;
-	struct sessd_session_manager manager;
-	struct sessd_spool           spool;
-	struct sessd_shadow_config   shadow_config = { 0 };
-	struct sessd_shadow         *shadow = NULL;
-	struct stat                  info;
-	char                         template[] = "/tmp/sessd-spool-shadow-XXXXXX";
-	char                        *directory = mkdtemp(template);
-	char                         event_id[SESSD_UUID_STR_LEN];
-	char                         wtmp_path[SESSD_MAX_PATH_LEN];
-	int64_t                      now_us = 0;
-
-	ASSERT_TRUE(directory != NULL);
-	ASSERT_EQ_INT(shadow_join(directory, "wtmp", wtmp_path, sizeof(wtmp_path)), 0);
-	shadow_config.wtmp_enabled = true;
-	for (size_t index = 0; index <= strlen(wtmp_path); ++index) {
-		shadow_config.wtmp_path[index] = wtmp_path[index];
-	}
-	ASSERT_EQ_INT(sessd_db_open(":memory:", &db), 0);
-	ASSERT_EQ_INT(sessd_session_init(&manager, db, SESSD_SESSION_DEFAULT_TIMEOUT_US), 0);
-	ASSERT_EQ_INT(sessd_spool_init(&spool, directory), 0);
-	ASSERT_EQ_INT(sessd_shadow_init(&shadow_config, &shadow), 0);
-	ASSERT_TRUE(shadow != NULL);
-	ASSERT_EQ_INT(sessd_time_now_us(&now_us), 0);
-	ASSERT_EQ_INT(sessd_uuid_v7(event_id), 0);
-	ASSERT_EQ_INT(write_event(&spool, event_id, SESSD_SPOOL_LOGIN_CONFIRMED, "", "alice",
-	                          "pts/a", now_us),
-	              0);
-	ASSERT_EQ_INT(sessd_daemon_spool_replay(db, &manager, shadow, directory), 0);
-	ASSERT_EQ_INT(stat(wtmp_path, &info), 0);
-	ASSERT_TRUE(info.st_size == (off_t)SESSD_SHADOW_RECORD_SIZE);
-
-	/* The same event id replays idempotently and must not append a second
-	 * wtmp login. This is the daemon-crash-after-DB-commit path. */
-	ASSERT_EQ_INT(write_event(&spool, event_id, SESSD_SPOOL_LOGIN_CONFIRMED, "", "alice",
-	                          "pts/a", now_us),
-	              0);
-	ASSERT_EQ_INT(sessd_daemon_spool_replay(db, &manager, shadow, directory), 0);
-	ASSERT_EQ_INT(stat(wtmp_path, &info), 0);
-	ASSERT_TRUE(info.st_size == (off_t)SESSD_SHADOW_RECORD_SIZE);
-
-	sessd_shadow_destroy(shadow);
-	ASSERT_EQ_INT(sessd_db_close(db), 0);
-	remove_directory(directory);
-	return 0;
-}
-
-static int
 test_missing_directory(void)
 {
 	struct sessd_db             *db = NULL;
@@ -743,7 +636,7 @@ test_missing_directory(void)
 	remove_directory(directory);
 	ASSERT_TRUE(stat(directory, &(struct stat){ 0 }) != 0);
 
-	rc = sessd_daemon_spool_replay(db, &manager, NULL, directory);
+	rc = sessd_daemon_spool_replay(db, &manager, directory);
 
 	/* A missing spool directory is not an error. Depending on the platform
 	 * and environment sessd_spool_init() may create it and return 0, report
@@ -753,7 +646,7 @@ test_missing_directory(void)
 	 * to replay"; we must NOT see any other error. */
 	ASSERT_TRUE(rc == 0 || rc == -ENOENT || rc == -ENOTDIR || rc == -EACCES);
 
-	ASSERT_EQ_INT(sessd_daemon_spool_replay(NULL, NULL, NULL, NULL), -EINVAL);
+	ASSERT_EQ_INT(sessd_daemon_spool_replay(NULL, NULL, NULL), -EINVAL);
 	ASSERT_EQ_INT(sessd_db_close(db), 0);
 	return 0;
 }
@@ -769,7 +662,7 @@ test_empty_spool_directory(void)
 	ASSERT_TRUE(directory != NULL);
 	ASSERT_EQ_INT(sessd_db_open(":memory:", &db), 0);
 	ASSERT_EQ_INT(sessd_session_init(&manager, db, SESSD_SESSION_DEFAULT_TIMEOUT_US), 0);
-	ASSERT_EQ_INT(sessd_daemon_spool_replay(db, &manager, NULL, directory), 0);
+	ASSERT_EQ_INT(sessd_daemon_spool_replay(db, &manager, directory), 0);
 	ASSERT_EQ_INT((int)count_json(directory), 0);
 	ASSERT_EQ_INT(sessd_db_close(db), 0);
 	remove_directory(directory);
@@ -806,7 +699,7 @@ test_ten_logins_replay(void)
 		              0);
 	}
 	ASSERT_EQ_INT((int)count_json(directory), 10);
-	ASSERT_EQ_INT(sessd_daemon_spool_replay(db, &manager, NULL, directory), 0);
+	ASSERT_EQ_INT(sessd_daemon_spool_replay(db, &manager, directory), 0);
 	ASSERT_EQ_INT((int)count_json(directory), 0);
 	ASSERT_EQ_INT(sessd_db_session_list_active(db, &active, &count), 0);
 	ASSERT_EQ_INT((int)count, 10);
@@ -845,7 +738,7 @@ test_corrupt_between_valid(void)
 	                          now_us),
 	              0);
 
-	ASSERT_EQ_INT(sessd_daemon_spool_replay(db, &manager, NULL, directory), 0);
+	ASSERT_EQ_INT(sessd_daemon_spool_replay(db, &manager, directory), 0);
 	ASSERT_EQ_INT((int)count_json(directory), 0);
 	ASSERT_EQ_INT(sessd_db_session_list_active(db, &active, &count), 0);
 	ASSERT_EQ_INT((int)count, 2);
@@ -886,7 +779,7 @@ test_idempotent_event_id(void)
 	                          "pts/a", now_us),
 	              0);
 	ASSERT_EQ_INT((int)count_json(directory), 1);
-	ASSERT_EQ_INT(sessd_daemon_spool_replay(db, &manager, NULL, directory), 0);
+	ASSERT_EQ_INT(sessd_daemon_spool_replay(db, &manager, directory), 0);
 	ASSERT_EQ_INT((int)count_json(directory), 0);
 	ASSERT_EQ_INT(sessd_db_session_list_active(db, &active, &count), 0);
 	ASSERT_EQ_INT((int)count, 1);
@@ -1087,7 +980,7 @@ test_early_logout_kept_for_later_login(void)
 	              0);
 	ASSERT_EQ_INT((int)count_json(directory), 2);
 
-	ASSERT_EQ_INT(sessd_daemon_spool_replay(db, &manager, NULL, directory), 0);
+	ASSERT_EQ_INT(sessd_daemon_spool_replay(db, &manager, directory), 0);
 	ASSERT_EQ_INT((int)count_json(directory), 1);
 	ASSERT_EQ_INT(sessd_db_session_list_active(db, &active, &count), 0);
 	ASSERT_EQ_INT((int)count, 1);
@@ -1098,11 +991,59 @@ test_early_logout_kept_for_later_login(void)
 	return 0;
 }
 
+static int
+test_offline_logout_replay(void)
+{
+	struct sessd_db             *db = NULL;
+	struct sessd_session_manager manager;
+	struct sessd_login_request   seed = { 0 };
+	struct sessd_login_response  seeded;
+	struct sessd_event_lookup_t  lookup;
+	struct sessd_spool           spool;
+	struct sessd_spool_event     event = { 0 };
+	char                         template[] = "/tmp/sessd-spool-offline-logout-XXXXXX";
+	char                        *directory = mkdtemp(template);
+	char                         login_event_id[SESSD_UUID_STR_LEN];
+	int64_t                      now_us = 0;
+
+	ASSERT_TRUE(directory != NULL);
+	ASSERT_EQ_INT(sessd_db_open(":memory:", &db), 0);
+	ASSERT_EQ_INT(sessd_session_init(&manager, db, SESSD_SESSION_DEFAULT_TIMEOUT_US), 0);
+	ASSERT_EQ_INT(sessd_time_now_us(&now_us), 0);
+	seed.event_id = "01900000-0000-7000-8000-00000000000a";
+	seed.user = "alice";
+	seed.tty = "pts/a";
+	seed.service = "sshd";
+	ASSERT_EQ_INT(sessd_session_login_confirmed(&manager, &seed, &seeded), 0);
+
+	ASSERT_EQ_INT(sessd_spool_init(&spool, directory), 0);
+	ASSERT_EQ_INT(sessd_uuid_v7(login_event_id), 0);
+	event.version = SESSD_SPOOL_EVENT_VERSION;
+	event.kind = SESSD_SPOOL_LOGOUT;
+	(void)sessd_strlcpy(event.event_id, sizeof(event.event_id), login_event_id);
+	(void)sessd_strlcpy(event.user, sizeof(event.user), "alice");
+	(void)sessd_strlcpy(event.login_event_id, sizeof(event.login_event_id), seed.event_id);
+	event.timestamp_us = now_us + INT64_C(1000000);
+	ASSERT_EQ_INT(sessd_spool_write(&spool, &event), 0);
+	ASSERT_EQ_INT((int)count_json(directory), 1);
+
+	ASSERT_EQ_INT(sessd_daemon_spool_replay(db, &manager, directory), 0);
+	ASSERT_EQ_INT((int)count_json(directory), 0);
+	ASSERT_EQ_INT(sessd_db_event_find_by_session_id(db, seeded.session_id, &lookup), 0);
+	ASSERT_EQ_INT(lookup.status, SESSD_EVENT_CLOSED);
+	ASSERT_TRUE(strcmp(lookup.session_id, seeded.session_id) == 0);
+
+	remove_directory(directory);
+	ASSERT_EQ_INT(sessd_db_close(db), 0);
+	return 0;
+}
+
 static const struct sessd_test_case cases[] = {
+	RUN_TEST(test_offline_logout_replay),
+	RUN_TEST(test_strict_legacy_keys_rejected),
 	RUN_TEST(test_early_logout_kept_for_later_login),
 	RUN_TEST(test_startup_replay),
 	RUN_TEST(test_startup_replay_login_failed_keeps_session),
-	RUN_TEST(test_startup_replay_login_pid_zero),
 	RUN_TEST(test_spool_read_error_keeps_event),
 	RUN_TEST(test_spool_init_creates_shared_directory),
 	RUN_TEST(test_empty_spool_directory),
@@ -1112,7 +1053,6 @@ static const struct sessd_test_case cases[] = {
 	RUN_TEST(test_replay_file_cap),
 	RUN_TEST(test_atomic_event_write),
 	RUN_TEST(test_missing_directory),
-	RUN_TEST(test_replay_does_not_duplicate_shadow),
 	RUN_TEST(test_malformed_spool),
 	RUN_TEST(test_spool_read_errors),
 	RUN_TEST(test_permanent_and_state_failure),

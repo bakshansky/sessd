@@ -18,12 +18,12 @@ tarball directly, so no digest is pinned against a published release.
 ## Build
 
 The SlackBuild targets a stock Slackware 15.0 system: systemd, PAM and audit
-are disabled, shadow is enabled. Keep `-Dtests=false`:
+are disabled. Keep `-Dtests=false`:
 
 ```sh
 meson setup build --prefix=/usr --libdir=/usr/lib64 --mandir=/usr/man \
   --buildtype=release \
-  -Dsystemd=disabled -Dpam=disabled -Dshadow=enabled \
+  -Dsystemd=disabled -Dpam=disabled \
   -Daudit=disabled -Dtests=false
 meson compile -C build
 ```
@@ -53,8 +53,9 @@ so there is no other stage to conflict with them. `doinst.sh` creates the
 `sessd` account and group and sets the paths in
 [installed paths and modes](conventions.md#installed-paths-and-modes).
 
-See [service account](conventions.md#service-account) for the `utmp` group and the
-rule that the daemon refuses to run as root.
+See [service account](conventions.md#service-account) for the rule that the
+daemon refuses to run as root and needs Linux >= 6.5 (`SO_PEERPIDFD`) with no
+capabilities.
 
 ## Config
 
@@ -71,9 +72,9 @@ sudo /etc/rc.d/rc.sessd status
 ```
 
 To start at boot, add `/etc/rc.d/rc.sessd start` to `/etc/rc.d/rc.local`.
-`rc.sessd` starts the daemon as `sessd:sessd` through `setpriv` with
-`CAP_NET_ADMIN` and `CAP_SYS_PTRACE`; it assume `setpriv` is installed, which
-`util-linux` in `slack-required` provides.
+`rc.sessd` starts the daemon as `sessd:sessd` through `setpriv` with no Linux
+capabilities; it assumes `setpriv` is installed, which `util-linux` in
+`slack-required` provides.
 
 ## PAM (opt-in)
 

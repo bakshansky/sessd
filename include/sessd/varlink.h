@@ -32,25 +32,27 @@
 #define SESSD_VARLINK_MAX_CLOCK_SKEW_US (INT64_C(60) * SESSD_USEC_PER_SECOND)
 
 struct sessd_live_state;
-struct sessd_shadow;
+struct sessd_pid_monitor;
 /**
  * struct sessd_varlink_server - opaque listener and client-slot table.
  *
  * Created by sessd_varlink_server_init() and released with
  * sessd_varlink_server_destroy(). The server owns the listener and client
- * descriptors but borrows db, session, live_state, and shadow.
+ * descriptors but borrows db, session, live_state, and pid_monitor.
  */
 struct sessd_varlink_server;
 
 /**
  * struct sessd_varlink_io_ops - injectable syscall surface for tests.
  *
- * A NULL member selects the real libc syscall.
+ * A NULL member selects the real libc syscall; in particular a NULL
+ * peer_pidfd calls getsockopt(SOL_SOCKET, SO_PEERPIDFD, ...).
  */
 struct sessd_varlink_io_ops {
 	int (*accept)(int listener_fd);
 	ssize_t (*read)(int fd, void *buffer, size_t length);
 	ssize_t (*write)(int fd, const void *buffer, size_t length);
+	int (*peer_pidfd)(int fd);
 };
 
 /**
@@ -59,21 +61,23 @@ struct sessd_varlink_io_ops {
  * @param db open history database, borrowed for the server lifetime.
  * @param session session state machine, borrowed for the server lifetime.
  * @param live_state live-state view, borrowed for the server lifetime.
- * @param shadow borrowed shadow writer, or NULL when disabled.
+ * @param pid_monitor pidfd monitor used to bind confirmed sessions to a peer
+ *                    pidfd; borrowed for the server lifetime, may be NULL.
  * @param socket_path UNIX socket path; the parent directory must exist or be
  *                    a single level that can be created.
  * @param idle_timeout_ms client idle limit; production uses the constant.
  *
  * The server owns the listener and client slots, but not db, session,
- * live_state, or shadow. The socket is unlinked by destroy().
+ * live_state, or pid_monitor. The socket is unlinked by destroy().
  *
  * @return 0 on success, -EINVAL for invalid arguments, another negative
  *         errno on socket or allocation failure.
  */
 int sessd_varlink_server_init(struct sessd_varlink_server **out, struct sessd_db *db,
                               struct sessd_session_manager *session,
-                              struct sessd_live_state *live_state, struct sessd_shadow *shadow,
-                              const char *socket_path, int idle_timeout_ms);
+                              struct sessd_live_state      *live_state,
+                              struct sessd_pid_monitor *pid_monitor, const char *socket_path,
+                              int idle_timeout_ms);
 
 /**
  * sessd_varlink_server_init_with_ops() - init with injectable I/O for tests.
@@ -81,10 +85,12 @@ int sessd_varlink_server_init(struct sessd_varlink_server **out, struct sessd_db
  * @param db open history database, borrowed for the server lifetime.
  * @param session session state machine, borrowed for the server lifetime.
  * @param live_state live-state view, borrowed for the server lifetime.
- * @param shadow borrowed shadow writer, or NULL when disabled.
+ * @param pid_monitor pidfd monitor used to bind confirmed sessions; borrowed,
+ *                    may be NULL.
  * @param socket_path UNIX socket path.
  * @param idle_timeout_ms client idle limit.
- * @param ops optional accept/read/write overrides; NULL selects libc.
+ * @param ops optional accept/read/write/peer_pidfd overrides; NULL members
+ *            select libc.
  *
  * All other parameters and ownership rules match
  * sessd_varlink_server_init(). Tests use this to drive a client without a real
@@ -97,8 +103,9 @@ int sessd_varlink_server_init(struct sessd_varlink_server **out, struct sessd_db
 int sessd_varlink_server_init_with_ops(struct sessd_varlink_server **out, struct sessd_db *db,
                                        struct sessd_session_manager *session,
                                        struct sessd_live_state      *live_state,
-                                       struct sessd_shadow *shadow, const char *socket_path,
-                                       int idle_timeout_ms, const struct sessd_varlink_io_ops *ops);
+                                       struct sessd_pid_monitor     *pid_monitor,
+                                       const char *socket_path, int idle_timeout_ms,
+                                       const struct sessd_varlink_io_ops *ops);
 
 /**
  * sessd_varlink_server_drain() - stop accepting and finish in-flight clients.
@@ -113,17 +120,6 @@ int sessd_varlink_server_init_with_ops(struct sessd_varlink_server **out, struct
  *         errno on a poll failure.
  */
 int sessd_varlink_server_drain(struct sessd_varlink_server *server, int timeout_ms);
-
-/**
- * sessd_varlink_server_set_shadow() - replace the borrowed shadow writer.
- * @param server initialized server.
- * @param shadow new borrowed writer, or NULL when disabled.
- *
- * SIGHUP reload may swap the writer; the server must use the new pointer for
- * subsequent Login/Logout dispatch. Single-threaded.
- */
-void sessd_varlink_server_set_shadow(struct sessd_varlink_server *server,
-                                     struct sessd_shadow         *shadow);
 
 /**
  * sessd_varlink_server_destroy() - close clients, listener, and unlink socket.
@@ -151,6 +147,19 @@ size_t sessd_varlink_server_max_clients(void);
  * @return the descriptor, or -1 for an invalid/free slot.
  */
 int sessd_varlink_server_client_fd(const struct sessd_varlink_server *server, size_t index);
+
+/**
+ * sessd_varlink_server_client_pidfd() - peer pidfd for a stable client slot.
+ * @param server initialized server.
+ * @param index slot index below SESSD_MAX_CONNECTIONS.
+ *
+ * The descriptor is obtained with SO_PEERPIDFD immediately after accept(2)
+ * and is owned by the server; it becomes readable when the peer process exits.
+ *
+ * @return the peer pidfd, or -1 for an invalid/free slot or when the kernel
+ *         did not provide one.
+ */
+int sessd_varlink_server_client_pidfd(const struct sessd_varlink_server *server, size_t index);
 
 /**
  * sessd_varlink_server_accept_all() - accept until EAGAIN.

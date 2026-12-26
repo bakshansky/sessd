@@ -53,7 +53,6 @@ insert_event(struct fixture *fixture, const char *session_id, const char *user,
 		.source_ip = "10.0.0.1",
 		.container = NULL,
 		.pid = 0,
-		.pid_start_ticks = 0,
 		.boot_id = boot_id,
 		.logout_us = 0,
 	};

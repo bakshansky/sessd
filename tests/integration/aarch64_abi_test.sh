@@ -49,9 +49,8 @@ meson compile -C "$ARM_BUILD" >/tmp/aarch64-abi-arm-build.log 2>&1 ||
 # pahole 1.30 prints the requested type but then exits non-zero while trying to
 # fall back to BTF on these DWARF5 binaries. Keep stdout; treat the output, not
 # that unrelated exit status, as the check.
-for struct in sessd_utmp_record sessd_legacy_utmp; do
+for struct in sessd_legacy_utmp; do
 	case "$struct" in
-		sessd_utmp_record) binary_x86="$X86_BUILD/sessd"; binary_arm="$ARM_BUILD/sessd" ;;
 		sessd_legacy_utmp) binary_x86="$X86_BUILD/tools/sessd-migrate"; binary_arm="$ARM_BUILD/tools/sessd-migrate" ;;
 	esac
 	pahole -F dwarf -C "$struct" "$binary_x86" 2>/dev/null >"/tmp/$struct-x86.txt" || true

@@ -54,11 +54,9 @@ printf '%s\n' "$unit" | grep -q '^RuntimeMaxUSec=infinity$' || fail "RuntimeMaxS
 printf '%s\n' "$unit" | grep -q '^SystemCallFilter=' || fail "SystemCallFilter is unset"
 
 caps=$(awk '/^CapEff:/{print $2}' "/proc/$pid/status")
-python3 - "$caps" <<'PY' || fail "effective capabilities do not include CAP_NET_ADMIN and CAP_SYS_PTRACE"
+python3 - "$caps" <<'PY' || fail "effective capabilities are not empty"
 import sys
-value = int(sys.argv[1], 16)
-required = (1 << 12) | (1 << 19)
-if value & required != required:
+if int(sys.argv[1], 16) != 0:
 	raise SystemExit(1)
 PY
 

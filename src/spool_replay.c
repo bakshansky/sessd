@@ -10,70 +10,26 @@
 #include "sessd/spool_replay.h"
 
 #include <errno.h>
+#include <stdio.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <string.h>
-#include <syslog.h>
 
 #include "sessd/common.h"
 #include "sessd/db.h"
 #include "sessd/log.h"
 #include "sessd/session.h"
-#include "sessd/shadow.h"
 #include "sessd/spool.h"
 #include "sessd/util_time.h"
 
 /**
  * struct daemon_replay_ctx - daemon-side spool replay context.
  *
- * session and shadow are borrowed from main() and must outlive the replay
- * pass. shadow may be NULL when the legacy writer is disabled, so both
- * replay_shadow helpers must stay no-op-safe there.
+ * session is borrowed from main() and must outlive the replay pass.
  */
 struct daemon_replay_ctx {
 	struct sessd_session_manager *session;
-	struct sessd_shadow          *shadow;
 };
-
-/* The legacy writer is advisory: the DB is the authoritative audit store, and
- * a wtmp/btmp failure must not discard an already recorded database event. */
-static void
-replay_shadow(struct daemon_replay_ctx *replay, const struct sessd_spool_event *event, bool logout)
-{
-	struct sessd_shadow_entry entry = {
-		.user = event->user,
-		.tty = event->tty,
-		.host = event->host,
-		.pid = 0,
-		.timestamp_us = event->timestamp_us,
-	};
-	int rc;
-
-	rc = logout ? sessd_shadow_record_logout(replay->shadow, &entry)
-	            : sessd_shadow_record_login(replay->shadow, &entry);
-	if (rc != 0) {
-		sessd_log_warn("spool replay: legacy %s for %s failed: %s\n",
-		               logout ? "logout" : "login", event->event_id, strerror(-rc));
-	}
-}
-
-static void
-replay_shadow_failed(struct daemon_replay_ctx *replay, const struct sessd_spool_event *event)
-{
-	struct sessd_shadow_entry entry = {
-		.user = event->user,
-		.tty = event->tty,
-		.host = event->host,
-		.pid = 0,
-		.timestamp_us = event->timestamp_us,
-	};
-	int rc = sessd_shadow_record_failed(replay->shadow, &entry);
-
-	if (rc != 0) {
-		sessd_log_warn("spool replay: legacy failed-login for %s failed: %s\n",
-		               event->event_id, strerror(-rc));
-	}
-}
 
 static enum sessd_spool_result
 daemon_dispatch(void *ctx, const struct sessd_spool_event *event)
@@ -95,16 +51,11 @@ daemon_dispatch(void *ctx, const struct sessd_spool_event *event)
 		request.container = event->container;
 		/* A replay has no live peer. Storing the recorded PID would let a
 		 * later netlink exit for an unrelated process with a reused PID
-		 * close this session. Both the DB and the legacy wtmp use pid=0. */
-		request.pid = 0;
-		request.pid_start_ticks = 0;
-		request.boot_id = event->boot_id;
+		 * close this session. */
+		request.peer_pidfd = -1;
 		rc = sessd_session_login_confirmed_at(replay->session, &request,
 		                                      event->timestamp_us, &response);
 		if (rc == 0) {
-			if (!response.existing) {
-				replay_shadow(replay, event, false);
-			}
 			return SESSD_SPOOL_SUCCESS;
 		}
 		/* The parser already bounds future timestamps. A wall-clock step
@@ -131,15 +82,10 @@ daemon_dispatch(void *ctx, const struct sessd_spool_event *event)
 		request.service = event->service;
 		request.source_ip = event->source_ip;
 		request.container = event->container;
-		request.pid = 0;
-		request.pid_start_ticks = 0;
-		request.boot_id = event->boot_id;
+		request.peer_pidfd = -1;
 		rc = sessd_session_login_failed(replay->session, &request, event->timestamp_us,
 		                                &response);
 		if (rc == 0) {
-			if (!response.existing) {
-				replay_shadow_failed(replay, event);
-			}
 			return SESSD_SPOOL_SUCCESS;
 		}
 		/* session.c:385 rejects timestamps > now + 60s with -EINVAL. That is
@@ -154,15 +100,27 @@ daemon_dispatch(void *ctx, const struct sessd_spool_event *event)
 		return SESSD_SPOOL_TRANSIENT_OTHER;
 	}
 
-	/* A logout without a session id cannot be matched safely. Matching by
-	 * user/tty instead would close an unrelated concurrent login, so it is
-	 * intentionally not part of the replay contract. */
+	/* An offline logout may carry the login event_id instead of the DB
+	 * session_id; resolve it by event_id rather than matching user/tty, which
+	 * could close an unrelated concurrent login. */
 	if (event->session_id[0] == '\0') {
+		struct sessd_event_lookup_t lookup;
+
+		if (event->login_event_id[0] != '\0' &&
+		    (sessd_db_event_find_by_event_id(replay->session->db, event->login_event_id,
+		                                     &lookup) == 0 ||
+		     sessd_db_event_find_by_session_id(replay->session->db, event->login_event_id,
+		                                       &lookup) == 0) &&
+		    lookup.session_id[0] != '\0') {
+			return sessd_session_logout(replay->session, lookup.session_id,
+			                            event->timestamp_us) == 0
+				       ? SESSD_SPOOL_SUCCESS
+				       : SESSD_SPOOL_TRANSIENT_OTHER;
+		}
 		return SESSD_SPOOL_PERMANENT;
 	}
 	rc = sessd_session_logout(replay->session, event->session_id, event->timestamp_us);
 	if (rc == 0) {
-		replay_shadow(replay, event, true);
 		return SESSD_SPOOL_SUCCESS;
 	}
 	/* A logout whose session_id is a login event_id (the PAM convention for
@@ -177,7 +135,6 @@ daemon_dispatch(void *ctx, const struct sessd_spool_event *event)
 		    lookup.session_id[0] != '\0') {
 			rc = sessd_session_logout(replay->session, lookup.session_id, 0);
 			if (rc == 0) {
-				replay_shadow(replay, event, true);
 				return SESSD_SPOOL_SUCCESS;
 			}
 			return SESSD_SPOOL_TRANSIENT_OTHER;
@@ -194,11 +151,11 @@ daemon_dispatch(void *ctx, const struct sessd_spool_event *event)
 
 int
 sessd_daemon_spool_replay(struct sessd_db *db, struct sessd_session_manager *session,
-                          struct sessd_shadow *shadow, const char *spool_dir)
+                          const char *spool_dir)
 {
 	struct sessd_spool              spool;
 	struct sessd_spool_replay_stats stats = { 0 };
-	struct daemon_replay_ctx        replay = { .session = session, .shadow = shadow };
+	struct daemon_replay_ctx        replay = { .session = session };
 	int64_t                         now_us = 0;
 	int                             rc;
 

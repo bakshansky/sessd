@@ -5,7 +5,9 @@
 
 Upgrade the packages and restart the daemon. The SQLite schema is checked on
 open; a new database is initialized at version 1, and a newer version is
-rejected. State in `/var/lib/sessd` is preserved by the packages.
+rejected. State in `/var/lib/sessd` is preserved by the packages. Version 0.1.0
+uses the zero-capability `SO_PEERPIDFD` architecture and no longer writes
+wtmp/btmp/lastlog; existing SQLite history and the PAM spool need no conversion.
 
 ## Before upgrading
 
@@ -89,11 +91,25 @@ who2
 last2 -n 5
 ```
 
+The daemon requires Linux >= 6.5 for `SO_PEERPIDFD` and runs as `sessd:sessd`
+with zero Linux capabilities (`CapInh=CapPrm=CapEff=CapBnd=CapAmb=0`,
+`NoNewPrivs=1`). The service manager or init script clears the bounding set and
+sets no-new-privs; no `AmbientCapabilities`, `capsh --addamb`, or
+`setpriv --inh-caps`/`--ambient-caps` are needed. If an older service unit or
+script still grants capabilities, update it before starting the new daemon,
+which fails closed on any capability bit.
+
+SQLite is the sole authoritative runtime store. sessd does not write
+wtmp/btmp/lastlog; PAM and native tools already write wtmp. Historical files
+remain readable offline with `last2 -f`/`lastb2 -f` and importable with
+`sessd-migrate`; there is no `--from-sessd-v1` conversion step.
+
 The packages treat `/etc/sessd/sessd.conf` as a configuration file: Debian
 marks it conffile, RPM uses `%config(noreplace)`, Void lists it in `conf_files`,
 Arch uses `backup=()`, and Gentoo protects it. Alpine has no `backup=` entry,
 so a new default replaces the local file. Compare the packaged default with
-the local file after upgrade.
+the local file after upgrade; remove any obsolete `[shadow]` section and its
+four keys, which are ignored with a warning.
 
 ## Schema and state
 

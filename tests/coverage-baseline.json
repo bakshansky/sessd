@@ -169,14 +169,6 @@
       "lines_covered": 500,
       "lines_valid": 528
     },
-    "src/shadow.c": {
-      "branch_percent": 69.11,
-      "branches_covered": 170,
-      "branches_valid": 246,
-      "line_percent": 87.65,
-      "lines_covered": 298,
-      "lines_valid": 340
-    },
     "src/spool_replay.c": {
       "branch_percent": 62.5,
       "branches_covered": 50,
@@ -256,14 +248,6 @@
       "line_percent": 0.0,
       "lines_covered": 0,
       "lines_valid": 149
-    },
-    "tests/integration/test_pid_monitor_netlink.c": {
-      "branch_percent": 10.71,
-      "branches_covered": 6,
-      "branches_valid": 56,
-      "line_percent": 36.36,
-      "lines_covered": 48,
-      "lines_valid": 132
     },
     "tests/unit/harness.h": {
       "branch_percent": 70.0,
@@ -488,14 +472,6 @@
       "line_percent": 99.29,
       "lines_covered": 558,
       "lines_valid": 562
-    },
-    "tests/unit/test_shadow.c": {
-      "branch_percent": 51.23,
-      "branches_covered": 250,
-      "branches_valid": 488,
-      "line_percent": 98.08,
-      "lines_covered": 512,
-      "lines_valid": 522
     },
     "tests/unit/test_signal_races.c": {
       "branch_percent": 41.3,

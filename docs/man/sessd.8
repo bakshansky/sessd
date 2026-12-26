@@ -17,8 +17,14 @@ PAM services call
 during session open and close. The daemon also supports a standalone live-state
 view through PID monitoring, or reads live sessions from
 .BR systemd-logind
-when it is available. An optional compatibility writer appends legacy 384-byte
-records to wtmp/btmp.
+when it is available. SQLite is the sole authoritative runtime store: the
+daemon runs with zero Linux capabilities and does not write wtmp, btmp, or
+lastlog. PAM and native tools continue to write wtmp on their own; legacy
+files are consumed offline by
+.BR sessd-migrate (8),
+.BR last2 (1),
+and
+.BR lastb2 (1).
 .PP
 Without
 .B \-\-config
@@ -63,6 +69,9 @@ service account. The daemon refuses to run as root.
 Varlink UNIX socket. The daemon creates the directory and the socket (mode
 0666); authorization is enforced per method with
 .BR SO_PEERCRED .
+The kernel also provides the peer pidfd through
+.B SO_PEERPIDFD
+at accept time.
 .TP
 .I /var/lib/sessd/spool
 Fallback spool written by
@@ -72,16 +81,6 @@ while the daemon is unavailable. The packaged directory is mode 2770
 and entries are mode 0640 so root PAM writers and the unprivileged daemon
 share it through group
 .BR sessd .
-.TP
-.I /var/log/wtmp
-Optional compatibility wtmp file. It is written only when
-.B shadow.wtmp
-is enabled.
-.TP
-.I /var/log/btmp
-Optional compatibility btmp file. It is written only when
-.B shadow.btmp
-is enabled and the PAM authfail handler records a failed login.
 .SH SIGNALS
 .TP
 .B SIGTERM, SIGINT
@@ -118,14 +117,13 @@ The daemon must not run as UID 0. Start it through
 .BR sessd.service ,
 which uses the dedicated
 .B sessd
-account and grants only
-.B CAP_NET_ADMIN
-and
-.BR CAP_SYS_PTRACE .
-The binary verifies both the effective UID and the effective capability set at
-startup and exits with a FATAL diagnostic otherwise. Write methods remain
-root-only at the protocol layer; read methods are available to any local user
-over the world-connectable socket, matching classic
+account with an empty capability bounding set. All five capability sets
+(CapInh, CapPrm, CapEff, CapBnd, CapAmb) are zero and NoNewPrivs is set.
+Linux >= 6.5 is required for
+.BR SO_PEERPIDFD .
+The binary verifies the effective UID and fails closed if capabilities are
+present. Write methods remain root-only at the protocol layer; read methods are
+available to any local user over the world-connectable socket, matching classic
 .BR who (1)
 and
 .BR last (1).
@@ -137,14 +135,29 @@ key in
 .BR sessd.conf (5)
 for the accepted values and behavior.
 .PP
-The SQLite history is authoritative. The optional wtmp/btmp compatibility files
-are an output copy, never a second source of truth.
+The SQLite history is authoritative. The daemon never writes wtmp, btmp, or
+lastlog; use
+.BR who2 (1)
+and
+.BR lastlog2 (1)
+for the live and last-login views. External historical wtmp/btmp/lastlog files
+can be inspected with
+.BR "last2 \-f" ,
+.BR "lastb2 \-f" ,
+or imported with
+.BR sessd-migrate (8).
+There is no
+.B \-\-from\-sessd\-v1
+option: a previous sessd database is already in the current schema.
 .PP
 PAM sessions in a private PID namespace are supported. The module records the
 container ID from cgroup data or the runtime bind mounts, and the daemon takes
 the host PID from
 .B SO_PEERCRED
-on the live Varlink connection. A login replayed from the spool after a daemon
+and the peer pidfd from
+.B SO_PEERPIDFD
+on the live Varlink connection. Polling that pidfd for readability closes the
+session when the process exits. A login replayed from the spool after a daemon
 outage has no original peer process, so it stores
 .B pid
 0 and is not closed by the PID monitor; it remains until a PAM logout or
@@ -185,29 +198,30 @@ and
 .B crond
 do not call PAM, so real Alpine PAM logins are not supported. BusyBox
 .B last
-uses a 400-byte record and cannot read the 384-byte compatibility wtmp; use
-.BR last2 (1).
+uses a 400-byte layout and cannot read external historical 384-byte wtmp
+files; use
+.BR last2 (1)
+with
+.BR \-f .
 .TP
-.B Classic who and lastlog
-The optional shadow writer updates wtmp/btmp, not utmp or lastlog. Classic
-.B who
+.B Classic who, last, and lastlog
+sessd does not write utmp, wtmp, btmp, or lastlog. Classic
+.BR who (1),
+.BR last (1),
 and
-.B lastlog
-are not updated; use
-.BR who2 (1)
+.BR lastlog (1)
+see only what PAM and native tools write, not sessions recorded solely in the
+sessd SQLite database. Use
+.BR who2 (1),
+.BR last2 (1),
 and
-.BR lastlog2 (1).
-.TP
-.B Shadow timestamps
-The legacy wtmp/btmp timestamp field is unsigned 32-bit, so it covers the range
-through 2106 and the value 0x80000000 is a positive 2038 timestamp. Records
-beyond the unsigned 32-bit range are skipped with a warning; the SQLite history
-is unaffected.
+.BR lastlog2 (1)
+for the authoritative views.
 .TP
 .B Replayed container logins
-A live container login is closed by its host PID. If the daemon was down and
-the login was replayed from the spool, the original host PID is lost. The
-session stores
+A live container login is closed by polling its host pidfd. If the daemon was
+down and the login was replayed from the spool, the original host pidfd is
+lost. The session stores
 .B pid
 0 and is not closed by the PID monitor; it remains open until a PAM logout or
 retention. This avoids closing an unrelated process after PID reuse. See
@@ -220,20 +234,15 @@ inside a container with
 .B \-\-pid=host
 so
 .B SO_PEERCRED
-and netlink use the host PID namespace. Use
-.B \-\-network=host
 and
-.B \-\-cap-add=NET_ADMIN
-for the kernel process connector; without them the daemon logs a netlink
-warning and uses the 30-second
-.I /proc
-poll. The Varlink socket is a bind mount, so the API itself does not require
-host networking. A daemon in a private PID namespace logs a warning at startup
-and cannot close host sessions.
+.B SO_PEERPIDFD
+use the host PID namespace. A daemon in a private PID namespace logs a warning
+at startup and cannot close host sessions. The Varlink socket is a bind mount,
+so the API itself does not require host networking.
 .TP
 .B Reload
-SIGHUP reloads log level, prune retention, and shadow enable flags/paths.
-Database path, socket path, and live-state mode require a restart.
+SIGHUP reloads log level and prune retention only. Database path, socket path,
+and live-state mode require a restart.
 .PP
 The full list, including installation and Alpine details, is in
 .I INSTALL.md

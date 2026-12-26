@@ -50,9 +50,10 @@ struct sessd_session_manager {
  * struct sessd_login_request - login fields supplied by a client.
  *
  * All strings are borrowed for the call. event_id and user are required and
- * must be non-empty; tty, host, service, source_ip, container, and boot_id are
- * optional and may be NULL. pid/pid_start_ticks identify the session leader
- * (0 when unknown).
+ * must be non-empty; tty, host, service, source_ip, and container are optional
+ * and may be NULL. peer_pidfd is the kernel peer pidfd bound to a live login,
+ * or -1 when no peer identity is available. pid_log is an informational host
+ * PID for the audit row and is never used for identity or session closure.
  */
 struct sessd_login_request {
 	const char *event_id;
@@ -62,9 +63,9 @@ struct sessd_login_request {
 	const char *service;
 	const char *source_ip;
 	const char *container;
-	pid_t       pid;
-	int64_t     pid_start_ticks;
-	const char *boot_id;
+	int         peer_pidfd;
+	pid_t       pid_log;
+	const char *boot_id_log;
 };
 
 /**

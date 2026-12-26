@@ -34,7 +34,7 @@ file contents and the distro build notes.
 (`qemu-aarch64-static` in the cross file, with binfmt registration for the
 child processes the Python/C tests exec). It enumerates the suite with
 `meson test -C build-aarch64 --list --suite unit` and excludes `pid-monitor`,
-which qemu-user cannot attach to the netlink process connector. The passing
+which qemu-user cannot drive for the pidfd monitor. The passing
 count must equal the enumerated count. PAM modules for arm64 are installed so
 the `pam-stack` test loads real `pam_permit.so`/`pam_deny.so`.
 
@@ -51,10 +51,10 @@ the `pam-stack` test loads real `pam_permit.so`/`pam_deny.so`.
 7. runs the full Meson suite as root; enumerate it with
    `meson test -C build --list`.
 
-The netlink test runs explicitly first and fails on `# SKIP` -- a TAP SKIP would
-otherwise be counted as a pass by Meson. The local qemu-system script exercises
-the process connector, `SO_PEERCRED`, PAM, the integration scripts, and the
-1M-UUID unit test.
+The pidfd monitor test runs explicitly first and fails on `# SKIP` -- a TAP
+SKIP would otherwise be counted as a pass by Meson. The local qemu-system
+script exercises pidfd monitoring, `SO_PEERCRED`, PAM, the integration scripts,
+and the 1M-UUID unit test.
 
 The guest uses TCG, so the build and suite are slower than native x86_64. The
 script downloads the base image when it is not cached locally.
@@ -65,13 +65,11 @@ script downloads the base image when it is not cached locally.
 DWARF and compares the legacy structures:
 
 ```sh
-pahole -F dwarf -C sessd_utmp_record build-abi-x86/sessd
-pahole -F dwarf -C sessd_utmp_record build-abi-aarch64/sessd
 pahole -F dwarf -C sessd_legacy_utmp build-abi-x86/tools/sessd-migrate
 pahole -F dwarf -C sessd_legacy_utmp build-abi-aarch64/tools/sessd-migrate
 ```
 
-Both structures are 384 bytes with identical field offsets on the two
+The legacy structure is 384 bytes with identical field offsets on the two
 architectures (little-endian aarch64 per `contrib/cross/aarch64.ini`). The
 compatibility file format is explicit; it does not depend on the host
 `struct utmp`. The script tolerates pahole's unrelated non-zero exit after it

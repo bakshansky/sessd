@@ -308,11 +308,9 @@ event_to_json(const struct sessd_spool_event *event)
 	    json_object_set_new(object, "service", json_string(event->service)) != 0 ||
 	    json_object_set_new(object, "source_ip", json_string(event->source_ip)) != 0 ||
 	    json_object_set_new(object, "container", json_string(event->container)) != 0 ||
-	    json_object_set_new(object, "pid", json_integer((json_int_t)event->pid)) != 0 ||
-	    json_object_set_new(object, "pid_start_ticks",
-	                        json_integer((json_int_t)event->pid_start_ticks)) != 0 ||
-	    json_object_set_new(object, "use_peer_pid", json_boolean(event->use_peer_pid)) != 0 ||
-	    json_object_set_new(object, "boot_id", json_string(event->boot_id)) != 0 ||
+	    (event->login_event_id[0] != '\0' &&
+	     json_object_set_new(object, "login_event_id", json_string(event->login_event_id)) !=
+	             0) ||
 	    json_object_set_new(object, "timestamp_us",
 	                        json_integer((json_int_t)event->timestamp_us)) != 0) {
 		json_decref(object);
@@ -676,6 +674,18 @@ sessd_spool_parse_event(const char *buffer, struct sessd_spool_event *event)
 		json_decref(object);
 		return -EINVAL;
 	}
+	/* Legacy v1 keys carried process identity that is no longer trusted or
+	 * persisted. Strictly reject any of them so an old or forged spool file is
+	 * dropped as corrupt rather than silently ignored or acted upon. */
+	static const char *const legacy_keys[] = { "pid", "pid_start_ticks", "use_peer_pid",
+	                                           "boot_id" };
+
+	for (size_t index = 0; index < SESSD_ARRAY_SIZE(legacy_keys); ++index) {
+		if (json_object_get(object, legacy_keys[index]) != NULL) {
+			json_decref(object);
+			return -EINVAL;
+		}
+	}
 	kind = json_object_get(object, "kind");
 	if (!json_is_string(kind)) {
 		json_decref(object);
@@ -705,52 +715,32 @@ sessd_spool_parse_event(const char *buffer, struct sessd_spool_event *event)
 	                      false) != 0 ||
 	    json_string_field(object, "container", event->container, sizeof(event->container),
 	                      false) != 0 ||
-	    json_string_field(object, "boot_id", event->boot_id, sizeof(event->boot_id), false) !=
-	            0) {
+	    json_string_field(object, "login_event_id", event->login_event_id,
+	                      sizeof(event->login_event_id), false) != 0) {
 		json_decref(object);
 		return -EINVAL;
 	}
 	{
-		int64_t pid = 0;
+		int64_t now_us = 0;
 
 		if (!spool_event_id_valid(event->event_id)) {
 			json_decref(object);
 			return -EINVAL;
 		}
-		rc = json_int64_field(object, "pid", &pid, false);
-		if (rc == 0 && (pid < 0 || pid > INT_MAX)) {
+		if (event->login_event_id[0] != '\0' &&
+		    !spool_event_id_valid(event->login_event_id)) {
+			json_decref(object);
+			return -EINVAL;
+		}
+		rc = json_int64_field(object, "timestamp_us", &event->timestamp_us, false);
+		if (rc == 0 && event->timestamp_us < 0) {
 			rc = -EINVAL;
 		}
-		if (rc == 0) {
-			event->pid = (pid_t)pid;
-			rc = json_int64_field(object, "pid_start_ticks", &event->pid_start_ticks,
-			                      false);
-			if (rc == 0 && event->pid_start_ticks < 0) {
-				rc = -EINVAL;
-			}
-		}
-		if (rc == 0) {
-			int64_t now_us = 0;
-
-			rc = json_int64_field(object, "timestamp_us", &event->timestamp_us, false);
-			if (rc == 0 && event->timestamp_us < 0) {
-				rc = -EINVAL;
-			}
-			if (rc == 0 && sessd_time_now_us(&now_us) == 0 &&
-			    event->timestamp_us > now_us + SESSD_SPOOL_MAX_FUTURE_SKEW_US) {
-				/* A wall-clock step is not corruption: keep the event for
-				 * later replay instead of deleting it as malformed. */
-				rc = -EAGAIN;
-			}
-		}
-	}
-	if (rc == 0) {
-		json_t *use_peer_pid = json_object_get(object, "use_peer_pid");
-
-		if (use_peer_pid != NULL && !json_is_boolean(use_peer_pid)) {
-			rc = -EINVAL;
-		} else {
-			event->use_peer_pid = json_is_true(use_peer_pid);
+		if (rc == 0 && sessd_time_now_us(&now_us) == 0 &&
+		    event->timestamp_us > now_us + SESSD_SPOOL_MAX_FUTURE_SKEW_US) {
+			/* A wall-clock step is not corruption: keep the event for
+			 * later replay instead of deleting it as malformed. */
+			rc = -EAGAIN;
 		}
 	}
 	json_decref(object);

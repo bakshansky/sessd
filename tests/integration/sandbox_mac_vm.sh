@@ -64,7 +64,7 @@ else
 fi
 
 SESSD_SANDBOX_TEST=1 "$SOURCE/tests/integration/systemd_sandbox_vm.sh" ||
-	fail "sandbox, load, or shadow-writer test failed"
+	fail "sandbox or load test failed"
 SESSD_MAC_TEST=1 "$SOURCE/tests/integration/mac_test_vm.sh" "$HARNESS" ||
 	fail "AppArmor/SELinux test failed"
 

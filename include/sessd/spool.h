@@ -62,12 +62,11 @@ enum sessd_spool_result {
  * version must equal SESSD_SPOOL_EVENT_VERSION; kind selects the operation.
  * event_id is the UUIDv7 idempotency key and the file name; session_id is set
  * for LOGOUT when known, empty otherwise. user/tty/host/service/source_ip/
- * container come from the PAM identity and may be empty. pid and
- * pid_start_ticks identify the session leader (0 when unknown). use_peer_pid
- * records that a live login/failure relied on SO_PEERCRED; replay always sends
- * false because the original peer process is gone. boot_id is the boot at login
- * time. timestamp_us is the original login time in microseconds, preserved so
- * replay does not rewrite history.
+ * container come from the PAM identity and may be empty. login_event_id carries
+ * the login event's UUID for an offline LOGOUT whose session_id is unknown, so
+ * replay can resolve the session by its original login event_id. timestamp_us
+ * is the original login time in microseconds, preserved so replay does not
+ * rewrite history.
  */
 struct sessd_spool_event {
 	int                   version;
@@ -80,10 +79,7 @@ struct sessd_spool_event {
 	char                  service[SESSD_MAX_SERVICE_LEN];
 	char                  source_ip[SESSD_MAX_SOURCE_IP_LEN];
 	char                  container[SESSD_MAX_CONTAINER_LEN];
-	pid_t                 pid;
-	int64_t               pid_start_ticks;
-	bool                  use_peer_pid;
-	char                  boot_id[SESSD_MAX_BOOT_ID_LEN];
+	char                  login_event_id[SESSD_UUID_STR_LEN];
 	int64_t               timestamp_us;
 };
 

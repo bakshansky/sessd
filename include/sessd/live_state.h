@@ -155,7 +155,7 @@ int sessd_live_state_init(enum sessd_live_state_mode mode, struct sessd_db *db,
  * sessd_live_state_destroy() - close the bus and free the adapter state.
  * @param live object from sessd_live_state_init(); NULL is a no-op.
  *
- * Does not free the borrowed db, session, or shadow pointers.
+ * Does not free the borrowed db or session pointers.
  */
 void sessd_live_state_destroy(struct sessd_live_state *live);
 

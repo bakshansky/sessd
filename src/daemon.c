@@ -22,7 +22,6 @@
 #include "sessd/log.h"
 #include "sessd/maintenance.h"
 #include "sessd/pid_monitor.h"
-#include "sessd/shadow.h"
 #include "sessd/util_time.h"
 #include "sessd/varlink.h"
 
@@ -33,6 +32,7 @@
 #define SESSD_SIGNAL_BUFFER_SIZE 16U
 #define SESSD_POLL_TIMEOUT_INFINITE (-1)
 #define SESSD_DETACH_HANDSHAKE_TIMEOUT_MS 5000
+#define SESSD_MS_PER_SECOND INT64_C(1000)
 
 /* All three variables are accessed from a signal handler. sig_atomic_t is the
  * only type the C standard permits for asynchronous access. See ADR-0005;
@@ -382,9 +382,9 @@ struct poll_state {
 	size_t count;
 	size_t client_indices[SESSD_MAX_CONNECTIONS];
 	size_t client_count;
-	int    netlink_index;
+	size_t pidfd_base;
+	size_t pidfd_count;
 	int    live_index;
-	int    shadow_index;
 	int    timeout_ms;
 };
 
@@ -451,11 +451,11 @@ setup_signals(struct daemon_ctx *ctx)
 /**
  * build_poll_fds() - fill the poll set and its per-iteration indexes.
  *
- * The signal pipe is always fds[0] so the wakeup check needs no search. When a
- * varlink server is present, the listener is fds[1] and clients follow; the
- * other optional subsystems append their descriptors. timeout_ms is the
- * minimum of the idle and PID-monitor deadlines, or -1 when neither applies
- * (poll then sleeps until something actually arrives).
+ * The signal pipe is always fds[0] and the listener is fds[1]. Clients follow
+ * at fds[2 .. 2+SESSD_MAX_CONNECTIONS-1], then the pidfd region at
+ * fds[2+SESSD_MAX_CONNECTIONS .. +SESSD_MAX_PIDFDS-1], with the live-state bus
+ * appended last. timeout_ms is the minimum of the idle and PID-monitor
+ * deadlines, or -1 when neither applies.
  */
 static void
 add_varlink_fds(struct daemon_ctx *ctx, struct pollfd *fds, struct poll_state *state)
@@ -499,41 +499,25 @@ add_pid_monitor_fds(struct daemon_ctx *ctx, struct pollfd *fds, struct poll_stat
 	if (ctx->pid_monitor == NULL) {
 		return;
 	}
-	{
-		int netlink_fd = sessd_pid_monitor_netlink_fd(ctx->pid_monitor);
+	state->pidfd_base = state->count;
+	state->pidfd_count = sessd_pid_monitor_pidfd_count(ctx->pid_monitor);
+	for (size_t index = 0; index < state->pidfd_count; ++index) {
+		int pidfd = sessd_pid_monitor_pidfd_at(ctx->pid_monitor, index);
 
-		if (netlink_fd >= 0) {
-			fds[state->count].fd = netlink_fd;
+		if (pidfd >= 0) {
+			fds[state->count].fd = pidfd;
 			fds[state->count].events = POLLIN;
 			fds[state->count].revents = 0;
-			state->netlink_index = (int)state->count;
 			state->count += 1U;
 		}
 	}
 	if (sessd_time_now_ms(&now_ms) == 0) {
 		int pid_timeout = sessd_pid_monitor_timeout_ms(ctx->pid_monitor, now_ms);
 
-		if (state->timeout_ms < 0 || pid_timeout < state->timeout_ms) {
+		if (pid_timeout >= 0 &&
+		    (state->timeout_ms < 0 || pid_timeout < state->timeout_ms)) {
 			state->timeout_ms = pid_timeout;
 		}
-	}
-}
-
-static void
-add_shadow_fds(struct daemon_ctx *ctx, struct pollfd *fds, struct poll_state *state)
-{
-	int shadow_fd;
-
-	if (ctx->shadow == NULL) {
-		return;
-	}
-	shadow_fd = sessd_shadow_inotify_fd(ctx->shadow);
-	if (shadow_fd >= 0) {
-		fds[state->count].fd = shadow_fd;
-		fds[state->count].events = POLLIN;
-		fds[state->count].revents = 0;
-		state->shadow_index = (int)state->count;
-		state->count += 1U;
 	}
 }
 
@@ -563,9 +547,7 @@ build_poll_fds(struct daemon_ctx *ctx, struct pollfd *fds, struct poll_state *st
 	int64_t now_ms = 0;
 
 	*state = (struct poll_state){ 0 };
-	state->netlink_index = -1;
 	state->live_index = -1;
-	state->shadow_index = -1;
 	state->timeout_ms = -1;
 	state->count = 1;
 
@@ -574,7 +556,6 @@ build_poll_fds(struct daemon_ctx *ctx, struct pollfd *fds, struct poll_state *st
 	fds[0].revents = 0;
 	add_varlink_fds(ctx, fds, state);
 	add_pid_monitor_fds(ctx, fds, state);
-	add_shadow_fds(ctx, fds, state);
 	add_live_state_fds(ctx, fds, state);
 	/* Without a pid monitor nobody else drives PENDING expiry, so the
 	 * standalone abort timer must still wake the loop; otherwise expired
@@ -604,15 +585,13 @@ build_poll_fds(struct daemon_ctx *ctx, struct pollfd *fds, struct poll_state *st
  * OR flag is serviced even when no byte was read (a full pipe), because the
  * flag, not the byte, is what actually carries the reload.
  *
- * @return true when a reload callback ran - its shadow inotify fd may have
- * been replaced, so this iteration's poll results are stale.
+ * SIGHUP no longer swaps any polled descriptor, so no poll rebuild is needed.
  */
-static bool
+static void
 handle_signal_pipe(struct daemon_ctx *ctx, short revents)
 {
 	unsigned char buffer[SESSD_SIGNAL_BUFFER_SIZE];
 	ssize_t       signal_count;
-	bool          reloaded = false;
 	bool          pending;
 
 	if (((unsigned int)revents & (unsigned int)POLLIN) != 0U) {
@@ -643,12 +622,10 @@ handle_signal_pipe(struct daemon_ctx *ctx, short revents)
 	if (pending) {
 		if (ctx->reload != NULL) {
 			(void)ctx->reload(ctx->reload_userdata);
-			reloaded = true;
 		} else {
 			sessd_log_warn("SIGHUP reload is not configured\n");
 		}
 	}
-	return reloaded;
 }
 
 /**
@@ -682,36 +659,29 @@ handle_varlink_events(struct daemon_ctx *ctx, const struct pollfd *fds,
 }
 
 static void
-handle_netlink_event(struct daemon_ctx *ctx, int index, const struct pollfd *fds)
+handle_pidfd_events(struct daemon_ctx *ctx, const struct poll_state *state,
+                    const struct pollfd *fds)
 {
-	int64_t closed = 0;
-	int     rc;
-
-	if (index < 0 ||
-	    (((unsigned int)fds[(size_t)index].revents & (unsigned int)POLLIN) == 0U)) {
+	if (ctx->pid_monitor == NULL) {
 		return;
 	}
-	rc = sessd_pid_monitor_netlink_drain(ctx->pid_monitor, &closed);
-	if (closed > 0) {
-		sessd_log_info("pid monitor: closed %lld session(s) via netlink\n",
-		               (long long)closed);
-	}
-	if (rc != 0) {
-		sessd_log_warn("pid monitor: netlink drain: %s\n", strerror(-rc));
-	}
-}
+	for (size_t index = 0; index < state->pidfd_count; ++index) {
+		int64_t closed = 0;
+		int     rc;
 
-static void
-handle_shadow_event(struct daemon_ctx *ctx, int index, const struct pollfd *fds)
-{
-	int rc;
-
-	if (index < 0 || fds[(size_t)index].revents == 0) {
-		return;
-	}
-	rc = sessd_shadow_process_events(ctx->shadow, (int)fds[(size_t)index].revents);
-	if (rc != 0) {
-		sessd_log_warn("shadow reopen: %s\n", strerror(-rc));
+		if (((unsigned int)fds[state->pidfd_base + index].revents & (unsigned int)POLLIN) ==
+		    0U) {
+			continue;
+		}
+		rc = sessd_pid_monitor_handle_pidfd_exit(
+			ctx->pid_monitor, fds[state->pidfd_base + index].fd, &closed);
+		if (rc != 0 && rc != -ENOENT) {
+			sessd_log_warn("pid monitor: pidfd exit: %s\n", strerror(-rc));
+		}
+		if (closed > 0) {
+			sessd_log_info("pid monitor: closed %lld session(s) via pidfd\n",
+			               (long long)closed);
+		}
 	}
 }
 
@@ -732,12 +702,10 @@ handle_live_event(struct daemon_ctx *ctx, int index, const struct pollfd *fds)
 /**
  * run_periodic_work() - run deadline-driven work on every loop iteration.
  *
- * Full maintenance used to be gated on a non-NULL pid_monitor: losing the
- * monitor (netlink unavailable and /proc fallback disabled) stalled all
- * maintenance, including the 60-second PENDING expiry. The monitor owns the
- * timers when present; otherwise this fallback services expiry on an
- * independent deadline, because a missing monitor is not a reason to stop
- * doing maintenance.
+ * When a pid monitor is present it is the single owner of the PENDING abort
+ * timer (next_abort_ms) and the daily maintenance timer. Otherwise this
+ * fallback services PENDING expiry on an independent deadline, because a
+ * missing monitor is not a reason to stop doing maintenance.
  */
 static void
 run_periodic_work(struct daemon_ctx *ctx)
@@ -767,7 +735,8 @@ run_periodic_work(struct daemon_ctx *ctx)
 			sessd_log_info("maintenance: aborted %lld expired PENDING session(s)\n",
 			               (long long)aborted);
 		}
-		ctx->next_abort_ms = now_ms + (int64_t)SESSD_MAINTENANCE_ABORT_SEC * 1000;
+		ctx->next_abort_ms =
+			now_ms + (int64_t)SESSD_MAINTENANCE_ABORT_SEC * SESSD_MS_PER_SECOND;
 	}
 }
 
@@ -810,17 +779,18 @@ daemon_run(struct daemon_ctx *ctx)
 		int64_t now_ms = 0;
 
 		if (sessd_time_now_ms(&now_ms) == 0) {
-			ctx->next_abort_ms = now_ms + (int64_t)SESSD_MAINTENANCE_ABORT_SEC * 1000;
+			ctx->next_abort_ms =
+				now_ms + (int64_t)SESSD_MAINTENANCE_ABORT_SEC * SESSD_MS_PER_SECOND;
 		}
 	}
 
 	while (!g_shutdown_requested) {
 		/* Fixed layout: fds[0] signal pipe, fds[1] listener, then up to
-		 * SESSD_MAX_CONNECTIONS clients and three optional descriptors
-		 * (netlink, shadow inotify, live-state bus). The handlers index by
-		 * these positions, so reordering the additions would silently wire
+		 * SESSD_MAX_CONNECTIONS clients, SESSD_MAX_PIDFDS peer pidfds,
+		 * and the optional live-state bus. The handlers index by these
+		 * positions, so reordering the additions would silently wire
 		 * events to the wrong subsystem. */
-		struct pollfd     fds[1U + 1U + SESSD_MAX_CONNECTIONS + 3U];
+		struct pollfd     fds[1U + 1U + SESSD_MAX_CONNECTIONS + SESSD_MAX_PIDFDS + 1U];
 		struct poll_state state;
 		int               ret;
 
@@ -839,12 +809,7 @@ daemon_run(struct daemon_ctx *ctx)
 			goto out;
 		}
 
-		/* A reload may swap the shadow inotify descriptor. The remaining
-		 * handlers in this iteration hold stale poll results (including a
-		 * closed fd), so restart the loop and rebuild the poll set. */
-		if (handle_signal_pipe(ctx, fds[0].revents)) {
-			continue;
-		}
+		handle_signal_pipe(ctx, fds[0].revents);
 
 		{
 			int varlink_rc = handle_varlink_events(ctx, fds, state.client_indices,
@@ -857,13 +822,10 @@ daemon_run(struct daemon_ctx *ctx)
 			}
 		}
 
-		handle_netlink_event(ctx, state.netlink_index, fds);
+		handle_pidfd_events(ctx, &state, fds);
 		if (g_shutdown_requested) {
-			/* A TERM/INT that arrived during a bounded netlink drain must end
-			 * the loop here instead of waiting for another poll wakeup. */
 			break;
 		}
-		handle_shadow_event(ctx, state.shadow_index, fds);
 		handle_live_event(ctx, state.live_index, fds);
 		run_periodic_work(ctx);
 	}

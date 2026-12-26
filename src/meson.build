@@ -93,9 +93,6 @@ if systemd_usable
 	sessd_daemon_sources += files('live_state_systemd.c')
 	daemon_c_args += ['-DHAVE_SYSTEMD']
 endif
-if shadow_enabled
-	sessd_daemon_sources += files('shadow.c')
-endif
 
 # sessd_daemon contains daemon-only code. Admin tools, PAM, and clients never
 # link it; the boundary matters because the daemon owns the event loop and

@@ -23,9 +23,10 @@ Implement `pam_sm_open_session`, `pam_sm_close_session`, and an `authfail`-only
   `LoginConfirmed` inserts CONFIRMED in one operation and is idempotent by
   `event_id`, so a retried call after an ambiguous timeout cannot double-insert
   a session.
-- Live calls set `use_peer_pid=true`. The daemon takes the host PID from
-  `SO_PEERCRED` and records the process start time. Replayed calls send the
-  stored PID and start ticks instead.
+- Live calls let the daemon identify the peer from `SO_PEERCRED` and the
+  `SO_PEERPIDFD` descriptor obtained at `accept(2)`; the PID comes from the
+  kernel, never from request data. Replayed calls have no live peer and store
+  `pid=0`.
 - Every event is written to `/var/lib/sessd/spool/<event_id>.json` before the
   Varlink call, so a daemon that is down still gets the event replayed later.
   The directory is `2770 root:sessd` and files are `0640`, because the PAM

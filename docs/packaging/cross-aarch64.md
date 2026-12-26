@@ -24,8 +24,8 @@ The cross file, build commands, test details, CI order, and limitations live in
 - [RPM](rpm.md): `rpmbuild --target aarch64` with the cross toolchain.
 - [Arch](arch.md), [Alpine](alpine.md), [Void](void.md),
   [Gentoo](gentoo.md), [Slackware](slackware.md): build on an aarch64 host or
-  in an aarch64 container. These recipes create the same account, capabilities,
-  and spool permissions as on x86_64.
+  in an aarch64 container. These recipes create the same account,
+  zero-capability privilege model, and spool permissions as on x86_64.
 
 ## CI order
 

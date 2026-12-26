@@ -197,9 +197,9 @@ retention. See [Fuzzing](#fuzzing).
 
 The default Meson build covers `unit`, `unit-heavy` and `integration`
 suites; enumerate them with `meson test -C build --list`. The exact count
-varies with build options (PAM, shadow, systemd, Python). The fast lane runs
+varies with build options (PAM, systemd, Python). The fast lane runs
 the default suite on both Ubuntu runners plus a minimal build with
-`-Dshadow=disabled -Dsystemd=disabled -Dpam=disabled -Daudit=disabled`.
+`-Dsystemd=disabled -Dpam=disabled -Daudit=disabled`.
 `ci-deep.yml` runs the same suite under ASan+UBSan, TSan (10x timeout
 multiplier), Valgrind (`--suite unit` only, via
 `tests/integration/valgrind-wrapper.sh`), `-Daudit=enabled`, native aarch64,
@@ -213,7 +213,7 @@ default suite; `ci-fast.yml` also asserts that no test is registered with
 
 | Class | Test / tool | What it catches |
 | :--- | :--- | :--- |
-| Unit | `tests/unit/*.c` - dispatch, db, session, config, varlink, pid-monitor, maintenance, shadow, spool, live-state, clients, util | Protocol methods, authorization, state transitions, schema/migrations, degraded DB, framing limits, PID reuse, legacy record parsing |
+| Unit | `tests/unit/*.c` - dispatch, db, session, config, varlink, pid-monitor, maintenance, spool, live-state, clients, util | Protocol methods, authorization, state transitions, schema/migrations, degraded DB, framing limits, PID reuse, legacy record parsing |
 | Property | `test_wtmp_property.c` + `prop.h` | Y2038 widening (`0x80000000` is 2038, not 1901), invalid-time clamping, LIFO `(user, tty, pid)` pairing, C0/DEL sanitization, byte-exact 384-byte roundtrip, 292-byte lastlog decode. A fixed xorshift32 seed makes every run identical; `test_negative_control_signed_decode` proves a signed decode would be caught |
 | Property / fixture generation | `tools/dev/gen_legacy.py` | Deterministic adversarial legacy fixtures: `skew`, `collision`, `oversize`, `truncate`, `y2038`, `neg_usec`, `esc`, `userless`, `orphan`, `noise`, `race`, each with a per-file SHA-256 manifest. Writes an explicit little-endian layout so musl padding cannot corrupt fixtures |
 | Fault injection | `test_db_fault_sweep.c` | Cartesian product of 8 write functions x 4 injection stages x 8 SQLite error codes = 256 cases. Asserts mapped errno, no leaked prepared statement, unchanged counters, reason consumed once, and `-EEXIST` for `SQLITE_CONSTRAINT`. `SESSD_FAULT_SWEEP_NEGATIVE_CONTROL` dispatches through a helper that drops `sqlite3_step()` rc, proving the sweep would catch removal of that check |
@@ -285,7 +285,7 @@ baseline first.
 | `docs-contract` | `tests/unit/test_docs_contract.py` | Meson unit test and explicit `ci-fast.yml` `gates` step (via `check.sh --quick`). T1-T7 cover config keys/defaults, restart-only vs reloadable, CLI help, 13 Varlink methods, api_version, and version numbers. T5 verifies that every referenced `io.sessd.Error.*` code is declared in the IDL |
 | `skip-exitcodes` | `tools/dev/check_skip_exitcodes.sh` | `ci-fast.yml` `gates`. Statically scans `tests/integration/*.sh`/`*.py`: an emitted `SKIP` followed by `exit 0` / `return 0` is a false PASS and fails the gate; `exit 77` / `sys.exit(77)` is required. Current tree has 0 SKIP-as-PASS findings |
 | `golden-immutable` | `tools/dev/check_golden_immutable.sh` | `ci-fast.yml` `gates`. Fails on dirty `tests/fixtures/`, on `*_UPDATE=1` combined with a CI marker (`CI`, `GITHUB_ACTIONS`, `FORGEJO_ACTIONS`, ...), and on a `*_golden.sh` that registers zero cases; warns on an all-empty `.out`/`.err` with `rc=0` |
-| `nofollow` | `tools/dev/check_nofollow.sh` | `ci-fast.yml` `gates`. Checks that `src/db.c` opens the lock path with `O_NOFOLLOW`, that `src/varlink/varlink_server.c` sets socket mode with `umask` around `bind()` instead of a path-based `chmod()`, and that `src/pam/spool.c` / `src/shadow.c` / `src/main.c` have no `lstat(path) -> chmod(path)` TOCTOU races (use fd-based `fchmod`). Current tree has 0 findings |
+| `nofollow` | `tools/dev/check_nofollow.sh` | `ci-fast.yml` `gates`. Checks that `src/db.c` opens the lock path with `O_NOFOLLOW`, that `src/varlink/varlink_server.c` sets socket mode with `umask` around `bind()` instead of a path-based `chmod()`, and that `src/pam/spool.c` / `src/main.c` have no `lstat(path) -> chmod(path)` TOCTOU races (use fd-based `fchmod`). Current tree has 0 findings |
 
 `clang-format`, `clang-tidy`, Doxygen (0 warnings/errors, `WARN_AS_ERROR=YES`)
 and `audit_public_headers.py` are the stable gates. `check.sh --quick` runs
@@ -410,7 +410,7 @@ host with elevated privileges.
 | **performance** | `performance` (`ci-deep.yml`) | `ubuntu-latest` | 1M-session fixture measuring query latency, startup, migration and RSS; `sudo -n` on a disposable VM |
 | **load** | `load-throughput` in `performance` | `ubuntu-latest` | 1 writer + 10 readers with avg/p99 budgets; gated by `SESSD_LOAD_TEST=1` and `sudo -n` |
 | **containerized** | `containerized-sessd` (`ci-deep.yml`) | `ubuntu-latest` | Rootful Podman with `--pid=host --network=host` via `sudo -n` |
-| **systemd privileges** | `live-systemd-vm` (`ci-deep.yml`) | `ubuntu-latest` | Exact capability-mask check via `sudo -n` on real systemd PID 1; the `rootful` job without PID 1 intentionally excludes it from its anti-SKIP list |
+| **systemd privileges** | `live-systemd-vm` (`ci-deep.yml`) | `ubuntu-latest` | Zero-capability privilege check via `sudo -n` on real systemd PID 1; the `rootful` job without PID 1 intentionally excludes it from its anti-SKIP list |
 
 ### Remaining work
 

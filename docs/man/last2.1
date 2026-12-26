@@ -24,7 +24,7 @@ By default
 queries the sessd daemon and the history database is the source of truth.
 With
 .BR \-f ,
-it instead reads a legacy 384-byte wtmp file directly. Offline mode does not
+it instead reads an external historical 384-byte wtmp file directly. Offline mode does not
 contact the daemon, open SQLite, or write anything. It is intended for rotated
 files such as
 .IR /var/log/wtmp.1
@@ -49,7 +49,7 @@ Upper timestamp bound with the same formats. A date-only value includes the
 whole day.
 .TP
 .BR \-f " " \fIFILE\fR ", " \-\-file " " \fIFILE\fR
-Read a legacy 384-byte wtmp file in offline mode. The file is opened
+Read an external historical 384-byte wtmp file in offline mode. The file is opened
 read-only. Logins and logouts are paired by \fB(user, tty, pid)\fR, the same
 rule used by
 .BR sessd-migrate (8).
@@ -132,8 +132,8 @@ for an open one where \fBlogout_us\fR is 0).
 .PP
 On Alpine, BusyBox
 .B last
-uses musl's 400-byte layout and cannot read sessd's 384-byte compatibility
-wtmp; use
+uses musl's 400-byte layout and cannot read external historical 384-byte wtmp
+files; use
 .BR last2 .
 .SH "SEE ALSO"
 .BR who2 (1),

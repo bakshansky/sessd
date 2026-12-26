@@ -5,12 +5,12 @@
 
 Run only in the rootful integration job:
 
-    SESSD_RELOAD_TEST=1 reload_sighup.py SESSD WCHECK
+    SESSD_RELOAD_TEST=1 reload_sighup.py SESSD
 
-LoginConfirmed needs root, and the test writes real wtmp files, so it must not
-run under the ordinary unprivileged suite. Each case rewrites the config and
-sends SIGHUP, then checks the daemon's log: reload behaviour is mostly visible
-in what it decide to log, not in the Varlink response.
+LoginConfirmed needs root, so it must not run under the ordinary unprivileged
+suite. Each case rewrites the config and sends SIGHUP, then checks the daemon's
+log: reload behaviour is mostly visible in what it decide to log, not in the
+Varlink response.
 """
 
 import json
@@ -22,13 +22,12 @@ import sys
 import tempfile
 import time
 
-SESSD, WCHECK = sys.argv[1:3]
+SESSD = sys.argv[1]
 TIMEOUT = 5.0
 
 
-def write_config(path, directory, *, log_level="info", prune=365, wtmp=False,
-                 wtmp_path=None, db_path=None, socket_path=None):
-    wtmp_path = wtmp_path or os.path.join(directory, "wtmp")
+def write_config(path, directory, *, log_level="info", prune=365, db_path=None,
+                 socket_path=None):
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(
             "[general]\n"
@@ -37,11 +36,6 @@ def write_config(path, directory, *, log_level="info", prune=365, wtmp=False,
             f"log_level = {log_level}\n"
             f"prune_after_days = {prune}\n"
             "live_state = disabled\n"
-            "\n[shadow]\n"
-            f"wtmp = {'true' if wtmp else 'false'}\n"
-            f"wtmp_path = {wtmp_path}\n"
-            "btmp = false\n"
-            f"btmp_path = {os.path.join(directory, 'btmp')}\n"
         )
 
 
@@ -139,16 +133,6 @@ class Daemon:
         os.rmdir(self.directory)
 
 
-def wtmp_has(path, user):
-    result = subprocess.run(
-        [sys.executable, WCHECK, path, user, "login", "1"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return result.returncode == 0
-
-
 def main() -> int:
     if os.environ.get("SESSD_RELOAD_TEST") != "1":
         print("reload-sighup: SKIP requires SESSD_RELOAD_TEST=1 (rootful job)")
@@ -180,39 +164,13 @@ def main() -> int:
         text = daemon.sighup("retention_days=30")
         check("prune_after_days", "retention_days=30" in text)
 
-        wtmp_a = os.path.join(daemon.directory, "wtmp-a")
-        write_config(daemon.config, daemon.directory, log_level="debug", prune=30,
-                     wtmp=True, wtmp_path=wtmp_a)
-        daemon.sighup("shadow=changed")
-        daemon.login("reload-a", "pts/a")
-        time.sleep(0.2)
-        check("shadow_enable", wtmp_has(wtmp_a, "reload-a"))
-        size_before = os.path.getsize(wtmp_a)
-
-        write_config(daemon.config, daemon.directory, log_level="debug", prune=30,
-                     wtmp=False, wtmp_path=wtmp_a)
-        daemon.sighup("shadow=changed")
-        daemon.login("reload-off", "pts/b")
-        time.sleep(0.2)
-        check("shadow_disable", os.path.getsize(wtmp_a) == size_before)
-
-        wtmp_b = os.path.join(daemon.directory, "wtmp-b")
-        write_config(daemon.config, daemon.directory, log_level="debug", prune=30,
-                     wtmp=True, wtmp_path=wtmp_b)
-        daemon.sighup("shadow=changed")
-        daemon.login("reload-b", "pts/c")
-        time.sleep(0.2)
-        check("shadow_path", wtmp_has(wtmp_b, "reload-b"))
-
         moved_db = os.path.join(daemon.directory, "other.db")
-        write_config(daemon.config, daemon.directory, log_level="debug", prune=30,
-                     wtmp=True, wtmp_path=wtmp_b, db_path=moved_db)
+        write_config(daemon.config, daemon.directory, db_path=moved_db)
         text = daemon.sighup("db_path is restart-only")
         daemon.request("io.sessd.Status", {})
         check("db_path_restart_only", "db_path is restart-only" in text)
 
-        write_config(daemon.config, daemon.directory, log_level="not-a-level", prune=30,
-                     wtmp=True, wtmp_path=wtmp_b)
+        write_config(daemon.config, daemon.directory, log_level="not-a-level", prune=30)
         text = daemon.sighup("config reload failed")
         # The warning is emitted in more than one write, and the first read may
         # contain the final fragment already or it may arrive later. Do not
@@ -222,9 +180,7 @@ def main() -> int:
         daemon.request("io.sessd.Status", {})
         check("invalid_config", "keeping current configuration" in text)
 
-        write_config(daemon.config, daemon.directory, log_level="debug", prune=30,
-                     wtmp=True, wtmp_path=wtmp_b)
-        daemon.sighup("config reload: no changes")
+        write_config(daemon.config, daemon.directory, log_level="debug", prune=30)
         text = daemon.sighup("config reload: no changes")
         check("repeat_sighup", "no changes" in text)
     except Exception as error:  # noqa: BLE001 - report the scenario failure

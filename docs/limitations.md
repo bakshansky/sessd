@@ -25,22 +25,23 @@ Debian and the RPM distributions are the primary PAM targets. See
 
 ## Alpine `last`
 
-BusyBox `last` uses a 400-byte utmp layout and cannot read sessd's 384-byte
-compatibility wtmp file. The portable client is `last2`:
+BusyBox `last` uses a 400-byte utmp layout and cannot read the 384-byte
+historical wtmp files read by sessd's offline clients. The portable client is
+`last2`:
 
 ```sh
 last2
 last2 -f /var/log/wtmp
 ```
 
-The compatibility writer is optional. On Alpine, use the SQLite history through
-`last2` directly.
+On Alpine, use the SQLite history through `last2` directly, or inspect an
+external historical file with `last2 -f`.
 
 ## Publickey failures are not recorded
 
 OpenSSH does not invoke PAM authentication for publickey logins. The authfail
 hook records password and keyboard-interactive failures, but a failed publickey
-attempt never reaches PAM and therefore does not appear in `lastb2` or btmp.
+attempt never reaches PAM and therefore does not appear in `lastb2`.
 
 ## Varlink is a compatible subset
 
@@ -70,11 +71,11 @@ that hosted runner is not part of release validation.
 
 ## Slackware service startup
 
-The native Slackware package starts the daemon through `setpriv` from
-util-linux and passes `CAP_NET_ADMIN` and `CAP_SYS_PTRACE`. A system without
+The native Slackware package starts the daemon with `setpriv` from util-linux
+to drop to the `sessd` account and set `NoNewPrivileges=yes`. A system without
 `setpriv` (very old util-linux) cannot use the packaged `rc.sessd` script as
 shipped. Install a current util-linux, or start the daemon through an
-equivalent capability wrapper.
+equivalent unprivileged wrapper.
 
 ## Replayed container logins lose the host PID
 
@@ -87,12 +88,18 @@ A containerized daemon must run with `--pid=host` to see host PIDs. Without it,
 the daemon logs a private-PID-namespace warning and cannot track live
 container sessions.
 
-## Legacy wtmp/btmp after 2106
+## Linux >= 6.5 required
 
-The optional compatibility writer uses the fixed 384-byte format with an
-unsigned 32-bit seconds field. Records past the 2106 boundary are skipped with
-a warning. SQLite history and all sessd clients continue to use 64-bit
-microseconds.
+The daemon obtains the peer pidfd with `SO_PEERPIDFD` at `accept(2)` and polls
+it for process exit. Linux >= 6.5 is required; older kernels fail startup.
+
+## Offline legacy formats
+
+External historical wtmp/btmp/lastlog files use a fixed 384-byte (wtmp/btmp) or
+292-byte (lastlog) layout with 32-bit seconds. `sessd-migrate`, `last2 -f`, and
+`lastb2 -f` read them offline; sessd never writes these files. SQLite history
+and all live sessd clients use 64-bit microseconds and are not limited to the
+2106 boundary of the legacy formats.
 
 ## Read visibility
 

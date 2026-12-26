@@ -15,7 +15,7 @@ sessd daemon and requires root; non-root callers receive
 .BR PermissionDenied .
 With
 .BR \-f ,
-it reads a legacy 384-byte btmp file directly, like
+it reads an external historical 384-byte btmp file directly, like
 .BR lastb (1).
 .PP
 Failures are produced by the PAM
@@ -53,7 +53,7 @@ Same WHEN formats as
 a date-only value includes the whole day.
 .TP
 .BR \-f " " \fIFILE\fR ", " \-\-file " " \fIFILE\fR
-Read a legacy 384-byte btmp file in offline mode. btmp stores failed attempts
+Read an external historical 384-byte btmp file in offline mode. btmp stores failed attempts
 as USER_PROCESS records; each record is one failure and no login/logout
 pairing is performed.
 .TP
@@ -113,18 +113,13 @@ value.
 .SH NOTES
 Classic
 .B lastb
-and the sessd btmp shadow file are typically readable only by root. The daemon
-enforces the same rule for the \fBLastb\fR method with
+reads external historical btmp files that are typically readable only by root.
+The daemon enforces the same rule for the \fBLastb\fR method with
 .BR SO_PEERCRED .
-.PP
-The optional compatibility writer must be enabled with
-.B shadow.btmp = true
-in
-.BR sessd.conf (5)
-for classic
+sessd does not write btmp: the SQLite database is the sole runtime source for
+new failed-login events, and classic
 .B lastb
-to see new failures. The sessd database is the primary source; the btmp file
-is an optional compatibility copy.
+does not see them.
 .SH "SEE ALSO"
 .BR last2 (1),
 .BR who2 (1),

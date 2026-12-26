@@ -63,9 +63,9 @@ struct fake_state {
 	int         login_calls;
 	int         logout_calls;
 	int         failed_calls;
-	pid_t       last_pid;
-	bool        last_has_use_peer_pid;
-	bool        last_use_peer_pid;
+	bool        last_has_pid;
+	bool        last_has_use_peer_identity;
+	bool        last_use_peer_identity;
 	bool        last_has_timestamp_us;
 	int64_t     last_timestamp_us;
 	char        last_session_id[SESSD_UUID_STR_LEN];
@@ -98,16 +98,16 @@ static int
 fake_call(void *ctx, const char *method, json_t *parameters, json_t **response_out)
 {
 	json_t     *pid = json_object_get(parameters, "pid");
-	json_t     *use_peer_pid = json_object_get(parameters, "use_peer_pid");
+	json_t     *use_peer_identity = json_object_get(parameters, "use_peer_identity");
 	json_t     *timestamp_us = json_object_get(parameters, "timestamp_us");
 	const char *session_id = json_string_value(json_object_get(parameters, "session_id"));
 	const char *event_id = json_string_value(json_object_get(parameters, "event_id"));
 	const char *container = json_string_value(json_object_get(parameters, "container"));
 
 	(void)ctx;
-	fake.last_pid = json_is_integer(pid) ? (pid_t)json_integer_value(pid) : 0;
-	fake.last_has_use_peer_pid = json_is_boolean(use_peer_pid);
-	fake.last_use_peer_pid = json_is_true(use_peer_pid);
+	fake.last_has_pid = json_is_integer(pid);
+	fake.last_has_use_peer_identity = json_is_boolean(use_peer_identity);
+	fake.last_use_peer_identity = json_is_true(use_peer_identity);
 	fake.last_has_timestamp_us = json_is_integer(timestamp_us);
 	fake.last_timestamp_us =
 		json_is_integer(timestamp_us) ? (int64_t)json_integer_value(timestamp_us) : 0;
@@ -318,18 +318,14 @@ load_single_spool_json(const char *directory)
 }
 
 static int
-make_identity(struct sessd_pam_identity *identity, char *boot_id)
+make_identity(struct sessd_pam_identity *identity)
 {
-	(void)boot_id;
 	*identity = (struct sessd_pam_identity){ 0 };
 	identity->user = "alice";
 	identity->tty = "pts/1";
 	identity->host = "192.0.2.10";
 	identity->service = "sshd";
 	identity->source_ip = "192.0.2.10";
-	identity->pid = 1234;
-	identity->pid_start_ticks = 5678;
-	identity->boot_id = "boot-a";
 	return 0;
 }
 
@@ -344,11 +340,10 @@ test_open_and_close(void)
 	};
 	struct sessd_pam_identity     identity;
 	struct sessd_pam_session_data data;
-	char                          boot_id[SESSD_MAX_BOOT_ID_LEN];
 
 	ASSERT_TRUE(directory != NULL);
 	fake_reset();
-	make_identity(&identity, boot_id);
+	make_identity(&identity);
 	ASSERT_EQ_INT(sessd_pam_session_open(&config, &identity, &fake_ops, &fake, &data), 0);
 	ASSERT_TRUE(strcmp(data.session_id, TEST_SESSION_ID) == 0);
 	ASSERT_TRUE(fake.login_calls == 1);
@@ -378,11 +373,10 @@ test_transient_and_replay(void)
 	};
 	struct sessd_pam_identity     identity;
 	struct sessd_pam_session_data data;
-	char                          boot_id[SESSD_MAX_BOOT_ID_LEN];
 
 	ASSERT_TRUE(directory != NULL);
 	fake_reset();
-	make_identity(&identity, boot_id);
+	make_identity(&identity);
 	fake.login_rc = -ECONNREFUSED;
 	ASSERT_EQ_INT(sessd_pam_session_open(&config, &identity, &fake_ops, &fake, &data), 0);
 	ASSERT_TRUE(data.session_id[0] == '\0');
@@ -407,11 +401,10 @@ test_permanent_and_version_skew(void)
 	};
 	struct sessd_pam_identity     identity;
 	struct sessd_pam_session_data data;
-	char                          boot_id[SESSD_MAX_BOOT_ID_LEN];
 
 	ASSERT_TRUE(directory != NULL);
 	fake_reset();
-	make_identity(&identity, boot_id);
+	make_identity(&identity);
 	fake.login_error = "io.sessd.Error.InvalidArgument";
 	ASSERT_EQ_INT(sessd_pam_session_open(&config, &identity, &fake_ops, &fake, &data), 0);
 	ASSERT_EQ_INT((int)count_json_files(directory), 0);
@@ -440,11 +433,10 @@ test_logout_not_found_kept(void)
 	};
 	struct sessd_pam_identity     identity;
 	struct sessd_pam_session_data data;
-	char                          boot_id[SESSD_MAX_BOOT_ID_LEN];
 
 	ASSERT_TRUE(directory != NULL);
 	fake_reset();
-	make_identity(&identity, boot_id);
+	make_identity(&identity);
 	data = (struct sessd_pam_session_data){ 0 };
 	fake.logout_error = "io.sessd.Error.NotFound";
 	ASSERT_EQ_INT(sessd_pam_session_close(&config, &data, &identity, &fake_ops, &fake), 0);
@@ -468,11 +460,10 @@ test_logout_invalid_argument_is_permanent(void)
 	};
 	struct sessd_pam_identity     identity;
 	struct sessd_pam_session_data data;
-	char                          boot_id[SESSD_MAX_BOOT_ID_LEN];
 
 	ASSERT_TRUE(directory != NULL);
 	fake_reset();
-	make_identity(&identity, boot_id);
+	make_identity(&identity);
 	data = (struct sessd_pam_session_data){ 0 };
 	/* A malformed logout (no usable identity) is rejected permanently, so
 	 * retrying is pointless: drop the spool file now, not at the 24h cleanup. */
@@ -495,11 +486,10 @@ test_logout_uses_login_event_id(void)
 	};
 	struct sessd_pam_identity     identity;
 	struct sessd_pam_session_data data;
-	char                          boot_id[SESSD_MAX_BOOT_ID_LEN];
 
 	ASSERT_TRUE(directory != NULL);
 	fake_reset();
-	make_identity(&identity, boot_id);
+	make_identity(&identity);
 	/* No session_id: the close must fall back to the login event_id from the
 	 * PAM session data, never a fresh logout UUID. */
 	data = (struct sessd_pam_session_data){ 0 };
@@ -529,13 +519,12 @@ test_logout_transient_kept_until_cleanup(void)
 	struct sessd_pam_identity     identity;
 	struct sessd_pam_session_data data;
 	struct sessd_spool            spool;
-	char                          boot_id[SESSD_MAX_BOOT_ID_LEN];
 	int64_t                       now_us = 0;
 	size_t                        removed = 0;
 
 	ASSERT_TRUE(directory != NULL);
 	fake_reset();
-	make_identity(&identity, boot_id);
+	make_identity(&identity);
 	data = (struct sessd_pam_session_data){ 0 };
 	fake.logout_error = "io.sessd.Error.DatabaseUnavailable";
 	ASSERT_EQ_INT(sessd_pam_session_close(&config, &data, &identity, &fake_ops, &fake), 0);
@@ -1342,14 +1331,38 @@ test_spool_trust_boundary(void)
 	ASSERT_EQ_INT(sessd_spool_replay(&spool, order_dispatch, &fake, &stats), 0);
 	ASSERT_EQ_INT((int)count_json_files(directory), 0);
 
-	/* Numeric ranges: a negative pid and a far-future timestamp are corrupt. */
+	/* Numeric ranges: a negative timestamp is corrupt. */
 	ASSERT_EQ_INT(sessd_uuid_v7(event_id), 0);
 	(void)snprintf(json, sizeof(json),
 	               "{\"version\":1,\"kind\":\"login_confirmed\",\"event_id\":\"%s\","
-	               "\"user\":\"alice\",\"pid\":-1}",
+	               "\"user\":\"alice\",\"timestamp_us\":-1}",
 	               event_id);
-	ASSERT_EQ_INT(write_raw_file(directory, "bad-pid.json", json), 0);
 	ASSERT_EQ_INT(sessd_spool_parse_event(json, &(struct sessd_spool_event){ 0 }), -EINVAL);
+
+	/* Legacy process-identity keys are strictly rejected so an old or forged
+	 * spool file is dropped as corrupt rather than silently ignored. */
+	{
+		static const char *const legacy[] = { "\"pid\":4242", "\"pid_start_ticks\":7",
+		                                      "\"use_peer_pid\":true",
+		                                      "\"boot_id\":\"boot-a\"" };
+
+		for (size_t index = 0; index < SESSD_ARRAY_SIZE(legacy); ++index) {
+			ASSERT_EQ_INT(sessd_uuid_v7(event_id), 0);
+			(void)snprintf(
+				json, sizeof(json),
+				"{\"version\":1,\"kind\":\"login_confirmed\",\"event_id\":\"%s\","
+				"\"user\":\"alice\",%s}",
+				event_id, legacy[index]);
+			ASSERT_EQ_INT(
+				sessd_spool_parse_event(json, &(struct sessd_spool_event){ 0 }),
+				-EINVAL);
+			ASSERT_EQ_INT(write_raw_file(directory, "legacy.json", json), 0);
+			stats = (struct sessd_spool_replay_stats){ 0 };
+			ASSERT_EQ_INT(sessd_spool_replay(&spool, order_dispatch, &fake, &stats), 0);
+			ASSERT_EQ_INT((int)stats.processed, 1);
+			ASSERT_EQ_INT((int)count_json_files(directory), 0);
+		}
+	}
 
 	/* A file owned by a different unprivileged uid is rejected at the trust
 	 * boundry. Only root can construct this case. */
@@ -1387,7 +1400,6 @@ test_spool_init_failure_is_safe(void)
 	struct sessd_pam_config       config;
 	struct sessd_pam_identity     identity;
 	struct sessd_pam_session_data data;
-	char                          boot_id[SESSD_MAX_BOOT_ID_LEN];
 
 	ASSERT_TRUE(directory != NULL);
 	join_path(spool_file, sizeof(spool_file), directory, "spool-file");
@@ -1399,7 +1411,7 @@ test_spool_init_failure_is_safe(void)
 		.timeout_ms = 100,
 	};
 	fake_reset();
-	make_identity(&identity, boot_id);
+	make_identity(&identity);
 
 	/* The spool cannot be initialized. The Varlink call must still run and the
 	 * stale handle must never be passed to sessd_spool_remove(). */
@@ -1462,7 +1474,6 @@ test_identity_control_chars_are_sanitized(void)
 	};
 	struct sessd_pam_identity     identity;
 	struct sessd_pam_session_data data;
-	char                          boot_id[SESSD_MAX_BOOT_ID_LEN];
 	json_t                       *object;
 	const char                   *tty;
 	const char                   *host;
@@ -1470,7 +1481,7 @@ test_identity_control_chars_are_sanitized(void)
 
 	ASSERT_TRUE(directory != NULL);
 	fake_reset();
-	make_identity(&identity, boot_id);
+	make_identity(&identity);
 	identity.tty = "pts/0\x1b[31m";
 	identity.host = "evil\r\nhost";
 	identity.service = "ss\thd";
@@ -1505,11 +1516,10 @@ test_null_transport_response_keeps_spool(void)
 	};
 	struct sessd_pam_identity     identity;
 	struct sessd_pam_session_data data;
-	char                          boot_id[SESSD_MAX_BOOT_ID_LEN];
 
 	ASSERT_TRUE(directory != NULL);
 	fake_reset();
-	make_identity(&identity, boot_id);
+	make_identity(&identity);
 
 	fake.login_null_response = true;
 	ASSERT_EQ_INT(sessd_pam_session_open(&config, &identity, &fake_ops, &fake, &data), 0);
@@ -2111,7 +2121,6 @@ test_pam_truncates_oversized_optional_identity(void)
 	char                          user[301];
 	struct sessd_pam_identity     identity = { 0 };
 	struct sessd_pam_session_data data;
-	char                          boot_id[SESSD_MAX_BOOT_ID_LEN];
 	json_t                       *object;
 	const char                   *stored_tty;
 	const char                   *stored_host;
@@ -2134,7 +2143,7 @@ test_pam_truncates_oversized_optional_identity(void)
 	/* Optional PAM_TTY/PAM_RHOST are truncated, not dropped. */
 	fake_reset();
 	fake.login_rc = -ECONNREFUSED;
-	make_identity(&identity, boot_id);
+	make_identity(&identity);
 	identity.tty = tty;
 	identity.host = host;
 	ASSERT_EQ_INT(sessd_pam_session_open(&config, &identity, &fake_ops, &fake, &data), 0);
@@ -2164,11 +2173,10 @@ test_record_failure(void)
 		.timeout_ms = 100,
 	};
 	struct sessd_pam_identity identity;
-	char                      boot_id[SESSD_MAX_BOOT_ID_LEN];
 
 	ASSERT_TRUE(directory != NULL);
 	fake_reset();
-	make_identity(&identity, boot_id);
+	make_identity(&identity);
 	ASSERT_EQ_INT(sessd_pam_record_failure(&config, &identity, &fake_ops, &fake), 0);
 	ASSERT_EQ_INT(fake.failed_calls, 1);
 	ASSERT_EQ_INT((int)count_json_files(directory), 0);
@@ -2407,32 +2415,29 @@ test_identity_container(void)
 	};
 	struct sessd_pam_identity     identity;
 	struct sessd_pam_session_data data;
-	char                          boot_id[SESSD_MAX_BOOT_ID_LEN];
 
 	ASSERT_TRUE(directory != NULL);
-	make_identity(&identity, boot_id);
+	make_identity(&identity);
 	identity.container = CONTAINER_HEX_A;
-	identity.pid = 4242;
 	fake_reset();
 	ASSERT_EQ_INT(sessd_pam_session_open(&config, &identity, &fake_ops, &fake, &data), 0);
-	ASSERT_EQ_INT((int)fake.last_pid, 0);
-	ASSERT_TRUE(fake.last_has_use_peer_pid);
-	ASSERT_TRUE(fake.last_use_peer_pid);
+	ASSERT_TRUE(fake.last_has_use_peer_identity);
+	ASSERT_TRUE(fake.last_use_peer_identity);
+	ASSERT_TRUE(!fake.last_has_pid);
 	ASSERT_TRUE(strcmp(fake.last_container, CONTAINER_HEX_A) == 0);
 
 	identity.container = NULL;
 	fake_reset();
 	ASSERT_EQ_INT(sessd_pam_session_open(&config, &identity, &fake_ops, &fake, &data), 0);
-	ASSERT_EQ_INT((int)fake.last_pid, 0);
-	ASSERT_TRUE(fake.last_has_use_peer_pid);
-	ASSERT_TRUE(fake.last_use_peer_pid);
+	ASSERT_TRUE(fake.last_has_use_peer_identity);
+	ASSERT_TRUE(fake.last_use_peer_identity);
 	ASSERT_TRUE(fake.last_container[0] == '\0');
 
 	identity.container = "lxc-name";
 	fake_reset();
 	ASSERT_EQ_INT(sessd_pam_record_failure(&config, &identity, &fake_ops, &fake), 0);
-	ASSERT_EQ_INT((int)fake.last_pid, 0);
-	ASSERT_TRUE(fake.last_use_peer_pid);
+	ASSERT_TRUE(fake.last_has_use_peer_identity);
+	ASSERT_TRUE(fake.last_use_peer_identity);
 	ASSERT_TRUE(strcmp(fake.last_container, "lxc-name") == 0);
 
 	remove_directory(directory);
@@ -2451,21 +2456,23 @@ test_spool_peer_replay(void)
 	};
 	struct sessd_pam_identity     identity;
 	struct sessd_pam_session_data data;
-	char                          boot_id[SESSD_MAX_BOOT_ID_LEN];
 	json_t                       *spooled;
 
 	ASSERT_TRUE(directory != NULL);
-	make_identity(&identity, boot_id);
+	make_identity(&identity);
 	identity.container = CONTAINER_HEX_A;
-	identity.pid = 4242;
 	fake_reset();
 	fake.login_rc = -ECONNREFUSED;
 	ASSERT_EQ_INT(sessd_pam_session_open(&config, &identity, &fake_ops, &fake, &data), 0);
 	ASSERT_EQ_INT((int)count_json_files(directory), 1);
 	spooled = load_single_spool_json(directory);
 	ASSERT_TRUE(spooled != NULL);
-	ASSERT_TRUE(json_is_true(json_object_get(spooled, "use_peer_pid")));
-	ASSERT_TRUE(json_is_integer(json_object_get(spooled, "pid")));
+	ASSERT_TRUE(json_object_get(spooled, "use_peer_pid") == NULL);
+	ASSERT_TRUE(json_object_get(spooled, "pid") == NULL);
+	ASSERT_TRUE(json_object_get(spooled, "pid_start_ticks") == NULL);
+	ASSERT_TRUE(json_object_get(spooled, "boot_id") == NULL);
+	ASSERT_EQ_INT((int)json_integer_value(json_object_get(spooled, "version")),
+	              SESSD_SPOOL_EVENT_VERSION);
 	ASSERT_TRUE(strcmp(json_string_value(json_object_get(spooled, "container")),
 	                   CONTAINER_HEX_A) == 0);
 	json_decref(spooled);
@@ -2473,10 +2480,51 @@ test_spool_peer_replay(void)
 	fake_reset();
 	ASSERT_EQ_INT(sessd_pam_replay(&config, &fake_ops, &fake), 0);
 	ASSERT_EQ_INT((int)count_json_files(directory), 0);
-	ASSERT_TRUE(fake.last_has_use_peer_pid);
-	ASSERT_TRUE(!fake.last_use_peer_pid);
-	ASSERT_EQ_INT((int)fake.last_pid, 0);
+	ASSERT_TRUE(fake.last_has_use_peer_identity);
+	ASSERT_TRUE(!fake.last_use_peer_identity);
+	ASSERT_TRUE(!fake.last_has_pid);
 	ASSERT_TRUE(strcmp(fake.last_container, CONTAINER_HEX_A) == 0);
+
+	remove_directory(directory);
+	free(directory);
+	return 0;
+}
+
+static int
+test_offline_logout_replay(void)
+{
+	char                   *directory = make_directory();
+	struct sessd_pam_config config = {
+		.socket_path = "/tmp/not-used",
+		.spool_dir = directory,
+		.timeout_ms = 100,
+	};
+	struct sessd_pam_identity     identity;
+	struct sessd_pam_session_data data;
+	json_t                       *spooled;
+
+	ASSERT_TRUE(directory != NULL);
+	make_identity(&identity);
+	data = (struct sessd_pam_session_data){ 0 };
+	copy_text_value(data.event_id, sizeof(data.event_id),
+	                "01900000-0000-7000-8000-00000000000a");
+	fake_reset();
+	fake.logout_rc = -ECONNREFUSED;
+	ASSERT_EQ_INT(sessd_pam_session_close(&config, &data, &identity, &fake_ops, &fake), 0);
+	ASSERT_EQ_INT((int)count_json_files(directory), 1);
+	spooled = load_single_spool_json(directory);
+	ASSERT_TRUE(spooled != NULL);
+	ASSERT_TRUE(strcmp(json_string_value(json_object_get(spooled, "login_event_id")),
+	                   data.event_id) == 0);
+	json_decref(spooled);
+
+	fake_reset();
+	ASSERT_EQ_INT(sessd_pam_replay(&config, &fake_ops, &fake), 0);
+	ASSERT_EQ_INT((int)count_json_files(directory), 0);
+	ASSERT_EQ_INT(fake.logout_calls, 1);
+	ASSERT_TRUE(!fake.last_has_session);
+	ASSERT_TRUE(fake.last_has_event);
+	ASSERT_TRUE(strcmp(fake.last_event_id, data.event_id) == 0);
 
 	remove_directory(directory);
 	free(directory);
@@ -2494,12 +2542,11 @@ test_api_version_rejects_future_major(void)
 	};
 	struct sessd_pam_identity     identity;
 	struct sessd_pam_session_data data;
-	char                          boot_id[SESSD_MAX_BOOT_ID_LEN];
 
 	ASSERT_TRUE(directory != NULL);
 	fake_reset();
 	fake.api_version = SESSD_PAM_REQUIRED_API_VERSION + 1;
-	make_identity(&identity, boot_id);
+	make_identity(&identity);
 	ASSERT_EQ_INT(sessd_pam_session_open(&config, &identity, &fake_ops, &fake, &data), 0);
 	/* A future major is not a compatible minor: no request may be sent, and
 	 * the event must stay durable in the spool. */
@@ -2521,14 +2568,13 @@ test_replay_preserves_login_timestamp(void)
 	};
 	struct sessd_pam_identity     identity;
 	struct sessd_pam_session_data data;
-	char                          boot_id[SESSD_MAX_BOOT_ID_LEN];
 	json_t                       *spooled;
 	json_t                       *timestamp;
 	int64_t                       spooled_timestamp = 0;
 
 	ASSERT_TRUE(directory != NULL);
 	fake_reset();
-	make_identity(&identity, boot_id);
+	make_identity(&identity);
 	fake.login_rc = -ECONNREFUSED;
 	ASSERT_EQ_INT(sessd_pam_session_open(&config, &identity, &fake_ops, &fake, &data), 0);
 	ASSERT_EQ_INT((int)count_json_files(directory), 1);
@@ -2585,6 +2631,7 @@ static const struct sessd_test_case cases[] = {
 	RUN_TEST(test_spool_peer_replay),
 	RUN_TEST(test_api_version_rejects_future_major),
 	RUN_TEST(test_replay_preserves_login_timestamp),
+	RUN_TEST(test_offline_logout_replay),
 	RUN_TEST(test_varlink_client_errors),
 	RUN_TEST(test_varlink_client_einprogress),
 	RUN_TEST(test_varlink_client_connect_error),

@@ -6,14 +6,16 @@
 `sessd` is a session-tracking daemon for Linux. It records login, failed-login,
 and logout events in a transactional SQLite journal and exposes a
 session-oriented API over a local Varlink socket. It replaces the
-`utmp`/`wtmp`/`btmp`/`lastlog` data paths with 64-bit timestamps and optional
-legacy compatibility files.
+`utmp`/`wtmp`/`btmp`/`lastlog` data paths with 64-bit timestamps. SQLite is
+the sole authoritative runtime store; sessd does not write wtmp, btmp, or
+lastlog, and PAM/native tools continue to maintain them. Existing legacy files
+are read offline only.
 
 **Status:** 0.1.0 is the first public release.
 
-The daemon runs as unprivileged `sessd` account. It refuses to start as root
-and requires only `CAP_NET_ADMIN` and `CAP_SYS_PTRACE`, which the service
-scripts and packages grant explicitly.
+The daemon runs as an unprivileged `sessd` account, refuses to start as root,
+and requires Linux >= 6.5 (`SO_PEERPIDFD`) with zero Linux capabilities
+(`CapInh=CapPrm=CapEff=CapBnd=CapAmb=0`, `NoNewPrivs=1`).
 
 ## Features
 
@@ -24,15 +26,16 @@ scripts and packages grant explicitly.
   daemon is down.
 - Varlink API with introspection and thin clients: `last2`, `who2`, `lastlog2`,
   `lastb2`.
-- Standalone PID monitoring through the kernel process connector, with a
-  `/proc` fallback and PID-reuse protection.
+- Peer pidfd PID monitoring through `SO_PEERPIDFD` at `accept(2)`, polled for
+  process exit with zero capabilities and no PID-reuse heuristics.
 - systemd-logind live-state merging with PAM/logind deduplication.
-- Container session IDs and host PID resolution through `SO_PEERCRED`.
-- Offline migration from binary wtmp/btmp/lastlog and SQLite wtmpdb/lastlog2.
+- Container session IDs; host PID resolution through `SO_PEERCRED`.
+- Offline import from binary wtmp/btmp/lastlog and SQLite wtmpdb/lastlog2;
+  offline inspection of external historical files with `last2 -f`/`lastb2 -f`.
 - systemd, OpenRC, runit, and Slackware init support; packages for Debian,
   Ubuntu, Fedora, Rocky Linux, openSUSE, Arch, Alpine, Void, Gentoo, and
   Slackware.
-- Optional legacy wtmp/btmp writer, off by default.
+- SQLite is the sole authoritative runtime store; no legacy wtmp/btmp writer.
 
 ## Quick start
 

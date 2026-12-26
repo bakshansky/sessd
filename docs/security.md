@@ -16,7 +16,7 @@ here. Operational recovery is covered in
 | PAM fallback spool | `/var/lib/sessd/spool/*.json` | Directory `2770 root:sessd`; files `0640`, setgid inheritance. |
 | Varlink socket | `/run/sessd/io.sessd` | Socket `0666`, directory `0755`; per-method authorization. |
 | Configuration | `/etc/sessd/sessd.conf` | Paths and log level; no secrets. |
-| Legacy wtmp/btmp | `/var/log/wtmp`, `/var/log/btmp` | Optional compatibility copy; only when the shadow writer is enabled. |
+| External legacy files | `/var/log/wtmp`, `/var/log/btmp`, `/var/log/lastlog` | Read offline only; never written by sessd. |
 
 `sessd` does not store passwords, password hashes, PAM conversation data, or
 environment variables. `PAM_RUSER` is remote-originated data. It is not persisted
@@ -52,33 +52,23 @@ Out of scope:
 
 ## Privilege model
 
-The daemon runs as dedicated `sessd` account and refuses to start as UID 0.
-Before opening the database or socket it verifies that the effective capability
-set is exactly `(1 << CAP_NET_ADMIN) | (1 << CAP_SYS_PTRACE)` -- bits 12 and 19,
-i.e. `(1<<12)|(1<<19)`. Extra effective, permitted, bounding, or ambient bits
-are rejected; a stray ambient bit would be inherited by PAM helpers.
-
-| Capability | Why it is needed |
-| :--- | :--- |
-| `CAP_NET_ADMIN` (bit 12) | Subscribe to `NETLINK_CONNECTOR` process events for the PID monitor. |
-| `CAP_SYS_PTRACE` (bit 19) | Read `/proc/<peer_pid>/stat` for sessions owned by other users; the start time resists PID reuse. |
-
-The systemd unit grants them with `AmbientCapabilities` and restricts the
-bounding set to the same two capabilities. OpenRC uses
-`supervise-daemon --capabilities`; the Void runit service and the Slackware
-`rc.sessd` script use `setpriv --inh-caps`/`--ambient-caps`. The daemon binary
-is not setuid. `pam_sessd.so` runs with the privileges of the PAM service
-because it executes inside that service, not as a separate privileged daemon.
+The daemon runs as dedicated `sessd` account, refuses to start as UID 0, and
+requires Linux >= 6.5 (`SO_PEERPIDFD`). Before opening the database or socket it
+verifies `/proc/self/status`: `CapInh`, `CapPrm`, `CapEff`, `CapBnd`, and
+`CapAmb` must all be 0, and `NoNewPrivs` must be 1. Any capability bit or a
+missing `NoNewPrivs` fails startup closed, so no capability can leak into PAM
+helpers or be gained across exec. The daemon binary is not setuid;
+`pam_sessd.so` runs with the privileges of the PAM service because it executes
+inside that service, not as a separate privileged daemon.
 
 ## systemd sandbox
 
 The shipped [sessd.service](../contrib/systemd/sessd.service) applies defense in
-depth beyond the non-root account and the capability check:
+depth beyond the non-root, zero-capability account:
 
 - `ProtectSystem=strict` makes the filesystem read-only except for explicitly
   writable paths. `StateDirectory=sessd` and `RuntimeDirectory=sessd` provide
-  the state and socket directories; `ReadWritePaths=-/var/log` keeps the log
-  directory writable across wtmp/btmp rotation.
+  the state and socket directories.
 - `ProtectHome=read-only`, `ProtectClock=yes`, `ProtectKernelLogs=yes`,
   `ProtectKernelModules=yes`, and `ProtectKernelTunables=yes` block unrelated
   host state.
@@ -87,7 +77,7 @@ depth beyond the non-root account and the capability check:
 - `MemoryDenyWriteExecute=yes` enforces W^X. The daemon does not enable
   SQLite's JIT or create executable mappings.
 - `SystemCallFilter=@system-service` limits the process to the service-call
-  set. `RestrictAddressFamilies=AF_UNIX AF_NETLINK` prevents INET sockets.
+  set. `RestrictAddressFamilies=AF_UNIX` prevents INET and netlink sockets.
 - `NoNewPrivileges=yes`, `RestrictRealtime=yes`, `RestrictSUIDSGID=yes`, and
   `LockPersonality=yes` block common escalation paths.
 - `UMask=0077` protects the daemon from process start until its own
@@ -116,11 +106,12 @@ is a reference example only. The AppArmor profile is installed and enforced on
 Debian:
 
 - [AppArmor profile](../contrib/apparmor/usr.sbin.sessd): a usrmerge-aware
-  `/usr/{sbin,bin}/sessd` profile allowing only the two capabilities, UNIX and
-  netlink sockets, the state, spool, runtime and config paths, `/proc`
-  status/stat reads, and the optional wtmp/btmp files. It explicitly denies
-  `/etc/shadow`, `/etc/gshadow`, `/etc/passwd`, `/etc/group`, kernel-module
-  controls, and `/sys`. Debian installs this profile; `ci-deep.yml`
+  `/usr/{sbin,bin}/sessd` profile allowing only UNIX sockets, the state, spool,
+  runtime and config paths, `/proc/self/status` and
+  `/proc/sys/kernel/random/boot_id` reads, and `/proc/1/environ` and
+  `/proc/1/root` for container detection. It explicitly denies
+  `/etc/shadow`, `/etc/gshadow`, `/etc/passwd`, `/etc/group`,
+  kernel-module controls, and `/sys`. Debian installs this profile; `ci-deep.yml`
   `sandbox-mac` enforces it on a disposable GitHub-hosted VM with
   `sudo -n systemctl enable --now apparmor.service` and checks
   `aa-status --enabled`. CI exercises AppArmor only; see
@@ -128,10 +119,10 @@ Debian:
 - [SELinux policy](../contrib/selinux/sessd.te): defines `sessd_t`,
   `sessd_exec_t`, `sessd_var_lib_t`, `sessd_spool_t`, `sessd_var_run_t`,
   `sessd_tmp_t`, and `sessd_etc_t`; the file contexts label the binary, config,
-  state, spool, and runtime paths. The module allows the daemon's socket,
-  netlink, state, and `/proc` access, and adds narrowly scoped rules for
-  `sshd_t` writing the spool and `sessd_t` connecting to the system bus. It is a
-  reference example; see [limitations.md](limitations.md) and
+  state, spool, and runtime paths. The module allows the daemon's UNIX socket,
+  state, and `/proc` access, and adds narrowly scoped rules for `sshd_t` writing
+  the spool and `sessd_t` connecting to the system bus. It is a reference
+  example; see [limitations.md](limitations.md) and
   [contrib/selinux/README.md](../contrib/selinux/README.md).
 
 ## Auditd and logging
@@ -153,16 +144,17 @@ PAM spooling) use the `LOG_AUTH` facility.
 ## Varlink authorization
 
 - `/run/sessd` is `0755 sessd:sessd`; `/run/sessd/io.sessd` is `0666`.
-- The server captures `struct ucred` with `SO_PEERCRED` immediately after
-  `accept(2)` and never re-reads it per message.
+- The server captures `struct ucred` and the peer pidfd with `SO_PEERCRED` and
+  `SO_PEERPIDFD` immediately after `accept(2)` and never re-reads credentials
+  per message.
 - Root-only methods: `Login`, `LoginConfirmed`, `LoginFailed`, `Confirm`,
   `Logout`, `Prune`, and `Lastb`.
 - Public methods: `Who`, `Last`, `Lastlog`, `Status`, `GetInfo`, and
   `GetInterfaceDescription`.
-- A live `LoginConfirmed`/`LoginFailed` may request `use_peer_pid=true`. The
-  PID comes from the kernel credentials, never from request data. The daemon
-  records the process start time to detect PID reuse. A replayed request uses
-  `use_peer_pid=false` and stores `pid=0`.
+- A live `LoginConfirmed`/`LoginFailed` takes the PID from the kernel
+  credentials, never from request data, and identifies the peer by its pidfd so
+  process exit closes the session without PID-reuse heuristics. A replayed
+  request has no live peer and stores `pid=0`.
 - A non-root caller of a write method receives
   `io.sessd.Error.PermissionDenied`; the attempt is logged to `LOG_AUTH` with
   the peer UID and method.
@@ -245,7 +237,7 @@ The current topology is described in [CI](development/ci.md):
   secrets are exposed to fork PRs.
 - `ci-deep.yml` (dispatch only): 17 jobs on GitHub-hosted `ubuntu-latest` and
   `ubuntu-24.04-arm`, with direct `sudo -n` on disposable ephemeral VMs for
-  rootful PAM, netlink, systemd, containerized, native aarch64, musl,
+  rootful PAM, pidfd monitoring, systemd, containerized, native aarch64, musl,
   sanitizers, Valgrind, coverage, fuzz smoke, docs, performance, and the
   `sandbox-mac` AppArmor check (`sudo -n systemctl enable --now
   apparmor.service`). No shared mutable state, no pinned command wrappers, no
@@ -268,7 +260,7 @@ Dispatch controls *which ref* and *which human* triggers a run, not *which
 bytes* root executes: a manual dispatch on `main` reaches root on the
 disposable GitHub VM via `sudo -n`. A compromised maintainer token or admin
 bypass therefore defeats every daemon control above on that host, including
-the capability mask, AppArmor profile, Varlink authorization, and the privacy
+the privilege gate, AppArmor profile, Varlink authorization, and the privacy
 of `history.db`. This is a residual risk of the topology, not a mitigated one:
 the VMs are ephemeral, but they still run checkout-derived code as root.
 

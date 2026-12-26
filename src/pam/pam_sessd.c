@@ -33,8 +33,6 @@
 #endif
 
 #define SESSD_PAM_DATA_KEY "sessd.session"
-#define SESSD_PAM_BOOT_ID_PATH "/proc/sys/kernel/random/boot_id"
-#define SESSD_PAM_STAT_SIZE 4096U
 
 SESSD_PAM_EXPORT int pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc,
                                          const char **argv);
@@ -88,98 +86,6 @@ text_or_empty(const char *value)
 }
 
 static int
-read_boot_id(char *out, size_t size)
-{
-	char    buffer[SESSD_MAX_BOOT_ID_LEN];
-	ssize_t count;
-	size_t  length;
-	int     fd;
-
-	if (out == NULL || size == 0U) {
-		return -EINVAL;
-	}
-	out[0] = '\0';
-	fd = open(SESSD_PAM_BOOT_ID_PATH, O_RDONLY | O_CLOEXEC);
-	if (fd < 0) {
-		return -errno;
-	}
-	count = read(fd, buffer, sizeof(buffer) - 1U);
-	if (count < 0) {
-		int saved_errno = errno;
-
-		(void)close(fd);
-		return -saved_errno;
-	}
-	(void)close(fd);
-	length = (size_t)count;
-	while (length > 0U && (buffer[length - 1U] == '\n' || buffer[length - 1U] == '\r')) {
-		length -= 1U;
-	}
-	buffer[length] = '\0';
-	return sessd_strlcpy(out, size, buffer);
-}
-
-static int
-read_self_start_ticks(int64_t *out_ticks)
-{
-	static const char path[] = "/proc/self/stat";
-	char              buffer[SESSD_PAM_STAT_SIZE];
-	const char       *cursor;
-	const char       *close_paren;
-	ssize_t           count;
-	int               fd;
-	int               field;
-
-	*out_ticks = 0;
-	fd = open(path, O_RDONLY | O_CLOEXEC);
-	if (fd < 0) {
-		return -errno;
-	}
-	count = read(fd, buffer, sizeof(buffer) - 1U);
-	if (count < 0) {
-		int saved_errno = errno;
-
-		(void)close(fd);
-		return -saved_errno;
-	}
-	(void)close(fd);
-	buffer[count] = '\0';
-	/* Start from the last ')' because field 2 (comm) may contain spaces and
-	 * even parentheses; counting from the left shift every later field. */
-	close_paren = strrchr(buffer, ')');
-	if (close_paren == NULL) {
-		return -EINVAL;
-	}
-	cursor = close_paren + 1;
-	while (*cursor == ' ') {
-		++cursor;
-	}
-	for (field = 3; field < 22; ++field) {
-		while (*cursor != '\0' && *cursor != ' ') {
-			++cursor;
-		}
-		while (*cursor == ' ') {
-			++cursor;
-		}
-		if (*cursor == '\0') {
-			return -EINVAL;
-		}
-	}
-	{
-		char     *end = NULL;
-		long long ticks;
-
-		errno = 0;
-		ticks = strtoll(cursor, &end, 10);
-		if (end == cursor || errno != 0 || ticks < 0) {
-			return -EINVAL;
-		}
-		*out_ticks = (int64_t)ticks;
-	}
-	return 0;
-}
-
-static bool
 looks_like_ip(const char *value)
 {
 	bool has_colon = false;
@@ -371,10 +277,6 @@ event_from_identity(struct sessd_spool_event *event, const char *event_id,
 	                            text_or_empty(identity->source_ip), "source_ip");
 	copy_optional_identity_text(event->container, sizeof(event->container),
 	                            text_or_empty(identity->container), "container");
-	copy_optional_identity_text(event->boot_id, sizeof(event->boot_id),
-	                            text_or_empty(identity->boot_id), "boot_id");
-	event->pid = identity->pid;
-	event->pid_start_ticks = identity->pid_start_ticks;
 	event->timestamp_us = now_us;
 	return 0;
 }
@@ -428,7 +330,7 @@ set_boolean(json_t *object, const char *key, bool value)
 }
 
 static json_t *
-event_parameters(const struct sessd_spool_event *event, bool live, const char *login_event_id)
+event_parameters(const struct sessd_spool_event *event, bool live)
 {
 	json_t *parameters = json_object();
 	bool    is_logout = event->kind == SESSD_SPOOL_LOGOUT;
@@ -438,15 +340,14 @@ event_parameters(const struct sessd_spool_event *event, bool live, const char *l
 	}
 	/* io.sessd.Logout requires exactly one of session_id or event_id. Prefer
 	 * the session id, because it is what the daemon can resolve; if we lack it,
-	 * fall back to the *login* event id from PAM session data. A fresh logout
-	 * UUID would look valid but maps to no session, so the logout would be lost.
-	 * event->event_id is only the spool file name here. For login/failed the
-	 * event_id is the idempotency key and has to be sent always. */
+	 * fall back to the *login* event id stored in the spool event. A fresh
+	 * logout UUID would look valid but maps to no session, so the logout would
+	 * be lost. For login/failed the event_id is the idempotency key and has to
+	 * be sent always. */
 	if (((!is_logout || event->session_id[0] == '\0') &&
 	     set_string(parameters, "event_id",
-	                (is_logout && login_event_id != NULL && login_event_id[0] != '\0')
-				? login_event_id
-				: event->event_id) != 0) ||
+	                (is_logout && event->login_event_id[0] != '\0') ? event->login_event_id
+	                                                                : event->event_id) != 0) ||
 	    set_string(parameters, "user", event->user) != 0 ||
 	    (event->session_id[0] != '\0' &&
 	     set_string(parameters, "session_id", event->session_id) != 0) ||
@@ -461,23 +362,10 @@ event_parameters(const struct sessd_spool_event *event, bool live, const char *l
 		return NULL;
 	}
 	if (event->kind == SESSD_SPOOL_LOGIN_CONFIRMED || event->kind == SESSD_SPOOL_LOGIN_FAILED) {
-		bool use_peer_pid = live && event->use_peer_pid;
-
-		if (set_boolean(parameters, "use_peer_pid", use_peer_pid) != 0) {
+		if (set_boolean(parameters, "use_peer_identity", live) != 0) {
 			json_decref(parameters);
 			return NULL;
 		}
-	} else {
-		if ((event->pid > 0 && set_integer(parameters, "pid", event->pid) != 0) ||
-		    (event->pid_start_ticks > 0 &&
-		     set_integer(parameters, "pid_start_ticks", event->pid_start_ticks) != 0)) {
-			json_decref(parameters);
-			return NULL;
-		}
-	}
-	if (event->boot_id[0] != '\0' && set_string(parameters, "boot_id", event->boot_id) != 0) {
-		json_decref(parameters);
-		return NULL;
 	}
 	if (event->kind == SESSD_SPOOL_LOGOUT) {
 		if (set_integer(parameters, "logout_us", event->timestamp_us) != 0) {
@@ -536,7 +424,7 @@ replay_dispatch(void *ctx, const struct sessd_spool_event *event)
 	default:
 		return SESSD_SPOOL_PERMANENT;
 	}
-	parameters = event_parameters(event, false, NULL);
+	parameters = event_parameters(event, false);
 	if (parameters == NULL) {
 		return SESSD_SPOOL_TRANSIENT_OTHER;
 	}
@@ -608,13 +496,12 @@ sessd_pam_record_failure(const struct sessd_pam_config     *config,
 		return rc;
 	}
 	event.kind = SESSD_SPOOL_LOGIN_FAILED;
-	event.use_peer_pid = true;
 	spool_ready = spool_event_write(&spool, config->spool_dir, &event);
 	rc = check_api_version(ops, ops_ctx);
 	if (rc != 0) {
 		return 0;
 	}
-	parameters = event_parameters(&event, true, NULL);
+	parameters = event_parameters(&event, true);
 	if (parameters == NULL) {
 		return 0;
 	}
@@ -654,7 +541,6 @@ open_event(const struct sessd_pam_config *config, const struct sessd_pam_identit
 	if (rc != 0) {
 		return rc;
 	}
-	event.use_peer_pid = true;
 	spool_ready = spool_event_write(&spool, config->spool_dir, &event);
 	if (sessd_strlcpy(out->event_id, sizeof(out->event_id), event_id) != 0) {
 		return -EINVAL;
@@ -664,7 +550,7 @@ open_event(const struct sessd_pam_config *config, const struct sessd_pam_identit
 	if (rc != 0) {
 		return 0;
 	}
-	parameters = event_parameters(&event, true, NULL);
+	parameters = event_parameters(&event, true);
 	if (parameters == NULL) {
 		return 0;
 	}
@@ -713,13 +599,17 @@ close_event(const struct sessd_pam_config *config, const struct sessd_pam_sessio
 	if (sessd_strlcpy(event.session_id, sizeof(event.session_id), session->session_id) != 0) {
 		return -EINVAL;
 	}
+	if (sessd_strlcpy(event.login_event_id, sizeof(event.login_event_id), session->event_id) !=
+	    0) {
+		return -EINVAL;
+	}
 
 	spool_ready = spool_event_write(&spool, config->spool_dir, &event);
 	rc = check_api_version(ops, ops_ctx);
 	if (rc != 0) {
 		return 0;
 	}
-	parameters = event_parameters(&event, false, session->event_id);
+	parameters = event_parameters(&event, false);
 	if (parameters == NULL) {
 		return 0;
 	}
@@ -803,8 +693,8 @@ log_ruser(pam_handle_t *pamh, const char *ruser)
 }
 
 static void
-gather_identity(pam_handle_t *pamh, struct sessd_pam_identity *identity, char *boot_id,
-                size_t boot_id_size, char *container, size_t container_size)
+gather_identity(pam_handle_t *pamh, struct sessd_pam_identity *identity, char *container,
+                size_t container_size)
 {
 	const void *item = NULL;
 
@@ -840,21 +730,6 @@ gather_identity(pam_handle_t *pamh, struct sessd_pam_identity *identity, char *b
 		           "sessd-pam: /proc/self/cgroup not available; container is unknown");
 	}
 	identity->container = container;
-	if (container[0] != '\0') {
-		/* In a private PID namespace /proc/self/status reports only the
-		 * container-local PID. Recording it as a host PID is wrong and could
-		 * point at a totally unrelated process, so leave it zero and let the
-		 * daemon take the real host PID from SO_PEERCRED on the live call. */
-		identity->pid = 0;
-		identity->pid_start_ticks = 0;
-	} else {
-		identity->pid = getpid();
-		if (read_self_start_ticks(&identity->pid_start_ticks) != 0) {
-			identity->pid_start_ticks = 0;
-		}
-	}
-	(void)read_boot_id(boot_id, boot_id_size);
-	identity->boot_id = boot_id;
 }
 
 static void
@@ -889,7 +764,6 @@ pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, const char **argv)
 	};
 	struct default_client_ctx client = { .config = &config };
 	struct sessd_pam_identity identity;
-	char                      boot_id[SESSD_MAX_BOOT_ID_LEN];
 	char                      container[SESSD_MAX_CONTAINER_LEN];
 	int                       rc;
 
@@ -898,7 +772,7 @@ pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, const char **argv)
 		return PAM_IGNORE;
 	}
 	parse_args(argc, argv, &config);
-	gather_identity(pamh, &identity, boot_id, sizeof(boot_id), container, sizeof(container));
+	gather_identity(pamh, &identity, container, sizeof(container));
 	if (identity.user == NULL || identity.user[0] == '\0') {
 		return PAM_IGNORE;
 	}
@@ -932,13 +806,12 @@ pam_sm_open_session(pam_handle_t *pamh, int flags, int argc, const char **argv)
 	struct sessd_pam_identity      identity;
 	struct sessd_pam_session_data  data;
 	struct sessd_pam_session_data *stored;
-	char                           boot_id[SESSD_MAX_BOOT_ID_LEN];
 	char                           container[SESSD_MAX_CONTAINER_LEN];
 	int                            rc;
 
 	(void)flags;
 	parse_args(argc, argv, &config);
-	gather_identity(pamh, &identity, boot_id, sizeof(boot_id), container, sizeof(container));
+	gather_identity(pamh, &identity, container, sizeof(container));
 	rc = sessd_pam_session_open(&config, &identity, &default_client_ops, &client, &data);
 	if (rc != 0) {
 		pam_syslog(pamh, LOG_WARNING, "sessd-pam: cannot build login event: %s",
@@ -973,13 +846,12 @@ pam_sm_close_session(pam_handle_t *pamh, int flags, int argc, const char **argv)
 	struct sessd_pam_session_data        empty;
 	const void                          *item = NULL;
 	const struct sessd_pam_session_data *session;
-	char                                 boot_id[SESSD_MAX_BOOT_ID_LEN];
 	char                                 container[SESSD_MAX_CONTAINER_LEN];
 	int                                  rc;
 
 	(void)flags;
 	parse_args(argc, argv, &config);
-	gather_identity(pamh, &identity, boot_id, sizeof(boot_id), container, sizeof(container));
+	gather_identity(pamh, &identity, container, sizeof(container));
 	empty = (struct sessd_pam_session_data){ 0 };
 	session = &empty;
 	if (pam_get_data(pamh, SESSD_PAM_DATA_KEY, &item) == PAM_SUCCESS && item != NULL) {

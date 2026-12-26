@@ -21,6 +21,7 @@ TOOL_GOLDEN_SOURCE=$ROOT
 
 tool_golden_init
 
+# golden-intent: main lifecycle no longer initializes or destroys the removed shadow writer
 tool_golden_case help --scenario help
 tool_golden_case version --scenario version
 tool_golden_case bad_flag --scenario bad_flag
@@ -33,7 +34,6 @@ tool_golden_case db_open_fail_after_detach --scenario db_open_fail_after_detach
 tool_golden_case varlink_fail --scenario varlink_fail
 tool_golden_case live_state_fail --scenario live_state_fail
 tool_golden_case pid_monitor_fail --scenario pid_monitor_fail
-tool_golden_case shadow_fail --scenario shadow_fail
 tool_golden_case daemon_run_ok --scenario daemon_run_ok
 tool_golden_case daemon_run_fail --scenario daemon_run_fail
 tool_golden_case daemonized_normal --scenario daemonized_normal

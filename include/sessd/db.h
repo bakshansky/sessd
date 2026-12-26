@@ -15,16 +15,17 @@
  * - SQLite allocation failures inside prepare/bind/step/sqlite3_str are
  *   reported as -EIO/-ENOMEM; recovery follows SQLite's documented OOM
  *   behavior and is not fault-injected by our tests.
- * - PID reuse: close_by_pid with match_start_ticks=false may close a stale
- *   row whose process ID was reused. Callers should pass a start time when
- *   the kernel provides one; see ADR-0009.
+ * - PID reuse: sessions are closed by session_id (session-logout or
+ *   SO_PEERPIDFD exit events) rather than by a host PID. The stored pid is
+ *   log-only and is never used to close a session; see ADR-0009.
  * - SQLite file-corruption fuzzing is out of scope for the DB layer.
  *   quick_check() detects damage, but no fuzz harness drives the parser.
  */
 
-/* Schema version is monotonic and checked at open; 0.1.0 has one version.
- * Default/max limits bound every read-model query; the prune batch bounds one
- * maintenance transaction so a large history cannot stall startup. */
+/* Schema version is monotonic and checked at open; version 1 is strict and
+ * incompatible with earlier version 1 databases. Default/max limits bound every
+ * read-model query; the prune batch bounds one maintenance transaction so a
+ * large history cannot stall startup. */
 #define SESSD_DB_SCHEMA_VERSION 1
 
 /**
@@ -70,8 +71,8 @@ enum sessd_event_status {
  * or empty and are stored as NULL.
  *
  * timestamp_us is microseconds since the Unix epoch; 0 (1970) is valid.
- * pid_start_ticks is field 22 of /proc/\<pid\>/stat at login time, 0 when
- * unknown. host is the remote hostname; source_ip is the normalized IP literal
+ * pid is the log-only host PID (from SO_PEERCRED, 0 on spool replay). host is
+ * the remote hostname; source_ip is the normalized IP literal
  * parsed from host, empty when host is not an IP. boot_id comes from
  * /proc/sys/kernel/random/boot_id, empty when unavailable. logout_us is the
  * terminal timestamp for a closed LOGOUT or FAILED row; it is 0 for an open
@@ -94,7 +95,6 @@ struct sessd_event_t {
 	const char             *source_ip;
 	const char             *container;
 	pid_t                   pid;
-	int64_t                 pid_start_ticks;
 	const char             *boot_id;
 	int64_t                 logout_us;
 };
@@ -136,8 +136,8 @@ struct sessd_event_lookup_t {
  * externally malformed CLOSED/ABORTED rows with a NULL logout are reported as
  * not logged in. source is "pam" for rows recorded by the daemon;
  * logind-only sessions are merged by live_state and never stored here.
- * status/type mirror the event row and pid / pid_start_ticks identify the
- * process for PID-monitor recovery (0 when unknown).
+ * status/type mirror the event row and pid is a log-only host PID (0 when
+ * unknown).
  */
 struct sessd_session_t {
 	char                    session_id[SESSD_UUID_STR_LEN];
@@ -154,7 +154,6 @@ struct sessd_session_t {
 	enum sessd_event_status status;
 	enum sessd_event_type   type;
 	pid_t                   pid;
-	int64_t                 pid_start_ticks;
 };
 
 /**
@@ -178,14 +177,12 @@ struct sessd_failed_t {
  * Produced by sessd_db_session_list_open() and freed with
  * sessd_db_open_sessions_free(). boot_id and session_id are NUL-terminated.
  * A row whose boot_id differs from the current boot is closed by
- * sessd_db_session_close_boot_mismatch(); pid and pid_start_ticks are used by
- * the PID monitor (0 when unknown).
+ * sessd_db_session_close_boot_mismatch(); pid is a log-only host PID.
  */
 struct sessd_open_session_t {
 	char    session_id[SESSD_UUID_STR_LEN];
 	char    boot_id[SESSD_MAX_BOOT_ID_LEN];
 	pid_t   pid;
-	int64_t pid_start_ticks;
 	int64_t login_us;
 };
 
@@ -747,31 +744,34 @@ int sessd_db_session_list_open(const struct sessd_db *db, struct sessd_open_sess
                                size_t *out_count);
 
 /**
- * sessd_db_session_close_by_pid() - close every open session for a process.
+ * sessd_db_session_close_by_session_id() - close one open session by id.
  * @param db open database handle.
- * @param pid process id to match; values <= 0 match nothing.
- * @param pid_start_ticks process start time from /proc/\<pid\>/stat; only
- *                     consulted when @p match_start_ticks is true.
- * @param match_start_ticks when true, only rows whose stored pid_start_ticks
- *                     equals @p pid_start_ticks are closed. A zero
- *                     @p pid_start_ticks means the start time is unknown and is
- *                     never treated as a match: no row is closed (fail-closed),
- *                     so an unreadable /proc cannot defeat PID-reuse protection
- *                     and close a different process's session. A negative start
- *                     time with this flag set is invalid (-EINVAL). When false,
- *                     match by pid only (legacy path for netlink exit events
- *                     that do not carry a start time), regardless of the stored
- *                     start time.
- * @param out_closed receives the number of closed rows; set to 0 on entry.
+ * @param session_id session to close.
+ * @param out_closed receives the number of closed rows (0 or 1).
  *
- * logout_us is set to timestamp_us: the login time is the last moment the
- * session is known to exist. See ADR-0009.
+ * Only a CONFIRMED LOGIN row with a NULL logout_us is closed. logout_us is set
+ * to timestamp_us: the login time is the last moment the session is known to
+ * exist. See ADR-0009.
  *
  * @return 0 on success, -EINVAL for invalid arguments, another negative errno
  *         on a database failure.
  */
-int sessd_db_session_close_by_pid(struct sessd_db *db, pid_t pid, int64_t pid_start_ticks,
-                                  bool match_start_ticks, int64_t *out_closed);
+int sessd_db_session_close_by_session_id(struct sessd_db *db, const char *session_id,
+                                         int64_t *out_closed);
+
+/**
+ * sessd_db_session_close_all_open() - close every open session at daemon start.
+ * @param db open database handle.
+ * @param out_closed receives the number of closed rows.
+ *
+ * A restarted daemon has no live pidfd for sessions left open by the previous
+ * process, so reconciliation closes them fail-closed. Only CONFIRMED LOGIN
+ * rows with a NULL logout_us are closed, with logout_us = timestamp_us.
+ *
+ * @return 0 on success, -EINVAL for invalid arguments, another negative errno
+ *         on a database failure.
+ */
+int sessd_db_session_close_all_open(struct sessd_db *db, int64_t *out_closed);
 
 /**
  * sessd_db_session_close_boot_mismatch() - close sessions from an old boot.

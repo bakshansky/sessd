@@ -17,7 +17,6 @@ subpackages="sessd-pam sessd-clients sessd-tools"
 # The system-accounts trigger creates the account at configure time; pre_install
 # is a build hook and must never run useradd on the build host.
 system_accounts="sessd"
-sessd_groups="utmp"
 sessd_homedir="/var/lib/sessd"
 sessd_shell="/sbin/nologin"
 sessd_descr="sessd session state daemon"

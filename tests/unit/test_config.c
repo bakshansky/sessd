@@ -232,10 +232,6 @@ test_defaults_without_file(void)
 	ASSERT_EQ_INT(config.log_level, SESSD_CONFIG_DEFAULT_LOG_LEVEL);
 	ASSERT_EQ_INT((int)config.prune_after_days, (int)SESSD_CONFIG_DEFAULT_PRUNE_AFTER_DAYS);
 	ASSERT_EQ_INT(config.live_state, SESSD_LIVE_STATE_AUTO);
-	ASSERT_TRUE(config.shadow_wtmp == false);
-	ASSERT_TRUE(config.shadow_btmp == false);
-	ASSERT_TRUE(strcmp(config.shadow_wtmp_path, SESSD_CONFIG_DEFAULT_WTMP_PATH) == 0);
-	ASSERT_TRUE(strcmp(config.shadow_btmp_path, SESSD_CONFIG_DEFAULT_BTMP_PATH) == 0);
 	ASSERT_EQ_INT((int)config.ignored_keys, 0);
 	ASSERT_TRUE(config.loaded_file == false);
 	return 0;
@@ -326,41 +322,6 @@ test_prune_after_days(void)
 	ASSERT_EQ_INT(write_config_file(large, "[general]\nprune_after_days = 36501\n"), 0);
 	ASSERT_EQ_INT(sessd_config_load(large, &config), -EINVAL);
 	(void)unlink(large);
-	return 0;
-}
-
-static int
-test_shadow_values(void)
-{
-	struct sessd_config config;
-	char                path[] = "/tmp/sessd-config-shadow-XXXXXX";
-	char                invalid[] = "/tmp/sessd-config-shadow-bad-XXXXXX";
-	char                defaults[] = "/tmp/sessd-config-shadow-defaults-XXXXXX";
-
-	ASSERT_EQ_INT(write_config_file(path, "[shadow]\n"
-	                                      "wtmp = yes\n"
-	                                      "btmp = true\n"
-	                                      "wtmp_path = /tmp/wtmp\n"
-	                                      "btmp_path = /tmp/btmp\n"),
-	              0);
-	ASSERT_EQ_INT(sessd_config_load(path, &config), 0);
-	ASSERT_TRUE(config.shadow_wtmp);
-	ASSERT_TRUE(config.shadow_btmp);
-	ASSERT_TRUE(strcmp(config.shadow_wtmp_path, "/tmp/wtmp") == 0);
-	ASSERT_TRUE(strcmp(config.shadow_btmp_path, "/tmp/btmp") == 0);
-	ASSERT_EQ_INT(unlink(path), 0);
-
-	ASSERT_EQ_INT(write_config_file(defaults, "[shadow]\nwtmp = true\n"), 0);
-	ASSERT_EQ_INT(sessd_config_load(defaults, &config), 0);
-	ASSERT_TRUE(config.shadow_wtmp);
-	ASSERT_TRUE(strcmp(config.shadow_wtmp_path, SESSD_CONFIG_DEFAULT_WTMP_PATH) == 0);
-	ASSERT_TRUE(strcmp(config.shadow_btmp_path, SESSD_CONFIG_DEFAULT_BTMP_PATH) == 0);
-	ASSERT_EQ_INT(unlink(defaults), 0);
-
-	ASSERT_EQ_INT(write_config_file(invalid, "[shadow]\nwtmp = maybe\n"), 0);
-	ASSERT_EQ_INT(sessd_config_load(invalid, &config), -EINVAL);
-	ASSERT_EQ_INT(config.error_code, CONFIG_ERR_INVALID_VALUE);
-	ASSERT_EQ_INT(unlink(invalid), 0);
 	return 0;
 }
 
@@ -525,21 +486,6 @@ test_log_level_warn(void)
 }
 
 static int
-test_unknown_shadow_key(void)
-{
-	struct sessd_config config;
-	char                path[] = "/tmp/sessd-config-shadow-unknown-XXXXXX";
-
-	ASSERT_EQ_INT(write_config_file(path, "[shadow]\nunknown_key = value\n"), 0);
-	ASSERT_EQ_INT(sessd_config_load(path, &config), 0);
-	ASSERT_EQ_INT((int)config.ignored_keys, 1);
-	ASSERT_TRUE(config.shadow_wtmp == false);
-	ASSERT_TRUE(config.shadow_btmp == false);
-	ASSERT_EQ_INT(unlink(path), 0);
-	return 0;
-}
-
-static int
 test_all_error_strings(void)
 {
 	static const struct {
@@ -566,39 +512,12 @@ test_all_error_strings(void)
 }
 
 static int
-test_boolean_spellings(void)
-{
-	struct sessd_config config;
-	char                path[] = "/tmp/sessd-config-bool-XXXXXX";
-
-	ASSERT_EQ_INT(write_config_file(path, "[shadow]\nwtmp = 1\nbtmp = 0\n"), 0);
-	ASSERT_EQ_INT(sessd_config_load(path, &config), 0);
-	ASSERT_TRUE(config.shadow_wtmp);
-	ASSERT_TRUE(!config.shadow_btmp);
-	ASSERT_EQ_INT(unlink(path), 0);
-	return 0;
-}
-
-static int
 test_socket_path_too_long(void)
 {
 	struct sessd_config config;
 	char                path[] = "/tmp/sessd-config-socket-long-XXXXXX";
 
 	ASSERT_EQ_INT(write_long_value(path, "general", "socket_path", SESSD_MAX_PATH_LEN), 0);
-	ASSERT_EQ_INT(sessd_config_load(path, &config), -EINVAL);
-	ASSERT_EQ_INT(config.error_code, CONFIG_ERR_PATH_TOO_LONG);
-	ASSERT_EQ_INT(unlink(path), 0);
-	return 0;
-}
-
-static int
-test_shadow_path_too_long(void)
-{
-	struct sessd_config config;
-	char                path[] = "/tmp/sessd-config-shadow-long-XXXXXX";
-
-	ASSERT_EQ_INT(write_long_value(path, "shadow", "wtmp_path", SESSD_MAX_PATH_LEN), 0);
 	ASSERT_EQ_INT(sessd_config_load(path, &config), -EINVAL);
 	ASSERT_EQ_INT(config.error_code, CONFIG_ERR_PATH_TOO_LONG);
 	ASSERT_EQ_INT(unlink(path), 0);
@@ -650,19 +569,6 @@ test_whitespace_dimensions(void)
 }
 
 static int
-test_boolean_false_word(void)
-{
-	struct sessd_config config;
-	char                path[] = "/tmp/sessd-config-bool-word-XXXXXX";
-
-	ASSERT_EQ_INT(write_config_file(path, "[shadow]\nbtmp = no\n"), 0);
-	ASSERT_EQ_INT(sessd_config_load(path, &config), 0);
-	ASSERT_TRUE(!config.shadow_btmp);
-	ASSERT_EQ_INT(unlink(path), 0);
-	return 0;
-}
-
-static int
 test_prune_non_numeric(void)
 {
 	struct sessd_config config;
@@ -671,19 +577,6 @@ test_prune_non_numeric(void)
 	ASSERT_EQ_INT(write_config_file(path, "[general]\nprune_after_days = nope\n"), 0);
 	ASSERT_EQ_INT(sessd_config_load(path, &config), -EINVAL);
 	ASSERT_EQ_INT(config.error_code, CONFIG_ERR_INVALID_VALUE);
-	ASSERT_EQ_INT(unlink(path), 0);
-	return 0;
-}
-
-static int
-test_shadow_btmp_path_too_long(void)
-{
-	struct sessd_config config;
-	char                path[] = "/tmp/sessd-config-shadow-btmp-long-XXXXXX";
-
-	ASSERT_EQ_INT(write_long_value(path, "shadow", "btmp_path", SESSD_MAX_PATH_LEN), 0);
-	ASSERT_EQ_INT(sessd_config_load(path, &config), -EINVAL);
-	ASSERT_EQ_INT(config.error_code, CONFIG_ERR_PATH_TOO_LONG);
 	ASSERT_EQ_INT(unlink(path), 0);
 	return 0;
 }
@@ -794,7 +687,7 @@ test_loaded_file_cleared_on_parse_error(void)
 static int
 test_locale_independent_keys(void)
 {
-	static const char   content[] = "[GENERAL]\nLOG_LEVEL = INFO\n[SHADOW]\nWTMP = TRUE\n";
+	static const char   content[] = "[GENERAL]\nLOG_LEVEL = INFO\n";
 	struct sessd_config config;
 	char                path[] = "/tmp/sessd-config-locale-XXXXXX";
 	char                saved[128] = "C";
@@ -814,7 +707,6 @@ test_locale_independent_keys(void)
 	(void)setlocale(LC_ALL, saved);
 	ASSERT_EQ_INT(rc, 0);
 	ASSERT_EQ_INT(config.log_level, LOG_INFO);
-	ASSERT_TRUE(config.shadow_wtmp);
 	ASSERT_EQ_INT(unlink(path), 0);
 	return 0;
 }
@@ -825,20 +717,15 @@ static const struct sessd_test_case cases[] = {
 	RUN_TEST(test_all_keys),
 	RUN_TEST(test_live_state_values),
 	RUN_TEST(test_prune_after_days),
-	RUN_TEST(test_shadow_values),
 	RUN_TEST(test_missing_file_fails),
 	RUN_TEST(test_unknown_keys_warn_and_continue),
 	RUN_TEST(test_invalid_log_level_fails),
 	RUN_TEST(test_log_level_warn),
-	RUN_TEST(test_unknown_shadow_key),
 	RUN_TEST(test_all_error_strings),
-	RUN_TEST(test_boolean_spellings),
 	RUN_TEST(test_socket_path_too_long),
-	RUN_TEST(test_shadow_path_too_long),
 	RUN_TEST(test_empty_key_fails),
 	RUN_TEST(test_section_too_long),
 	RUN_TEST(test_whitespace_dimensions),
-	RUN_TEST(test_boolean_false_word),
 	RUN_TEST(test_prune_non_numeric),
 	RUN_TEST(test_prune_overflow_and_trailing),
 	RUN_TEST(test_max_length_comment_line),
@@ -846,7 +733,6 @@ static const struct sessd_test_case cases[] = {
 	RUN_TEST(test_empty_section_rejected),
 	RUN_TEST(test_loaded_file_cleared_on_parse_error),
 	RUN_TEST(test_locale_independent_keys),
-	RUN_TEST(test_shadow_btmp_path_too_long),
 	RUN_TEST(test_malformed_section),
 	RUN_TEST(test_path_too_long_fails),
 	RUN_TEST(test_overlong_line_fails),

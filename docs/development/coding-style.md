@@ -119,9 +119,10 @@ lines as HTML comments.
   `sessd_copy_slice()` copies a length-bounded slice, and
   `sessd_strdup_or_null()` makes an owned copy. Only `sessd_copy_fixed()` and
   `sessd_copy_truncate()` are allowed to truncate.
-- `sessd_copy_fixed()` is only for fixed-width legacy wtmp/btmp fields. It
-  truncates and NUL-pads; the caller logs a warning because the format cannot
-  represent the full value.
+- `sessd_copy_fixed()` is only for offline external legacy format decoders and
+  importers (`sessd-wtmp`), never for the runtime daemon. It truncates and
+  NUL-pads; the caller logs a warning because the format cannot represent the
+  full value.
 - Check every allocation. `-ENOMEM` is a normal error path.
 - Free in reverse order of acquisition. Prefer one cleanup label in long
   functions.

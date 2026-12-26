@@ -6,7 +6,7 @@
  *
  * Production code under test: src/pam/proc_identity.c (sessd_pam_parse_cgroup,
  * sessd_pam_parse_mountinfo, sessd_pam_resolve_container) plus the
- * gather_identity() container->pid contract from src/pam/pam_sessd.c.
+ * gather_identity() container resolution contract from src/pam/pam_sessd.c.
  *
  * Layout:
  *   - xorshift32 PRNG seeded from SESSD_CONTAINER_SEED (or a fixed constant)
@@ -15,8 +15,7 @@
  *     polluted prefix, nested-container arrangement and mountinfo dialect.
  *   - universal invariants checked for EVERY case: rc == 0, NUL termination
  *     inside out_size, strlen(out) < out_size, determinism (two identical
- *     parses), and the gather_identity() rule "container != "" implies
- *     pid == 0 and pid_start_ticks == 0".
+ *     parses), and container resolution stability.
  *   - fixed vectors pin the parser's current decision for polluted prefixes
  *     and case handling.
  *   - three contract tests encode the documented contract (innermost valid ID
@@ -353,27 +352,17 @@ check_output_invariants(const char *out, size_t out_size)
 	return 0;
 }
 
-/* Model of gather_identity() in src/pam/pam_sessd.c: a non-empty container
- * forces both pid and pid_start_ticks to zero so the daemon takes the real
- * host PID from SO_PEERCRED. */
+/* Model of gather_identity() in src/pam/pam_sessd.c: the resolved container
+ * ID/name is stored verbatim in the PAM identity, and the daemon obtains the
+ * host PID from SO_PEERPIDFD on the live call (the spool carries no pid). */
 struct identity_model {
 	char container[SESSD_MAX_CONTAINER_LEN];
-	long pid;
-	long pid_start_ticks;
 };
 
 static void
-gather_identity_model(struct identity_model *identity, const char *container, long host_pid,
-                      long host_ticks)
+gather_identity_model(struct identity_model *identity, const char *container)
 {
 	(void)snprintf(identity->container, sizeof(identity->container), "%s", container);
-	if (identity->container[0] != '\0') {
-		identity->pid = 0;
-		identity->pid_start_ticks = 0;
-	} else {
-		identity->pid = host_pid;
-		identity->pid_start_ticks = host_ticks;
-	}
 }
 
 static int
@@ -381,14 +370,9 @@ check_gather_model(const char *container)
 {
 	struct identity_model identity;
 
-	gather_identity_model(&identity, container, 4242, 5678);
-	if (identity.container[0] != '\0') {
-		ASSERT_EQ_INT((int)identity.pid, 0);
-		ASSERT_EQ_INT((int)identity.pid_start_ticks, 0);
-	} else {
-		ASSERT_TRUE(identity.pid == 4242);
-		ASSERT_TRUE(identity.pid_start_ticks == 5678);
-	}
+	gather_identity_model(&identity, container);
+	ASSERT_TRUE(strcmp(identity.container, container) == 0 ||
+	            strlen(container) >= sizeof(identity.container));
 	return 0;
 }
 

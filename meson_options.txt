@@ -10,14 +10,6 @@ option(
 )
 
 option(
-	'shadow',
-	type: 'combo',
-	choices: ['auto', 'enabled', 'disabled'],
-	value: 'auto',
-	description: 'Legacy wtmp/btmp shadow writer (auto/enabled build it; disabled omits shadow.c)',
-)
-
-option(
 	'audit',
 	type: 'combo',
 	choices: ['auto', 'enabled', 'disabled'],

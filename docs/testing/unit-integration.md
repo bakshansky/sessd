@@ -51,17 +51,16 @@ suite split is also available through `--suite unit`, `--suite unit-heavy`, and
 | `session` | PENDING/CONFIRMED/CLOSED, idempotency, timeout, boot recovery |
 | `config` | INI parsing, defaults, invalid values, reload keys |
 | `varlink` | framing, limits, introspection, peers |
-| `pid-monitor` | netlink parser, /proc fallback, PID reuse and start ticks |
+| `pid-monitor` | pidfd PID monitoring, PID reuse, process exit |
 | `maintenance` | abort expired, boot mismatch, prune batches |
 | `pam-stack`, `pam` | real PAM stack, spool, replay, `api_version=1`, container identity |
 | `spool-replay` | file ordering, corrupt input, read errors, quotas, atomic publish |
-| `shadow` | 384-byte layout, logrotate, skip past unsigned 32-bit (2106) |
 | `live-state` | standalone/systemd merge, dedup, outage handling |
 | `clients`, `client-common`, `client-timestamp` | output, filters, JSON, timestamp parsing |
 | `util`, `util-wtmp` | strings, time, UUIDv7, legacy record parsing |
 
 The unit suite uses injectable operation tables and linker `--wrap` hooks; it
-does not need root, a real login service, systemd, or netlink privileges.
+does not need root, a real login service, systemd, or special privileges.
 
 ## Integration tests
 
@@ -72,7 +71,7 @@ The integration suite runs real binaries and sockets in a temporary directory:
   `lastb2`, `sessd-inspect`, and migration;
 - live-state and container/PID namespace behavior;
 - `db-permissions` (root and the `sessd` group needed; skips otherwise);
-- `pid-monitor-netlink` (rootful, `CAP_NET_ADMIN`);
+- `pid-monitor-netlink` (rootful, Linux >= 6.5 pidfd monitor);
 - chaos: DB corruption and disk full (`SESSD_CHAOS_TEST=1`);
 - reload, two-phase kill (`SESSD_RELOAD_TEST=1`, `SESSD_2PC_TEST=1`);
 - load throughput (`SESSD_LOAD_TEST=1`);
@@ -120,11 +119,12 @@ into a no-op.
 ## Rootful tests
 
 These tests need a root runner. Start the daemon through the packaged service
-or a capability wrapper, not as plain root. The relevant tests are:
+or as the unprivileged `sessd` account with no capabilities, not as plain root.
+The relevant tests are:
 
 - `pid-monitor-netlink` -- `tests/integration/test_pid_monitor_netlink.c` drives
-  the real `sessd_pid_monitor_default_ops()` netlink open/receive path and needs
-  `CAP_NET_ADMIN` plus host netlink;
+  the real pidfd monitor path on Linux >= 6.5 (`SO_PEERPIDFD`) on a rootful
+  runner with host PID visibility;
 - `pam-pid-namespace` -- `tests/integration/pam_pid_namespace.sh` creates a
   private PID namespace; it self-skips when the runner cannot (it exits 0 with
   a SKIP message rather than 77);
@@ -132,8 +132,7 @@ or a capability wrapper, not as plain root. The relevant tests are:
   `sessd` account/group (override with `SESSD_TEST_USER`), and `setpriv` or
   `runuser` to run the daemon as `sessd`;
 - `pam` -- real PAM stacks for `sshd`, `su`, `login`, `cron`;
-- `chaos-*` and `load-throughput` -- rootful container with mount/netlink
-  capabilities.
+- `chaos-*` and `load-throughput` -- rootful container with mount privileges.
 
 The package test scripts are separate from Meson and run in distribution
 containers; see [../packaging/](../packaging/).
