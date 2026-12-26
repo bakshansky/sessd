@@ -70,6 +70,7 @@ main(int argc, char **argv)
 	}
 	if (argc == 4 && strcmp(argv[1], "hold") == 0) {
 		const char *confdir = getenv("PAM_CONFDIR");
+		const char *deadline = getenv("PAM_HARNESS_HOLD_SECONDS");
 
 		if (confdir != NULL) {
 			rc = pam_start_confdir(argv[2], argv[3], &conv, confdir, &pamh);
@@ -84,6 +85,16 @@ main(int argc, char **argv)
 		if (rc != PAM_SUCCESS) {
 			(void)pam_end(pamh, rc);
 			return 4;
+		}
+		/* Fail-closed internal timeout for the hold mode: avoids relying on
+		 * an external timeout(1) utility (some images ship a Rust wrapper
+		 * that cannot exec under AppArmor). */
+		if (deadline != NULL && deadline[0] != '\0') {
+			long seconds = strtol(deadline, NULL, 10);
+
+			if (seconds > 0) {
+				(void)alarm((unsigned int)seconds);
+			}
 		}
 		{
 			/* Signal readiness on stderr with a plain write: the caller

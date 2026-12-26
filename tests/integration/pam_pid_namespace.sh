@@ -46,6 +46,24 @@ if [ ! -x "$SESSD" ] || [ ! -f "$PAM_MODULE" ] || [ ! -x "$HARNESS" ]; then
 	echo "pam-pid-namespace: SKIP daemon, PAM module, or harness is not built"
 	exit 77
 fi
+# Create the unprivileged sessd account on the host before entering a user
+# namespace, where /etc/passwd is read-only and useradd cannot lock it.
+if [ "$(id -u)" -eq 0 ] && ! id sessd >/dev/null 2>&1; then
+	i=0
+	while [ "$i" -lt 20 ]; do
+		if useradd --system --no-create-home --shell /usr/sbin/nologin sessd 2>/dev/null ||
+			id sessd >/dev/null 2>&1; then
+			break
+		fi
+		i=$((i + 1))
+		sleep 0.1
+	done
+	if ! id sessd >/dev/null 2>&1; then
+		echo "pam-pid-namespace: SKIP cannot create the unprivileged 'sessd' user on host"
+		exit 77
+	fi
+fi
+
 if [ "${SESSD_PID_NAMESPACE_INNER:-0}" != "1" ]; then
 	if ! command -v unshare >/dev/null 2>&1; then
 		echo "pam-pid-namespace: SKIP unshare is unavailable"

@@ -86,6 +86,10 @@ class Daemon:
 
     def sighup(self, needle):
         started = time.time()
+        # Drain any log lines still buffered from the previous step before
+        # raising SIGHUP, so a "no changes" check cannot observe an earlier
+        # "applied" line from the same daemon.err stream.
+        self.log_text()
         os.kill(self.process.pid, signal.SIGHUP)
         text = self.wait_log(needle)
         if time.time() - started > 2.0:

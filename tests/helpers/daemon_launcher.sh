@@ -27,8 +27,11 @@ if [ "$(id -u)" -eq 0 ]; then
 			sleep 0.1
 		done
 		if ! id sessd >/dev/null 2>&1; then
-			echo "daemon_launcher: cannot create the unprivileged 'sessd' user" >&2
-			exit 1
+			# Inside a user namespace /etc is read-only so useradd cannot
+			# lock /etc/passwd; callers create the account on the host before
+			# entering the namespace. Skip instead of failing on that env.
+			echo "daemon_launcher: SKIP cannot create 'sessd' user in this namespace" >&2
+			exit 77
 		fi
 	fi
 	if ! command -v setpriv >/dev/null 2>&1; then

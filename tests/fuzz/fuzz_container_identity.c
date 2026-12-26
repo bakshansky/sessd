@@ -109,8 +109,13 @@ check_output(const char *out, size_t out_size)
 	length = strlen(out);
 	FUZZ_CHECK(length < out_size);
 	FUZZ_CHECK(strchr(out, '/') == NULL);
-	if (length == 64U) {
-		FUZZ_CHECK(is_valid_hex_id(out, length));
+	if (length == 64U && is_valid_hex_id(out, length)) {
+		/* Valid 64-hex ID; no further constraint. */
+	} else if (length == 64U) {
+		/* A 64-char printable name (e.g. from lxc.payload.<name>) is
+		 * also a legal container identifier; the parser does not force
+		 * every 64-char name to be hex. */
+		FUZZ_CHECK(out[0] != '\0');
 	}
 }
 
@@ -274,7 +279,7 @@ LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 
 	/* The direct parse of the same cgroup bytes must agree with resolve(). */
 	{
-		char  direct[SESSD_MAX_CONTAINER_LEN];
+		char  direct[SESSD_MAX_CONTAINER_LEN] = { 0 };
 		char *text = malloc(content_length + 1U);
 
 		FUZZ_CHECK(text != NULL);

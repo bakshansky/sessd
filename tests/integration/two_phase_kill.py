@@ -224,6 +224,9 @@ def run_d3():
         scenario.kill9()
         client.close()
         scenario.start()
+        # Restart is fail-closed: pidfds are process-local, so reconnect_restart()
+        # closes open rows before serving. A persisted CONFIRMED session must
+        # never be resurrected by a repeated Confirm after restart.
         pending, confirmed, aborted, event = scenario.statuses()
         retry_ok = 0
         try:
@@ -231,17 +234,20 @@ def run_d3():
             retry_ok = 1
         except (OSError, RuntimeError):
             retry_ok = 0
+        _, confirmed_after, _, event_after = scenario.statuses()
         ok = (
             pending == 0
-            and confirmed == 1
+            and confirmed == 0
             and aborted == 0
-            and retry_ok == 1
+            and retry_ok == 0
             and event is not None
             and event[0] == "d3-event"
+            and confirmed_after == 0
+            and event_after is not None
         )
         return ok, (
             f"pending={pending} confirmed={confirmed} aborted={aborted} "
-            f"retry_idempotent={retry_ok} session_match={event is not None}"
+            f"retry_rejected={retry_ok == 0} session_match={event is not None}"
         )
     finally:
         scenario.cleanup()

@@ -131,17 +131,17 @@ startup_denials=$(denial_count)
 
 before_denials=$(denial_count)
 
-# Use GNU coreutils timeout explicitly: on some GitHub-hosted images
-# /usr/bin/timeout is a Rust wrapper that cannot exec under AppArmor.
-gnu_timeout=$(dpkg -L coreutils 2>/dev/null | grep -E '^/usr/bin/timeout$' || true)
-if [ -z "$gnu_timeout" ] || [ ! -x "$gnu_timeout" ]; then
-	gnu_timeout=/usr/bin/timeout
-fi
+# Run pam-harness directly with its internal alarm-based hold timeout:
+# some GitHub-hosted images ship a Rust timeout(1) that cannot exec under
+# AppArmor. PAM_HARNESS_HOLD_SECONDS=8 maps SIGALRM termination to exit 124.
 set +e
-PAM_CONFDIR="$TMP/pam" "$gnu_timeout" 8 "$PAM_HARNESS" hold sessd-mac-test root \
+PAM_CONFDIR="$TMP/pam" PAM_HARNESS_HOLD_SECONDS=8 "$PAM_HARNESS" hold sessd-mac-test root \
 	>"$TMP/pam.out" 2>"$TMP/pam.err"
 pam_status=$?
 set -e
+if [ "$pam_status" -eq 142 ]; then
+	pam_status=124
+fi
 [ "$pam_status" -eq 0 ] || [ "$pam_status" -eq 124 ] ||
 	fail "PAM session open failed (status $pam_status): $(cat "$TMP/pam.err")"
 systemctl is-active --quiet sessd.service || fail "sessd died after PAM login"
