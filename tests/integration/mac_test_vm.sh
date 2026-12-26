@@ -131,8 +131,14 @@ startup_denials=$(denial_count)
 
 before_denials=$(denial_count)
 
+# Use GNU coreutils timeout explicitly: on some GitHub-hosted images
+# /usr/bin/timeout is a Rust wrapper that cannot exec under AppArmor.
+gnu_timeout=$(dpkg -L coreutils 2>/dev/null | grep -E '^/usr/bin/timeout$' || true)
+if [ -z "$gnu_timeout" ] || [ ! -x "$gnu_timeout" ]; then
+	gnu_timeout=/usr/bin/timeout
+fi
 set +e
-PAM_CONFDIR="$TMP/pam" /usr/bin/timeout 8 "$PAM_HARNESS" hold sessd-mac-test root \
+PAM_CONFDIR="$TMP/pam" "$gnu_timeout" 8 "$PAM_HARNESS" hold sessd-mac-test root \
 	>"$TMP/pam.out" 2>"$TMP/pam.err"
 pam_status=$?
 set -e

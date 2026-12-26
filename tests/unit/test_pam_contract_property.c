@@ -653,6 +653,7 @@ pc_write_raw_file(const char *directory, const char *name, const char *content)
 	return written == (ssize_t)length ? 0 : -EIO;
 }
 
+#if defined(__GLIBC__)
 static json_t *
 pc_load_single_spool_json(const char *directory)
 {
@@ -1249,7 +1250,6 @@ test_state_sidecar_trust(void)
 	return 0;
 }
 
-#if defined(__GLIBC__)
 /* T5 - PID provenance.                                                       */
 
 static int

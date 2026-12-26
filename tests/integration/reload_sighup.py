@@ -19,6 +19,9 @@ import signal
 import socket
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "helpers"))
+from daemon_launcher import daemon_argv
 import tempfile
 import time
 
@@ -52,7 +55,7 @@ class Daemon:
         write_config(self.config, self.directory)
         self.log = open(self.log_path, "wb")
         self.process = subprocess.Popen(
-            [SESSD, "--foreground", "--config", self.config],
+            daemon_argv([SESSD, "--foreground", "--config", self.config], self.config),
             stdout=subprocess.DEVNULL,
             stderr=self.log,
         )

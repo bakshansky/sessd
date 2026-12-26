@@ -239,10 +239,14 @@ def t3_exit_matrix(rep, bins, tmp):
     try:
         r = run(daemon, "--bogus")
         rep.check("T3:daemon:usage2", r.returncode == 2, r.returncode)
-        if shutil.which("capsh"):
+        # Prefer setpriv: capsh on older libcap (Ubuntu 22.04) lacks
+        # --no-new-privs and prints usage instead of exec'ing the daemon.
+        # Clear CapInh as well so require_unprivileged() reaches config
+        # parsing with zero capability sets.
+        if shutil.which("setpriv"):
+            wrapped = [shutil.which("setpriv"), "--inh-caps=-all", "--no-new-privs"]
+        elif shutil.which("capsh"):
             wrapped = [shutil.which("capsh"), "--caps=", "--no-new-privs", "--", "-c"]
-        elif shutil.which("setpriv"):
-            wrapped = [shutil.which("setpriv"), "--no-new-privs"]
         else:
             wrapped = []
         if wrapped:

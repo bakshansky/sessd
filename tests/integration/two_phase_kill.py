@@ -21,6 +21,9 @@ import socket
 import sqlite3
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "helpers"))
+from daemon_launcher import daemon_argv
 import tempfile
 import time
 
@@ -59,7 +62,7 @@ class Scenario:
         env = dict(os.environ)
         env["SESSD_READY_FD"] = str(write_fd)
         self.daemon = subprocess.Popen(
-            [SESSD, "--foreground", "--config", self.config_path],
+            daemon_argv([SESSD, "--foreground", "--config", self.config_path], self.config_path),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             pass_fds=(write_fd,),

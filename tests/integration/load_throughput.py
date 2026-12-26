@@ -11,6 +11,9 @@ import signal
 import socket
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "helpers"))
+from daemon_launcher import daemon_argv
 import tempfile
 import threading
 import time
@@ -59,7 +62,7 @@ def main():
     daemon_err_path = os.path.join(tmp, "daemon.err")
     daemon_err = open(daemon_err_path, "w", encoding="utf-8")
     daemon = subprocess.Popen(
-        [SESSD, "--foreground", "--config", config],
+        daemon_argv([SESSD, "--foreground", "--config", config], config),
         stdout=subprocess.DEVNULL,
         stderr=daemon_err,
         text=True,

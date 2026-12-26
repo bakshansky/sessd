@@ -59,11 +59,29 @@ if [ "$(id -u)" -eq 0 ]; then
 			exit 1
 		}
 	fi
+	# Fixed daemon spool dir is root:root 0700 in rootful CI; hand it to
+	# sessd so PAM spool replay can read it (zero-cap daemon, no root).
+	if [ -d /var/lib/sessd/spool ]; then
+		chown sessd:sessd /var/lib/sessd/spool || {
+			echo "daemon_launcher: cannot chown /var/lib/sessd/spool to sessd" >&2
+			exit 1
+		}
+		chmod u+rwx /var/lib/sessd/spool || {
+			echo "daemon_launcher: cannot chmod /var/lib/sessd/spool for sessd" >&2
+			exit 1
+		}
+	fi
 	exec setpriv --reuid=sessd --regid=sessd --clear-groups \
 		--bounding-set=-all --no-new-privs -- "$@"
 fi
-if [ "$(awk '/^NoNewPrivs:/{print $2}' /proc/self/status)" != "1" ] &&
-   command -v capsh >/dev/null 2>&1; then
-	exec capsh --caps= --no-new-privs -- -c 'exec "$@"' sh "$@"
+if [ "$(awk '/^NoNewPrivs:/{print $2}' /proc/self/status)" != "1" ]; then
+	# Prefer setpriv --no-new-privs: capsh on older libcap (Ubuntu 22.04)
+	# does not accept --no-new-privs and prints its usage instead of exec.
+	if command -v setpriv >/dev/null 2>&1; then
+		exec setpriv --inh-caps=-all --no-new-privs -- "$@"
+	fi
+	if command -v capsh >/dev/null 2>&1; then
+		exec capsh --caps= --no-new-privs -- -c 'exec "$@"' sh "$@"
+	fi
 fi
 exec "$@"
