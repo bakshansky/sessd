@@ -8,6 +8,7 @@
 # unavailable rather than risk the host filesystem.
 set -eu
 
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 
 SESSD=${1:?usage: chaos_disk_full.sh SESSD PAM_MODULE PAM_HARNESS CALL}
 PAM_MODULE=${2:?}
@@ -71,16 +72,28 @@ log_level = debug
 CONF
 
 start_daemon() {
+	rm -f "$TMP/io.sessd"
 	"$ROOT/tests/helpers/daemon_launcher.sh" "$SESSD" --foreground --config "$TMP/sessd.conf" >"$TMP/daemon.out" 2>"$TMP/daemon.err" &
 	DAEMON_PID=$!
 	i=0
 	while [ "$i" -lt 100 ]; do
-		[ -S "$TMP/io.sessd" ] && return 0
+		[ -S "$TMP/io.sessd" ] && break
+		kill -0 "$DAEMON_PID" 2>/dev/null || return 1
+		sleep 0.1
+		i=$((i + 1))
+	done
+	[ -S "$TMP/io.sessd" ] || return 1
+	kill -0 "$DAEMON_PID" 2>/dev/null || return 1
+	i=0
+	while [ "$i" -lt 20 ]; do
+		call_json io.sessd.Status '{}' >/dev/null 2>&1 && return 0
+		kill -0 "$DAEMON_PID" 2>/dev/null || return 1
 		sleep 0.1
 		i=$((i + 1))
 	done
 	return 1
 }
+
 
 stop_daemon() {
 	[ -n "$DAEMON_PID" ] || return 0

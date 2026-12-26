@@ -753,11 +753,14 @@ jobs:
       - name: Redact logs before upload
         if: always()
         run: |
-          set -eo pipefail
-          python3 tools/dev/self_healing.py redact \
-            build-cov/meson-logs/testlog.txt -o testlog.redacted.txt
-          python3 tools/dev/self_healing.py redact \
-            coverage.xml -o coverage.redacted.xml
+          if [ -f build-cov/meson-logs/testlog.txt ]; then
+            python3 tools/dev/self_healing.py redact \
+              build-cov/meson-logs/testlog.txt -o testlog.redacted.txt
+          fi
+          if [ -f coverage.xml ]; then
+            python3 tools/dev/self_healing.py redact \
+              coverage.xml -o coverage.redacted.xml
+          fi
 
       - name: Upload coverage artifact
         if: always()
@@ -1323,11 +1326,20 @@ jobs:
             openssh-server sshpass expect cron login passwd libpam-modules
 
       # Fail fast with a clear message when the host is not a real systemd VM.
+      # Apt installs can leave systemd transiently in 'starting', so wait for
+      # it to settle before treating any other state as a hard failure.
       - name: Verify systemd prerequisites
         shell: bash
         run: |
           set -eo pipefail
-          state=$(systemctl is-system-running 2>/dev/null || true)
+          state=''
+          for _ in $(seq 1 60); do
+            state=$(systemctl is-system-running 2>/dev/null || true)
+            case "$state" in
+              running|degraded) break ;;
+            esac
+            sleep 2
+          done
           case "$state" in
             running|degraded) ;;
             *)
@@ -1360,6 +1372,23 @@ jobs:
           sudo -n install -Dm0644 config/sessd.conf /etc/sessd/sessd.conf
           sudo -n install -Dm0644 contrib/systemd/sessd.service /etc/systemd/system/sessd.service
           sudo -n systemctl daemon-reload
+          # Installing libpam-systemd can leave systemd transiently 'starting';
+          # wait for it to settle again before running the live tests.
+          state=''
+          for _ in $(seq 1 60); do
+            state=$(systemctl is-system-running 2>/dev/null || true)
+            case "$state" in
+              running|degraded) break ;;
+            esac
+            sleep 2
+          done
+          case "$state" in
+            running|degraded) ;;
+            *)
+              echo "ERROR: systemctl is-system-running is '$state' (expected running or degraded); this job needs a real systemd VM with PID 1" >&2
+              exit 1
+              ;;
+          esac
 
       - name: Real systemd, logind, and machinectl
         run: |
@@ -1600,7 +1629,11 @@ jobs:
               set -e
               apk add --no-cache --no-chown meson ninja gcc musl-dev linux-headers \
                 sqlite-dev jansson-dev audit-dev linux-pam-dev libcap bash
-              cp -a /src /tmp/sessd-src
+              # /tmp is a tmpfs without CAP_FOWNER: cp -a cannot preserve
+              # ownership or mode, so copy the contents and make them writable.
+              mkdir -p /tmp/sessd-src
+              cp -R /src/. /tmp/sessd-src/
+              chmod -R u+w /tmp/sessd-src
               cd /tmp/sessd-src
               rm -rf build build-verify build-fuzz build-cov
               meson setup build -Dtests=true
@@ -1680,6 +1713,15 @@ jobs:
             --shell /usr/sbin/nologin sessd
           sudo -n install -Dm0755 build-mac/sessd /usr/sbin/sessd
           sudo -n install -Dm0644 config/sessd.conf /etc/sessd/sessd.conf
+          # The AppArmor profile does not grant D-Bus AddMatch privileges; run
+          # the daemon in standalone live-state mode for this MAC test.
+          sudo -n tee /etc/sessd/sessd.conf >/dev/null <<'CONF'
+          [general]
+          live_state = disabled
+          CONF
+          plugindir=$(dirname "$(find /usr/lib /lib -name pam_unix.so -print -quit)")
+          sudo -n install -Dm0644 build-mac/src/pam/pam_sessd.so \
+            "$plugindir/pam_sessd.so"
           sudo -n install -Dm0644 contrib/systemd/sessd.service /etc/systemd/system/sessd.service
           sudo -n install -Dm0644 contrib/tmpfiles.d/sessd.conf /usr/lib/tmpfiles.d/sessd.conf
           sudo -n systemctl daemon-reload

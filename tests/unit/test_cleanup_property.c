@@ -22,6 +22,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <ftw.h>
 #include <limits.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -537,29 +538,53 @@ fixture_paths(struct fixture *fixture, const char *root)
 	(void)snprintf(fixture->config_path, sizeof(fixture->config_path), "%s/sessd.conf", root);
 }
 
+static int
+fixture_unlink_cb(const char *path, const struct stat *st, int typeflag, struct FTW *ftwbuf)
+{
+	(void)st;
+	(void)ftwbuf;
+	switch (typeflag) {
+	case FTW_F:
+	case FTW_SL:
+	case FTW_SLN:
+		if (unlink(path) != 0 && errno != ENOENT) {
+			return -1;
+		}
+		return 0;
+	case FTW_D:
+	case FTW_DP:
+		if (rmdir(path) != 0 && errno != ENOENT) {
+			return -1;
+		}
+		return 0;
+	case FTW_DNR:
+	case FTW_NS:
+	default:
+		return 0;
+	}
+}
+
 static void
 fixture_remove_tree(const char *root)
 {
-	char command[SESSD_MAX_PATH_LEN + 64U];
-	int  ignored;
-
-	(void)snprintf(command, sizeof(command), "rm -rf -- '%s'", root);
-	// NOLINTNEXTLINE(bugprone-command-processor,cert-env33-c): fixture uses fixed rm -rf/mkdir with a quoted temp path
-	ignored = system(command);
-	(void)ignored;
+	if (nftw(root, fixture_unlink_cb, 16, FTW_DEPTH | FTW_PHYS) != 0 && errno != ENOENT) {
+		return;
+	}
 }
 
 static void
 fixture_create_tree(const char *root)
 {
-	char command[SESSD_MAX_PATH_LEN + 128U];
-	int  ignored;
+	char spool_dir[SESSD_MAX_PATH_LEN];
 
 	fixture_remove_tree(root);
-	(void)snprintf(command, sizeof(command), "mkdir -p -- '%s/spool'", root);
-	// NOLINTNEXTLINE(bugprone-command-processor,cert-env33-c): fixture uses fixed rm -rf/mkdir with a quoted temp path
-	ignored = system(command);
-	(void)ignored;
+	if (mkdir(root, 0700) != 0 && errno != EEXIST) {
+		return;
+	}
+	(void)snprintf(spool_dir, sizeof(spool_dir), "%s/spool", root);
+	if (mkdir(spool_dir, 0700) != 0 && errno != EEXIST) {
+		return;
+	}
 }
 
 /* Fake Varlink server                                                 */

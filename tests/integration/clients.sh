@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 #
 # Client integration: seed the history database directly, start the daemon,
-# and compare the session-oriented clients with a 384-byte shadow wtmp and
-# classic last where the platform provides util-linux last -f.
+# and compare the session-oriented clients with a 384-byte wtmp and classic
+# last where the platform provides util-linux last -f.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -68,10 +68,6 @@ db_path = $TMP/history.db
 socket_path = $TMP/io.sessd
 live_state = disabled
 log_level = debug
-
-[shadow]
-wtmp = false
-btmp = false
 CONF
 
 # First start creates the schema; we insert the fixture directly only after that, because sqlite reject an INSERT into a table that does not exist yet.

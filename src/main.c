@@ -854,10 +854,10 @@ main(int argc, char **argv)
 	if (!init_live_state(&state, &exit_code)) {
 		return exit_code;
 	}
-	replay_spool(&state);
 	if (!reconcile_restart(&state, &exit_code)) {
 		return exit_code;
 	}
+	replay_spool(&state);
 	if (!init_pid_monitor(&state, &exit_code)) {
 		return exit_code;
 	}
