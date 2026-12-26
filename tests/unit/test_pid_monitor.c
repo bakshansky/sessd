@@ -456,10 +456,102 @@ test_guards(void)
 	return 0;
 }
 
+/**
+ * test_retained_pidfd_bounded_capacity() - a closed Varlink socket leaves its
+ * peer pidfd retained for a bounded grace period so a live PAM process can
+ * still be observed on exit. When the fixed table fills, registering a new
+ * peer evicts the oldest retained descriptor, never a bound session.
+ */
+static int
+test_retained_pidfd_bounded_capacity(void)
+{
+	struct fixture fixture;
+	int            first_retained;
+	int            bound_pidfd;
+	int            fresh_pidfd;
+
+	ASSERT_EQ_INT(fixture_init(&fixture, 1000), 0);
+	first_retained = (int)syscall(SYS_pidfd_open, getpid(), 0U);
+	ASSERT_TRUE(first_retained >= 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_register_pidfd(&fixture.monitor, first_retained, getpid()),
+	              0);
+
+	/* Fill all slots with bound sessions. */
+	for (size_t index = 1; index < SESSD_MAX_PIDFDS; ++index) {
+		int fd = (int)syscall(SYS_pidfd_open, getpid(), 0U);
+
+		ASSERT_TRUE(fd >= 0);
+		ASSERT_EQ_INT(sessd_pid_monitor_register_pidfd(&fixture.monitor, fd, getpid()), 0);
+		ASSERT_EQ_INT(sessd_pid_monitor_bind_session(&fixture.monitor, fd, "bound-session"),
+		              0);
+	}
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_count(&fixture.monitor), SESSD_MAX_PIDFDS);
+	/* A full table of bound sessions fails closed. */
+	bound_pidfd = (int)syscall(SYS_pidfd_open, getpid(), 0U);
+	ASSERT_TRUE(bound_pidfd >= 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_register_pidfd(&fixture.monitor, bound_pidfd, getpid()),
+	              -ENOSPC);
+	(void)close(bound_pidfd);
+
+	/* Mark the first descriptor as retained from a closed socket, with a
+	 * later deadline than the others, so it is evicted first. */
+	ASSERT_EQ_INT(sessd_pid_monitor_retain_pidfd(&fixture.monitor, first_retained, 3000), 0);
+	fresh_pidfd = (int)syscall(SYS_pidfd_open, getpid(), 0U);
+	ASSERT_TRUE(fresh_pidfd >= 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_register_pidfd(&fixture.monitor, fresh_pidfd, getpid()), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_count(&fixture.monitor), SESSD_MAX_PIDFDS);
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_at(&fixture.monitor, SESSD_MAX_PIDFDS - 1U),
+	              fresh_pidfd);
+
+	/* Retired entries leave the poll set without touching bound sessions. */
+	ASSERT_EQ_INT(sessd_pid_monitor_retain_pidfd(&fixture.monitor, fresh_pidfd, 2000), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_retire_due(&fixture.monitor, 1999), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_count(&fixture.monitor), SESSD_MAX_PIDFDS);
+	ASSERT_EQ_INT(sessd_pid_monitor_retire_due(&fixture.monitor, 2000), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_count(&fixture.monitor), SESSD_MAX_PIDFDS - 1U);
+
+	fixture_destroy(&fixture);
+	return 0;
+}
+
+/**
+ * test_explicit_logout_unbinds_pidfd() - an explicit io.sessd.Logout clears
+ * the pidfd binding so a later pidfd exit cannot close a different session
+ * that reused the same session id or double-close the same row.
+ */
+static int
+test_explicit_logout_unbinds_pidfd(void)
+{
+	struct fixture fixture;
+	int            pidfd;
+
+	ASSERT_EQ_INT(fixture_init(&fixture, 1000), 0);
+	pidfd = (int)syscall(SYS_pidfd_open, getpid(), 0U);
+	ASSERT_TRUE(pidfd >= 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_register_pidfd(&fixture.monitor, pidfd, getpid()), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_bind_session(&fixture.monitor, pidfd, "logout-unbind"), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_count(&fixture.monitor), 1U);
+
+	ASSERT_EQ_INT(sessd_pid_monitor_unbind_session(&fixture.monitor, "logout-unbind"), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_pidfd_count(&fixture.monitor), 0U);
+	/* Idempotent when no binding remains. */
+	ASSERT_EQ_INT(sessd_pid_monitor_unbind_session(&fixture.monitor, "logout-unbind"), 0);
+	ASSERT_EQ_INT(sessd_pid_monitor_unbind_session(NULL, "logout-unbind"), -EINVAL);
+	ASSERT_EQ_INT(sessd_pid_monitor_unbind_session(&fixture.monitor, NULL), -EINVAL);
+
+	fixture_destroy(&fixture);
+	return 0;
+}
+
 static const struct sessd_test_case cases[] = {
-	RUN_TEST(test_pidfd_exit_closes_session),   RUN_TEST(test_pidfd_reuses_no_caps),
-	RUN_TEST(test_peer_pidfd_identity),         RUN_TEST(test_pending_abort_uses_short_timer),
-	RUN_TEST(test_abort_runs_when_db_degraded), RUN_TEST(test_guards),
+	RUN_TEST(test_pidfd_exit_closes_session),
+	RUN_TEST(test_pidfd_reuses_no_caps),
+	RUN_TEST(test_peer_pidfd_identity),
+	RUN_TEST(test_pending_abort_uses_short_timer),
+	RUN_TEST(test_abort_runs_when_db_degraded),
+	RUN_TEST(test_guards),
+	RUN_TEST(test_retained_pidfd_bounded_capacity),
+	RUN_TEST(test_explicit_logout_unbinds_pidfd),
 };
 
 TEST_MAIN(cases)

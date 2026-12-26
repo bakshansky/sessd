@@ -146,30 +146,32 @@ cat >"$PAM_SERVICE" <<PAM
 account required pam_permit.so
 session optional $PAM_MODULE socket_path=$TMP/io.sessd spool_dir=$SPOOL timeout_ms=500
 PAM
+# An API-level DatabaseUnavailable is a live-daemon response, not a transport
+# failure: pam_sessd classifies it as TRANSIENT_OTHER and removes its spool
+# entry. Verify no stale replayable event is left behind, then restart on the
+# underlying filesystem to prove the DB recovers cleanly.
 "$PAM_HARNESS" sessd-disk-full disk || fail "PAM login failed after freeing space"
 i=0
 while [ "$i" -lt 50 ]; do
-	[ -n "$(ls -A "$SPOOL"/ 2>/dev/null)" ] && break
+	[ -z "$(ls -A "$SPOOL"/ 2>/dev/null)" ] && break
 	sleep 0.1
 	i=$((i + 1))
 done
-[ -n "$(ls -A "$SPOOL"/ 2>/dev/null)" ] || fail "PAM did not spool an event"
+[ -z "$(ls -A "$SPOOL"/ 2>/dev/null)" ] || fail "PAM spooled an API-level DB error"
 
 stop_daemon
-# The spool lives inside the tmpfs, so copy it out before unmounting or the
-# replay evidence disappear with the filesystem we are tearing down.
-mkdir -p "$TMP/spool-save"
-cp -a "$SPOOL"/. "$TMP/spool-save/"
-umount /var/lib/sessd
+if ! umount /var/lib/sessd; then
+	fail "cannot unmount the disk-full tmpfs"
+fi
 MOUNTED=0
 # daemon_launcher.sh chowns the --config parent dir ($TMP) and the spool, but
 # the DB path below lives in /var/lib/sessd on the underlying filesystem. Hand
-# that directory to the sessd account so the daemon can open history.db there.
+# that directory and any leftover DB files to the sessd account.
 chown sessd:sessd /var/lib/sessd
 chmod 0750 /var/lib/sessd
+chown sessd:sessd /var/lib/sessd/history.db /var/lib/sessd/history.db.lock 2>/dev/null || true
 install -d -m 700 "$SPOOL"
 rm -f "$SPOOL"/*.json "$SPOOL"/*.state
-cp -a "$TMP/spool-save"/. "$SPOOL"/
 
 start_daemon || fail "daemon did not restart on the underlying filesystem"
 status=$(call_json io.sessd.Status '{}')
@@ -182,19 +184,17 @@ assert p["db_degraded_reason"] == "none", p
 assert p["healthy"] is True, p
 ' || fail "Status did not recover after freeing space: $status"
 
-i=0
-while [ "$i" -lt 50 ]; do
-	[ -z "$(ls -A "$SPOOL"/ 2>/dev/null)" ] && break
-	sleep 0.1
-	i=$((i + 1))
-done
-last=$(call_json io.sessd.Last '{"user":"disk"}')
+# With no spool entry to replay, a fresh PAM login after recovery must be
+# recorded and closed cleanly by pidfd exit.
+RECOVERED_USER="disk-recovered-$$"
+"$PAM_HARNESS" sessd-disk-full "$RECOVERED_USER" || fail "PAM login failed after recovery"
+last=$(call_json io.sessd.Last "{\"user\":\"$RECOVERED_USER\"}")
 echo "$last" | python3 -c '
 import json, sys
 sessions = json.load(sys.stdin)["parameters"]["sessions"]
 assert len(sessions) == 1, sessions
 assert sessions[0]["still_logged_in"] is False, sessions
-' || fail "PAM spool replay did not produce exactly one closed session: $last"
+' || fail "recovered daemon did not record exactly one closed session: $last"
 
 stop_daemon
 echo "chaos-disk-full: all checks passed"

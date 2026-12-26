@@ -22,6 +22,7 @@
 #include "sessd/common.h"
 #include "sessd/log.h"
 #include "sessd/pid_monitor.h"
+#include "sessd/util_time.h"
 #include "varlink_dispatch.h"
 
 /* Linux >= 6.5 defines SO_PEERPIDFD as 77 in asm-generic/socket.h; older libc
@@ -134,17 +135,48 @@ set_fd_flags(int fd)
 static void
 client_reset(struct varlink_client *client, struct sessd_varlink_server *server)
 {
-	if (server != NULL && server->pid_monitor != NULL && client->peer_pidfd >= 0) {
-		(void)sessd_pid_monitor_unregister_pidfd(server->pid_monitor, client->peer_pidfd);
+	if (client->peer_pidfd >= 0) {
+		/* The Varlink socket is per-call while the PAM process (and its
+		 * session) outlives the call. If the pidfd is already readable,
+		 * resolve the exit now to cover the race where the socket hangup
+		 * is serviced before the pidfd exit. Otherwise retain the pidfd
+		 * for a bounded grace period so poll(pidfd) closes the session
+		 * when the peer process exits. */
+		struct pollfd descriptor = {
+			.fd = client->peer_pidfd,
+			.events = POLLIN,
+		};
+		int rc = poll(&descriptor, 1U, 0);
+
+		if (rc > 0) {
+			if (server != NULL && server->pid_monitor != NULL) {
+				int64_t closed = 0;
+				int     exit_rc = sessd_pid_monitor_handle_pidfd_exit(
+					server->pid_monitor, client->peer_pidfd, &closed);
+
+				if (exit_rc != 0 && exit_rc != -ENOENT) {
+					sessd_log_warn("varlink: peer pidfd exit: %s\n",
+					               strerror(-exit_rc));
+				}
+			}
+			(void)close(client->peer_pidfd);
+		} else if (server != NULL && server->pid_monitor != NULL) {
+			int64_t now_ms = 0;
+
+			if (sessd_time_now_ms(&now_ms) == 0 &&
+			    sessd_pid_monitor_retain_pidfd(server->pid_monitor, client->peer_pidfd,
+			                                   now_ms + SESSD_PIDFD_RETAIN_MS) != 0) {
+				(void)close(client->peer_pidfd);
+			}
+		} else {
+			(void)close(client->peer_pidfd);
+		}
+		client->peer_pidfd = -1;
 	}
 	if (client->fd >= 0) {
 		(void)close(client->fd);
 	}
-	if (client->peer_pidfd >= 0) {
-		(void)close(client->peer_pidfd);
-	}
 	client->fd = -1;
-	client->peer_pidfd = -1;
 	client->uid = 0;
 	client->gid = 0;
 	client->peer_pid_log = 0;

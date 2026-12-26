@@ -1016,6 +1016,10 @@ dispatch_logout_handler(struct dispatch_ctx *ctx)
 	if (rc != 0) {
 		return map_error(rc);
 	}
+	if (ctx->monitor != NULL &&
+	    json_is_true(json_object_get(ctx->parameters, "use_peer_identity"))) {
+		(void)sessd_pid_monitor_unbind_session(ctx->monitor, session_id);
+	}
 	{
 		json_t *result = json_object();
 

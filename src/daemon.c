@@ -718,8 +718,13 @@ run_periodic_work(struct daemon_ctx *ctx)
 		return;
 	}
 	if (ctx->pid_monitor != NULL) {
-		int rc = sessd_pid_monitor_run_due(ctx->pid_monitor, now_ms, now_us, &maintenance);
+		int rc;
 
+		rc = sessd_pid_monitor_retire_due(ctx->pid_monitor, now_ms);
+		if (rc != 0) {
+			sessd_log_warn("pid monitor: retire due failed: %s\n", strerror(-rc));
+		}
+		rc = sessd_pid_monitor_run_due(ctx->pid_monitor, now_ms, now_us, &maintenance);
 		if (rc != 0) {
 			sessd_log_warn("pid monitor: periodic work failed: %s\n", strerror(-rc));
 		}
@@ -811,6 +816,13 @@ daemon_run(struct daemon_ctx *ctx)
 
 		handle_signal_pipe(ctx, fds[0].revents);
 
+		/* Service pidfd exits before the Varlink client teardown: a dead
+		 * peer makes its socket and its SO_PEERPIDFD readable in the same
+		 * poll() cycle, and client_close() unregisters the pidfd. Closing the
+		 * session first keeps the pidfd table from losing the binding before
+		 * the exit is observed. */
+		handle_pidfd_events(ctx, &state, fds);
+
 		{
 			int varlink_rc = handle_varlink_events(ctx, fds, state.client_indices,
 			                                       state.client_count);
@@ -821,8 +833,6 @@ daemon_run(struct daemon_ctx *ctx)
 				goto out;
 			}
 		}
-
-		handle_pidfd_events(ctx, &state, fds);
 		if (g_shutdown_requested) {
 			break;
 		}

@@ -142,7 +142,7 @@ done
 grep -q 'pam-harness: holding session' "$TMP/hold.err" 2>/dev/null ||
 	fail "PID-namespace harness did not open a PAM session"
 
-OPEN_RESULT=$(python3 "$DBSESSION" "$TMP/history.db" open 15) ||
+OPEN_RESULT=$(python3 "$DBSESSION" "$TMP/history.db" latest open 15) ||
 	fail "live session from the private PID namespace was not recorded"
 SESSION_ID=${OPEN_RESULT#session=}
 SESSION_ID=${SESSION_ID%% *}

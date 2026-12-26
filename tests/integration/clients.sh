@@ -183,9 +183,11 @@ case "$host_arch" in
 	x86_64|amd64) classic_last_layout=1 ;;
 	aarch64|arm64)
 		classic_last_layout=0
+		echo "clients-integration: SKIP classic last -f fixture cross-check ($host_arch utmp layout differs from x86_64 fixture)"
 		;;
 	*)
 		classic_last_layout=0
+		echo "clients-integration: SKIP classic last -f fixture cross-check (unsupported utmp layout: $host_arch)"
 		;;
 esac
 

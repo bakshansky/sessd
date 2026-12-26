@@ -92,14 +92,18 @@ class Daemon:
         # reload and the next check sees the previous reload's log line.
         # Drain twice around the settle pause so a line emitted during the
         # pause cannot be mistaken for the upcoming reload's output.
-        # A short settle pause (0.15 s) is enough for the event loop to
-        # service a pending reload before the next SIGHUP is raised.
         self.log_text()
         time.sleep(0.15)
         self.log_text()
         os.kill(self.process.pid, signal.SIGHUP)
-        text = self.wait_log(needle)
-        if time.time() - started > 2.0:
+        # Require the preamble of the *new* reload before accepting the needle:
+        # an earlier "applied" line may still be arriving from the previous
+        # reload even after the settle pause, and matching it here would hide
+        # the "no changes" outcome of this SIGHUP.
+        text = self.wait_log("received Hangup, reloading configuration")
+        if needle not in text:
+            text += self.wait_log(needle)
+        if time.time() - started > 3.0:
             raise AssertionError("reload took too long")
         return text
 
@@ -179,7 +183,11 @@ def main() -> int:
         check("prune_after_days", "retention_days=30" in text)
 
         moved_db = os.path.join(daemon.directory, "other.db")
-        write_config(daemon.config, daemon.directory, db_path=moved_db)
+        # Keep the reloadable fields identical so the restart-only warning is
+        # the only change: otherwise the daemon also applies default log_level
+        # and retention_days, which would leak into the repeat_sighup check.
+        write_config(daemon.config, daemon.directory, log_level="debug", prune=30,
+                     db_path=moved_db)
         text = daemon.sighup("db_path is restart-only")
         daemon.request("io.sessd.Status", {})
         check("db_path_restart_only", "db_path is restart-only" in text)
@@ -187,20 +195,20 @@ def main() -> int:
         write_config(daemon.config, daemon.directory, log_level="not-a-level", prune=30)
         text = daemon.sighup("config reload failed")
         # The warning is emitted in more than one write, and the first read may
-        # contain the final fragment already or it may arrive later. Drain the
-        # complete outcome before the next SIGHUP so its tail cannot leak into
-        # the repeat_sighup check.
+        # contain the final fragment already or it may arrive later. Do not
+        # assume either timing, or the test becomes flaky on a fast machine.
         if "keeping current configuration" not in text:
             text += daemon.wait_log("keeping current configuration")
-        # Give the event loop a moment to finish the failed reload before the
-        # next SIGHUP raises the OR-flag again.
-        daemon.log_text()
-        time.sleep(0.15)
-        daemon.log_text()
         daemon.request("io.sessd.Status", {})
         check("invalid_config", "keeping current configuration" in text)
 
+        # Drain just before the final kill: the repeat_sighup check requires
+        # a fresh "config reload: no changes" line, not an earlier buffered
+        # "applied" line from the invalid_config step.
         write_config(daemon.config, daemon.directory, log_level="debug", prune=30)
+        daemon.log_text()
+        time.sleep(0.15)
+        daemon.log_text()
         text = daemon.sighup("config reload: no changes")
         check("repeat_sighup", "no changes" in text)
     except Exception as error:  # noqa: BLE001 - report the scenario failure

@@ -17,6 +17,7 @@
 #include <sys/types.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <sqlite3.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -25,6 +26,7 @@
 #include "sessd/db.h"
 #include "sessd/maintenance.h"
 #include "sessd/live_state.h"
+#include "sessd/pid_monitor.h"
 #include "sessd/session.h"
 #include "sessd/util_string.h"
 #include "sessd/varlink.h"
@@ -1129,6 +1131,193 @@ test_sighup_invokes_reload_callback(void)
 	return 0;
 }
 
+/**
+ * test_pidfd_exit_closes_session_before_socket_hangup() - a dead peer's
+ * session must be closed by its SO_PEERPIDFD even when the Varlink socket
+ * hangup is serviced in the same or an earlier poll() cycle.
+ *
+ * io.sessd.LoginConfirmed is root-only, so the body runs on rootful runners;
+ * the rootful integration suite covers the same path end-to-end.
+ */
+static int
+test_pidfd_exit_closes_session_before_socket_hangup(void)
+{
+	struct daemon_fixture    fixture;
+	struct sessd_pid_monitor monitor;
+	sqlite3                 *reader = NULL;
+	char                     template[] = "/tmp/sessd-pidfd-run-XXXXXX";
+	char                     db_path[SESSD_MAX_PATH_LEN];
+	char                    *directory = mkdtemp(template);
+	int                      ready[2];
+	struct sockaddr_un       address = { 0 };
+	static const char        request[] =
+		"{\"method\":\"io.sessd.LoginConfirmed\",\"parameters\":"
+		"{\"event_id\":\"pidfd-run-1\",\"user\":\"root\",\"use_peer_identity\":true}}\0";
+	pid_t pid;
+	pid_t child;
+	int   status = 0;
+	char  byte = 0;
+	int   observed = 0;
+
+	ASSERT_TRUE(directory != NULL);
+	if (geteuid() != 0) {
+		(void)rmdir(directory);
+		return 0;
+	}
+	ASSERT_EQ_INT(sessd_strlcpy(fixture.directory, sizeof(fixture.directory), directory), 0);
+	ASSERT_EQ_INT(join_path(directory, "history.db", db_path, sizeof(db_path)), 0);
+	ASSERT_EQ_INT(
+		join_path(directory, "io.sessd", fixture.socket_path, sizeof(fixture.socket_path)),
+		0);
+	ASSERT_EQ_INT(sessd_db_open(db_path, &fixture.db), 0);
+	ASSERT_EQ_INT(
+		sessd_session_init(&fixture.session, fixture.db, SESSD_SESSION_DEFAULT_TIMEOUT_US),
+		0);
+	ASSERT_EQ_INT(sessd_pid_monitor_init(&monitor, fixture.db, &fixture.session, 0), 0);
+	ASSERT_EQ_INT(sessd_live_state_init(SESSD_LIVE_STATE_STANDALONE, fixture.db,
+	                                    &fixture.session, NULL, &fixture.live),
+	              0);
+	ASSERT_EQ_INT(sessd_varlink_server_init_with_ops(&fixture.server, fixture.db,
+	                                                 &fixture.session, fixture.live, &monitor,
+	                                                 fixture.socket_path, 1000, NULL),
+	              0);
+	fixture.ctx.varlink = fixture.server;
+	fixture.ctx.pid_monitor = &monitor;
+	fixture.ctx.live_state = fixture.live;
+	fixture.ctx.db = fixture.db;
+	fixture.ctx.session = &fixture.session;
+
+	ASSERT_EQ_INT(pipe(ready), 0);
+	pid = fork();
+	ASSERT_TRUE(pid >= 0);
+	if (pid == 0) {
+		char value[16];
+
+		(void)close(ready[0]);
+		(void)snprintf(value, sizeof(value), "%d", ready[1]);
+		ASSERT_EQ_INT(setenv("SESSD_READY_FD", value, 1), 0);
+		{
+			int rc = daemon_run(&fixture.ctx);
+
+			fixture_destroy(&fixture);
+			sessd_pid_monitor_destroy(&monitor);
+			_exit(rc == 0 ? 0 : 1);
+		}
+	}
+	(void)close(ready[1]);
+	ASSERT_TRUE(read(ready[0], &byte, 1) == 1);
+	(void)close(ready[0]);
+
+	/* Read the same WAL database directly without sessd_db_open(): the daemon
+	 * owns the singleton .lock flock, so a second sessd_db_open() would fail
+	 * with -EBUSY while the daemon is alive. */
+	ASSERT_EQ_INT(sqlite3_open_v2(db_path, &reader, SQLITE_OPEN_READONLY, NULL), SQLITE_OK);
+
+	/* The child writes directly to the Varlink socket; killing it makes the
+	 * daemon's SO_PEERPIDFD and socket hangup readable in the same cycle. */
+	child = fork();
+	ASSERT_TRUE(child >= 0);
+	if (child == 0) {
+		char reply[4096];
+		int  client;
+
+		client = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+		if (client < 0) {
+			_exit(2);
+		}
+		address.sun_family = AF_UNIX;
+		for (size_t index = 0; index <= strlen(fixture.socket_path); ++index) {
+			address.sun_path[index] = fixture.socket_path[index];
+		}
+		if (connect(client, (const struct sockaddr *)&address, sizeof(address)) != 0) {
+			_exit(3);
+		}
+		if (write(client, request, sizeof(request)) != (ssize_t)sizeof(request)) {
+			_exit(4);
+		}
+		/* Reading the reply proves the login committed before the child dies. */
+		if (read(client, reply, sizeof(reply)) <= 0) {
+			_exit(5);
+		}
+		for (;;) {
+			struct timespec delay = { .tv_sec = 0, .tv_nsec = 10000000L };
+
+			(void)nanosleep(&delay, NULL);
+		}
+	}
+	for (int attempt = 0; attempt < 100; ++attempt) {
+		sqlite3_stmt   *statement = NULL;
+		struct timespec delay = { .tv_sec = 0, .tv_nsec = 20000000L };
+
+		observed = 0;
+		if (sqlite3_prepare_v2(
+			    reader,
+			    "SELECT status FROM events WHERE type = 1 ORDER BY id DESC LIMIT 1", -1,
+			    &statement, NULL) == SQLITE_OK &&
+		    sqlite3_step(statement) == SQLITE_ROW) {
+			observed = sqlite3_column_int(statement, 0);
+		}
+		sqlite3_finalize(statement);
+		if (observed == SESSD_EVENT_CONFIRMED) {
+			break;
+		}
+		(void)nanosleep(&delay, NULL);
+	}
+	ASSERT_EQ_INT(observed, SESSD_EVENT_CONFIRMED);
+
+	ASSERT_EQ_INT(kill(child, SIGKILL), 0);
+	ASSERT_TRUE(wait_for_child(child, &status) == child);
+
+	/* Give the daemon time to service the socket hangup and the pidfd exit,
+	 * then shut it down cleanly. */
+	for (int attempt = 0; attempt < 100; ++attempt) {
+		sqlite3_stmt   *statement = NULL;
+		struct timespec delay = { .tv_sec = 0, .tv_nsec = 20000000L };
+
+		observed = 0;
+		if (sqlite3_prepare_v2(
+			    reader,
+			    "SELECT status FROM events WHERE type = 1 ORDER BY id DESC LIMIT 1", -1,
+			    &statement, NULL) == SQLITE_OK &&
+		    sqlite3_step(statement) == SQLITE_ROW) {
+			observed = sqlite3_column_int(statement, 0);
+		}
+		sqlite3_finalize(statement);
+		if (observed == SESSD_EVENT_CLOSED) {
+			break;
+		}
+		(void)nanosleep(&delay, NULL);
+	}
+	ASSERT_EQ_INT(kill(pid, SIGTERM), 0);
+	ASSERT_TRUE(wait_for_child(pid, &status) == pid);
+	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
+	fixture_destroy(&fixture);
+	sessd_pid_monitor_destroy(&monitor);
+
+	/* The daemon must have closed the session by pidfd even though the client
+	 * socket hangup was serviced in the same poll() cycle. */
+	{
+		sqlite3_stmt *statement = NULL;
+
+		observed = 0;
+		ASSERT_EQ_INT(
+			sqlite3_prepare_v2(
+				reader,
+				"SELECT status FROM events WHERE type = 1 ORDER BY id DESC LIMIT 1",
+				-1, &statement, NULL),
+			SQLITE_OK);
+		ASSERT_EQ_INT(sqlite3_step(statement), SQLITE_ROW);
+		observed = sqlite3_column_int(statement, 0);
+		sqlite3_finalize(statement);
+		ASSERT_EQ_INT(observed, SESSD_EVENT_CLOSED);
+	}
+	(void)sqlite3_close(reader);
+	(void)unlink(db_path);
+	(void)unlink(fixture.socket_path);
+	(void)rmdir(directory);
+	return 0;
+}
+
 static const struct sessd_test_case cases[] = {
 	RUN_TEST(test_signal_pipe_failure_preserves_stdin),
 	RUN_TEST(test_poll_failure_returns_saved_errno),
@@ -1155,6 +1344,7 @@ static const struct sessd_test_case cases[] = {
 	RUN_TEST(test_sighup_multiple),
 	RUN_TEST(test_sighup_invokes_reload_callback),
 	RUN_TEST(test_maintenance_without_pid_monitor),
+	RUN_TEST(test_pidfd_exit_closes_session_before_socket_hangup),
 };
 
 TEST_MAIN(cases)

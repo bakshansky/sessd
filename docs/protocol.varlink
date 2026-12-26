@@ -103,10 +103,14 @@ method Confirm(session_id: string) -> ()
 # Exactly one of session_id or event_id identifies the session. Attribute
 # matching is not supported: it is ambiguous when a user has several
 # sessions on the same tty.
+# use_peer_identity: true for an explicit PAM logout that came from the
+# same peer process as the confirmed login; clears the pidfd binding so a
+# later pidfd exit cannot close the session a second time.
 method Logout(
 	session_id: ?string,
 	event_id: ?string,
-	logout_us: ?int
+	logout_us: ?int,
+	use_peer_identity: ?bool
 ) -> ()
 
 method Who() -> (sessions: []SessionInfo)

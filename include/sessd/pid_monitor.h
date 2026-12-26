@@ -18,6 +18,11 @@
 /* One fixed pidfd slot per Varlink connection: each accepted socket owns at
  * most one peer pidfd, obtained with SO_PEERPIDFD at accept(2). */
 #define SESSD_MAX_PIDFDS SESSD_MAX_CONNECTIONS
+/* A Varlink call closes its socket immediately while a PAM session can stay
+ * alive for minutes. Keep its peer pidfd for this bounded grace period so a
+ * short-lived process exit is still observed via poll(pidfd), without letting
+ * the fixed pidfd table fill up with descriptors from long-lived sessions. */
+#define SESSD_PIDFD_RETAIN_MS INT64_C(500)
 
 struct sessd_pid_monitor;
 
@@ -32,9 +37,11 @@ struct sessd_pid_monitor;
  * session is the one closed when the pidfd becomes readable.
  */
 struct sessd_pidfd_slot {
-	int   pidfd;
-	char  session_id[SESSD_UUID_STR_LEN];
-	pid_t pid;
+	int     pidfd;
+	char    session_id[SESSD_UUID_STR_LEN];
+	pid_t   pid;
+	int64_t retire_due_ms;
+	int64_t retained_at_ms;
 };
 
 /**
@@ -124,6 +131,16 @@ int sessd_pid_monitor_bind_session(struct sessd_pid_monitor *monitor, int pidfd,
                                    const char *session_id);
 
 /**
+ * sessd_pid_monitor_unbind_session() - clear the pidfd binding for a session
+ * that was closed explicitly via io.sessd.Logout, and retire its descriptor.
+ * @param monitor pidfd monitor.
+ * @param session_id session id that was closed.
+ *
+ * @return 0 on success (including when no slot was bound), -EINVAL on bad args.
+ */
+int sessd_pid_monitor_unbind_session(struct sessd_pid_monitor *monitor, const char *session_id);
+
+/**
  * sessd_pid_monitor_unregister_pidfd() - remove a pidfd without closing sessions.
  * @param monitor initialized monitor.
  * @param pidfd registered peer pidfd.
@@ -135,6 +152,32 @@ int sessd_pid_monitor_bind_session(struct sessd_pid_monitor *monitor, int pidfd,
  *         is not registered.
  */
 int sessd_pid_monitor_unregister_pidfd(struct sessd_pid_monitor *monitor, int pidfd);
+
+/**
+ * sessd_pid_monitor_retain_pidfd() - keep a peer pidfd after its Varlink
+ * socket closes, until its process exits or the retention deadline passes.
+ * @param monitor pidfd monitor.
+ * @param pidfd registered peer pidfd.
+ * @param deadline_ms CLOCK_MONOTONIC deadline in milliseconds.
+ *
+ * A VARLINK call closes its socket immediately while the PAM process (and its
+ * session) may stay alive; retaining the pidfd lets poll(pidfd) close the
+ * session when the process eventually exits. A bounded deadline keeps the
+ * fixed table from filling up if a peer never exits.
+ *
+ * @return 0 on success, -ENOENT when the pidfd is not registered.
+ */
+int sessd_pid_monitor_retain_pidfd(struct sessd_pid_monitor *monitor, int pidfd,
+                                   int64_t deadline_ms);
+
+/**
+ * sessd_pid_monitor_retire_due() - retire retained pidfds past their deadline.
+ * @param monitor pidfd monitor.
+ * @param now_ms current CLOCK_MONOTONIC milliseconds.
+ *
+ * @return 0 on success, a negative errno on a monitor error.
+ */
+int sessd_pid_monitor_retire_due(struct sessd_pid_monitor *monitor, int64_t now_ms);
 
 /**
  * sessd_pid_monitor_pidfd_at() - descriptor at one table index.

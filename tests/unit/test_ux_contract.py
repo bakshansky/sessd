@@ -224,6 +224,52 @@ def make_corrupt_db(source_db, directory):
     return corrupt
 
 
+def daemon_probe_wrapper():
+    """Return a zero-capability, non-root exec prefix for daemon probes.
+
+    require_unprivileged() checks all three UIDs, NoNewPrivs=1, and empty
+    CapInh/CapPrm/CapEff/CapAmb. On rootful runners (e.g. the coverage job)
+    --inh-caps=-all alone leaves UID 0, so config parsing is never reached and
+    a bad --config path returns rc 1 instead of the usage rc 2. Mirror the
+    root branch of tests/helpers/daemon_launcher.sh: create the unprivileged
+    sessd account when absent and drop to it with an empty bounding set and
+    NoNewPrivs=1. On non-root runners, only clear inheritable caps and set
+    NoNewPrivs=1 so the daemon reaches the same startup path.
+    """
+    setpriv = shutil.which("setpriv")
+    if setpriv is None:
+        return None
+    if os.geteuid() == 0:
+        import pwd
+
+        try:
+            account = pwd.getpwnam("sessd")
+        except KeyError:
+            useradd = shutil.which("useradd")
+            if useradd is None:
+                return None
+            subprocess.run(
+                [useradd, "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "sessd"],
+                capture_output=True, text=True, timeout=TIMEOUT, check=False,
+            )
+            try:
+                account = pwd.getpwnam("sessd")
+            except KeyError:
+                return None
+        return [
+            setpriv,
+            f"--reuid={account.pw_uid}",
+            f"--regid={account.pw_gid}",
+            "--clear-groups",
+            "--bounding-set=-all",
+            "--no-new-privs",
+        ]
+    status = open("/proc/self/status", encoding="utf-8").read()
+    if "NoNewPrivs:\t1" in status:
+        return None
+    return [setpriv, "--inh-caps=-all", "--no-new-privs"]
+
+
 def t3_exit_matrix(rep, bins, tmp):
     """Usage=2 / runtime=1 / ok=0 across daemon, clients, inspect, migrate."""
     daemon = bins["sessd"]["path"]
@@ -231,32 +277,18 @@ def t3_exit_matrix(rep, bins, tmp):
     migrate = bins["sessd-migrate"]["path"]
 
     # daemon: usage=2 (bad CLI / bad config), failure=1 (startup/runtime).
-    # CLI parse precedes the privilege gate, so --bogus is always rc 2. With
-    # zero capabilities required, the real sessd reaches config/DB startup on
-    # a non-root runner; when NoNewPrivs=1 is absent it fails with rc 1 before
-    # config parsing, so the config/startup probes run under a no-new-privs
-    # wrapper (capsh when available, else setpriv).
+    # CLI parse precedes the privilege gate, so --bogus is always rc 2. The
+    # config-file and startup probes require the zero-capability, non-root
+    # contract to be satisfied (see daemon_probe_wrapper): on rootful runners
+    # clearing CapInh alone still leaves UID 0 and require_unprivileged()
+    # rejects the daemon with rc 1 before config parsing.
     try:
         r = run(daemon, "--bogus")
         rep.check("T3:daemon:usage2", r.returncode == 2, r.returncode)
-        # Prefer setpriv: capsh on older libcap (Ubuntu 22.04) lacks
-        # --no-new-privs and prints usage instead of exec'ing the daemon.
-        # Clear CapInh as well so require_unprivileged() reaches config
-        # parsing with zero capability sets.
-        if shutil.which("setpriv"):
-            wrapped = [shutil.which("setpriv"), "--inh-caps=-all", "--no-new-privs"]
-        elif shutil.which("capsh"):
-            wrapped = [shutil.which("capsh"), "--caps=", "--no-new-privs", "--", "-c"]
-        else:
-            wrapped = []
+        wrapped = daemon_probe_wrapper()
         if wrapped:
             def run_wrapped(*args):
-                cmd = list(wrapped)
-                if os.path.basename(wrapped[0]) == "capsh":
-                    quoted = " ".join("'" + arg.replace("'", "'\\''") + "'" for arg in [daemon, *args])
-                    cmd.append("exec " + quoted)
-                else:
-                    cmd.extend([daemon, *args])
+                cmd = [*wrapped, daemon, *args]
                 return subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT, check=False)
         else:
             run_wrapped = run

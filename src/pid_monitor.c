@@ -189,11 +189,29 @@ sessd_pid_monitor_register_pidfd(struct sessd_pid_monitor *monitor, int pidfd, p
 		return -EEXIST;
 	}
 	if (monitor->count >= SESSD_MAX_PIDFDS) {
-		return -ENOSPC;
+		/* Evict the oldest retained descriptor from a closed socket.
+		 * Slots bound to a live session are never evicted: losing their
+		 * pidfd would leave an open session with no exit notification. */
+		size_t oldest = SESSD_MAX_PIDFDS;
+
+		for (size_t index = 0; index < monitor->count; ++index) {
+			if (monitor->pidfds[index].retire_due_ms > 0 &&
+			    (oldest == SESSD_MAX_PIDFDS ||
+			     monitor->pidfds[index].retained_at_ms <
+			             monitor->pidfds[oldest].retained_at_ms)) {
+				oldest = index;
+			}
+		}
+		if (oldest == SESSD_MAX_PIDFDS) {
+			return -ENOSPC;
+		}
+		retire_pidfd_slot(monitor, oldest);
 	}
 	monitor->pidfds[monitor->count] = (struct sessd_pidfd_slot){
 		.pidfd = pidfd,
 		.pid = pid,
+		.retire_due_ms = 0,
+		.retained_at_ms = 0,
 	};
 	monitor->count += 1U;
 	return 0;
@@ -216,6 +234,25 @@ sessd_pid_monitor_bind_session(struct sessd_pid_monitor *monitor, int pidfd, con
 }
 
 int
+sessd_pid_monitor_unbind_session(struct sessd_pid_monitor *monitor, const char *session_id)
+{
+	if (monitor == NULL || session_id == NULL || session_id[0] == '\0') {
+		return -EINVAL;
+	}
+	for (size_t index = monitor->count; index > 0U; --index) {
+		size_t slot = index - 1U;
+
+		if (strcmp(monitor->pidfds[slot].session_id, session_id) == 0) {
+			int saved_errno = errno;
+
+			retire_pidfd_slot(monitor, slot);
+			errno = saved_errno;
+		}
+	}
+	return 0;
+}
+
+int
 sessd_pid_monitor_unregister_pidfd(struct sessd_pid_monitor *monitor, int pidfd)
 {
 	size_t index;
@@ -228,6 +265,51 @@ sessd_pid_monitor_unregister_pidfd(struct sessd_pid_monitor *monitor, int pidfd)
 		return -ENOENT;
 	}
 	retire_pidfd_slot(monitor, index);
+	return 0;
+}
+
+int
+sessd_pid_monitor_retain_pidfd(struct sessd_pid_monitor *monitor, int pidfd, int64_t deadline_ms)
+{
+	size_t index;
+
+	if (monitor == NULL || pidfd < 0 || deadline_ms <= 0) {
+		return -EINVAL;
+	}
+	index = find_pidfd_slot(monitor, pidfd);
+	if (index >= SESSD_MAX_PIDFDS) {
+		return -ENOENT;
+	}
+	monitor->pidfds[index].retire_due_ms = deadline_ms;
+	if (monitor->pidfds[index].retained_at_ms == 0) {
+		int64_t now_ms = 0;
+
+		if (sessd_time_now_ms(&now_ms) != 0) {
+			now_ms = deadline_ms - SESSD_PIDFD_RETAIN_MS;
+		}
+		monitor->pidfds[index].retained_at_ms = now_ms;
+	}
+	return 0;
+}
+
+int
+sessd_pid_monitor_retire_due(struct sessd_pid_monitor *monitor, int64_t now_ms)
+{
+	if (monitor == NULL || now_ms <= 0) {
+		return -EINVAL;
+	}
+	/* Walk backwards because retire_pidfd_slot() compacts the table. */
+	for (size_t index = monitor->count; index > 0U; --index) {
+		size_t slot = index - 1U;
+
+		if (monitor->pidfds[slot].retire_due_ms > 0 &&
+		    monitor->pidfds[slot].retire_due_ms <= now_ms) {
+			int saved_errno = errno;
+
+			retire_pidfd_slot(monitor, slot);
+			errno = saved_errno;
+		}
+	}
 	return 0;
 }
 

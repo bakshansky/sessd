@@ -173,7 +173,7 @@ while [ "$i" -lt 150 ]; do
 done
 SESSION_ID=$(head -1 "$TMP/client.out")
 [ -n "$SESSION_ID" ] || fail "container client did not return a session_id"
-python3 - "$DB_HOST/history.db" "$SESSION_ID" open 15 <<'PY' ||
+python3 - "$DB_HOST/history.db" "$SESSION_ID" 15 open <<'PY' ||
 import sqlite3
 import sys
 import time
@@ -199,7 +199,7 @@ PY
 
 kill -KILL "$CLIENT_PID"
 wait "$CLIENT_PID" 2>/dev/null || true
-python3 - "$DB_HOST/history.db" "$SESSION_ID" closed 15 <<'PY' ||
+python3 - "$DB_HOST/history.db" "$SESSION_ID" 15 closed <<'PY' ||
 import sqlite3
 import sys
 import time

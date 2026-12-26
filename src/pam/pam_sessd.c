@@ -361,7 +361,8 @@ event_parameters(const struct sessd_spool_event *event, bool live)
 		json_decref(parameters);
 		return NULL;
 	}
-	if (event->kind == SESSD_SPOOL_LOGIN_CONFIRMED || event->kind == SESSD_SPOOL_LOGIN_FAILED) {
+	if (event->kind == SESSD_SPOOL_LOGIN_CONFIRMED || event->kind == SESSD_SPOOL_LOGIN_FAILED ||
+	    event->kind == SESSD_SPOOL_LOGOUT) {
 		if (set_boolean(parameters, "use_peer_identity", live) != 0) {
 			json_decref(parameters);
 			return NULL;

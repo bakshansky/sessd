@@ -1594,8 +1594,19 @@ jobs:
           if not results:
               sys.exit("ERROR: no Meson test results on native aarch64")
           skipped = [r["name"] for r in results if r.get("result") == "SKIP"]
-          # These require the GitHub-hosted sandbox-mac AppArmor job.
-          allowed = {"sessd:integration / systemd-privileges"}
+          # Rootful-gated tests need the SESSD_*_TEST=1 env vars supplied by
+          # the rootful VM job; systemd-privileges needs systemd PID 1 from
+          # the sandbox-mac AppArmor job.
+          allowed = {
+              "sessd:integration / systemd-privileges",
+              "sessd:integration / reload-sighup",
+              "sessd:integration / two-phase-kill",
+              "sessd:integration / load-throughput",
+              "sessd:integration / pam-pid-namespace",
+              "sessd:integration / db-permissions",
+              "sessd:integration / chaos-db-corruption",
+              "sessd:integration / chaos-disk-full",
+          }
           unexpected = [n for n in skipped if n not in allowed]
           if unexpected:
               sys.exit(f"ERROR: unexpected SKIPs on native aarch64: {unexpected}")
