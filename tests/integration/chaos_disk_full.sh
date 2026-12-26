@@ -162,6 +162,11 @@ mkdir -p "$TMP/spool-save"
 cp -a "$SPOOL"/. "$TMP/spool-save/"
 umount /var/lib/sessd
 MOUNTED=0
+# daemon_launcher.sh chowns the --config parent dir ($TMP) and the spool, but
+# the DB path below lives in /var/lib/sessd on the underlying filesystem. Hand
+# that directory to the sessd account so the daemon can open history.db there.
+chown sessd:sessd /var/lib/sessd
+chmod 0750 /var/lib/sessd
 install -d -m 700 "$SPOOL"
 rm -f "$SPOOL"/*.json "$SPOOL"/*.state
 cp -a "$TMP/spool-save"/. "$SPOOL"/

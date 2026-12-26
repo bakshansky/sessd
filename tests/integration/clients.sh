@@ -173,7 +173,23 @@ assert by_user["bob"]["logout_us"] - by_user["bob"]["login_us"] == 90_000_000, b
 PY
 echo "clients-integration: offline-vs-daemon wtmp cross-checked"
 
-if command -v last >/dev/null 2>&1 && last --help 2>&1 | grep -q -- '-f'; then
+# The fixture writer above packs a 384-byte wtmp using the x86_64 glibc utmp
+# layout (<h2xi32s4s32s256s2hiii4i20s>). util-linux last interprets the host's
+# native utmp layout, so on aarch64 it cannot read this fixture even though
+# last2 -f reads all 384-byte files portably. Gate only the classic last
+# cross-check on the matching architecture; all other client checks still run.
+host_arch=$(uname -m)
+case "$host_arch" in
+	x86_64|amd64) classic_last_layout=1 ;;
+	aarch64|arm64)
+		classic_last_layout=0
+		;;
+	*)
+		classic_last_layout=0
+		;;
+esac
+
+if [ "$classic_last_layout" -eq 1 ] && command -v last >/dev/null 2>&1 && last --help 2>&1 | grep -q -- '-f'; then
 	last -f "$TMP/wtmp" >"$TMP/last.out" 2>"$TMP/last.err" || fail "classic last failed"
 	grep -q alice "$TMP/last.out" || fail "classic last did not show alice"
 	grep -q bob "$TMP/last.out" || fail "classic last did not show bob"
@@ -222,7 +238,9 @@ PY
 		echo "clients-integration: SKIP real /var/log/wtmp (not present or unreadable)"
 	fi
 else
-	echo "clients-integration: SKIP classic last -f (binary unavailable; Debian trixie removed last)"
+	if [ "$classic_last_layout" -eq 1 ]; then
+		echo "clients-integration: SKIP classic last -f (binary unavailable; Debian trixie removed last)"
+	fi
 fi
 
 "$WHO2" --socket "$TMP/io.sessd" >"$TMP/who2.out" 2>"$TMP/who2.err" || fail "who2 failed"

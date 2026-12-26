@@ -2,11 +2,12 @@
 # SPDX-FileCopyrightText: 2026 Roman Bakshansky
 # SPDX-License-Identifier: MIT OR Apache-2.0
 #
-# Real PAM in a private PID namespace. The session process connects to a
-# host-namespace daemon, which resolves the host PID from SO_PEERCRED because a
-# namespace-local PID would be meaningless on the other side. Killing the host
-# PID must close the session through netlink (or the 30-second /proc poll
-# fallback when the kernel connector is unavailable).
+# Real PAM in a private PID namespace. The host-namespace daemon identifies the
+# live session by the kernel pidfd from SO_PEERPIDFD (use_peer_identity=true),
+# never by SO_PEERCRED.pid: the latter is namespace-local (e.g. 22 for the
+# namespace init) and meaningless on the host. Killing the exact client process
+# must make poll(pidfd) POLLIN fire and close the session via session_id with
+# logout_us set, without netlink, /proc/<other>/stat, or CAP_NET_ADMIN.
 set -eu
 
 
@@ -15,7 +16,7 @@ BUILD=${1:-"$ROOT/build"}
 SESSD="$BUILD/sessd"
 PAM_MODULE="$BUILD/src/pam/pam_sessd.so"
 HARNESS="$BUILD/tests/integration/pam-harness"
-DBPID="$ROOT/tests/integration/db_session_by_pid.py"
+DBSESSION="$ROOT/tests/integration/db_session_by_session_id.py"
 TMP=$(mktemp -d /tmp/sessd-pam-pidns.XXXXXX)
 DAEMON_PID=""
 UNSHARE_PID=""
@@ -128,17 +129,33 @@ while [ "$i" -lt 100 ]; do
 done
 [ -n "$HOLD_PID" ] || fail "PID-namespace harness did not start"
 
-OPEN_RESULT=$(python3 "$DBPID" "$TMP/history.db" "$HOLD_PID" open 10) ||
-	fail "session for host pid $HOLD_PID was not recorded"
-CONTAINER=${OPEN_RESULT#container=}
+# Wait for the PAM client to confirm the login before capturing the session id:
+# the daemon assigns it when LoginConfirmed commits the row.
+i=0
+while [ "$i" -lt 100 ]; do
+	if grep -q 'pam-harness: holding session' "$TMP/hold.err" 2>/dev/null; then
+		break
+	fi
+	sleep 0.1
+	i=$((i + 1))
+done
+grep -q 'pam-harness: holding session' "$TMP/hold.err" 2>/dev/null ||
+	fail "PID-namespace harness did not open a PAM session"
+
+OPEN_RESULT=$(python3 "$DBSESSION" "$TMP/history.db" open 15) ||
+	fail "live session from the private PID namespace was not recorded"
+SESSION_ID=${OPEN_RESULT#session=}
+SESSION_ID=${SESSION_ID%% *}
+CONTAINER=${OPEN_RESULT#*container=}
+[ -n "$SESSION_ID" ] || fail "recorded session has an empty session_id"
 [ -z "$CONTAINER" ] || fail "a host PID-namespace session got container '$CONTAINER'"
-echo "pam-pid-namespace: recorded host pid $HOLD_PID"
+echo "pam-pid-namespace: recorded live session $SESSION_ID"
 
 kill -KILL "$HOLD_PID"
 wait "$UNSHARE_PID" 2>/dev/null || true
 
-CLOSED_RESULT=$(python3 "$DBPID" "$TMP/history.db" "$HOLD_PID" closed 45) ||
-	fail "host pid $HOLD_PID did not close the session"
-CONTAINER=${CLOSED_RESULT#container=}
+CLOSED_RESULT=$(python3 "$DBSESSION" "$TMP/history.db" "$SESSION_ID" closed 45) ||
+	fail "session $SESSION_ID did not close after pidfd exit"
+CONTAINER=${CLOSED_RESULT#*container=}
 [ -z "$CONTAINER" ] || fail "closed session container changed to '$CONTAINER'"
-echo "pam-pid-namespace: host pid $HOLD_PID exit closed the session"
+echo "pam-pid-namespace: session $SESSION_ID closed via pidfd exit"

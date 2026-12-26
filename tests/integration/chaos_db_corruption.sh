@@ -2,8 +2,9 @@
 # SPDX-FileCopyrightText: 2026 Roman Bakshansky
 # SPDX-License-Identifier: MIT OR Apache-2.0
 #
-# D7: corrupt the history database, verify degraded mode, PAM spooling, and
-# manual recovery. Run as root in the rootful integration job.
+# D7: corrupt the history database, verify degraded mode, non-spoolable API
+# errors, sessd-inspect diagnosis, and manual recovery. Run as root in the
+# rootful integration job.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -147,6 +148,10 @@ import json, sys
 assert json.load(sys.stdin).get("error") == "io.sessd.Error.DatabaseUnavailable"
 ' || fail "write was not rejected in degraded mode: $login"
 
+# An API-level DatabaseUnavailable is a response from a live daemon, not a
+# transport failure: pam_sessd classifies it as TRANSIENT_OTHER and removes the
+# spool entry it wrote before the call, leaving the audit event to the caller.
+# Verify that contract explicitly instead of expecting a replayable spool file.
 install -d -m 755 /etc/pam.d
 if [ -f "$PAM_SERVICE" ]; then
 	PAM_BACKUP="$TMP/pam.orig"
@@ -159,11 +164,11 @@ PAM
 "$PAM_HARNESS" sessd-chaos chaos || fail "PAM login failed in degraded mode"
 i=0
 while [ "$i" -lt 50 ]; do
-	[ -n "$(ls -A "$SPOOL"/ 2>/dev/null)" ] && break
+	[ -z "$(ls -A "$SPOOL"/ 2>/dev/null)" ] && break
 	sleep 0.1
 	i=$((i + 1))
 done
-[ -n "$(ls -A "$SPOOL"/ 2>/dev/null)" ] || fail "PAM did not spool an event"
+[ -z "$(ls -A "$SPOOL"/ 2>/dev/null)" ] || fail "PAM spooled an API-level DB error that must not be replayed"
 
 set +e
 "$INSPECT" --db "$TMP/history.db" >"$TMP/inspect.out" 2>"$TMP/inspect.err"
@@ -185,19 +190,16 @@ assert p["db_degraded"] is False, p
 assert p["healthy"] is True, p
 ' || fail "Status did not recover: $status"
 
-i=0
-while [ "$i" -lt 50 ]; do
-	[ -z "$(ls -A "$SPOOL"/ 2>/dev/null)" ] && break
-	sleep 0.1
-	i=$((i + 1))
-done
-last=$(call_json io.sessd.Last '{"user":"chaos"}')
+# No spool entry exists from the degraded window, so a fresh PAM login after
+# recovery must be the only session for this user and must be closed cleanly.
+"$PAM_HARNESS" sessd-chaos chaos-recovered || fail "PAM login failed after recovery"
+last=$(call_json io.sessd.Last '{"user":"chaos-recovered"}')
 echo "$last" | python3 -c '
 import json, sys
 sessions = json.load(sys.stdin)["parameters"]["sessions"]
 assert len(sessions) == 1, sessions
 assert sessions[0]["still_logged_in"] is False, sessions
-' || fail "PAM spool replay did not produce exactly one closed session: $last"
+' || fail "recovered daemon did not record exactly one closed session: $last"
 
 stop_daemon
 echo "chaos-db-corruption: all checks passed"

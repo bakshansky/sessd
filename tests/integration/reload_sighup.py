@@ -87,11 +87,15 @@ class Daemon:
     def sighup(self, needle):
         started = time.time()
         # SIGHUP is an OR-flag coalesced by the daemon's self-pipe: send it
-        # only after draining buffered logs and wait for the previous reload
-        # to settle, otherwise two rapid SIGHUPs collapse into one reload
-        # and the second check sees the first one's "applied" line.
+        # only after draining buffered logs and waiting for the previous
+        # reload to settle, otherwise two rapid SIGHUPs collapse into one
+        # reload and the next check sees the previous reload's log line.
+        # Drain twice around the settle pause so a line emitted during the
+        # pause cannot be mistaken for the upcoming reload's output.
+        # A short settle pause (0.15 s) is enough for the event loop to
+        # service a pending reload before the next SIGHUP is raised.
         self.log_text()
-        time.sleep(0.1)
+        time.sleep(0.15)
         self.log_text()
         os.kill(self.process.pid, signal.SIGHUP)
         text = self.wait_log(needle)
@@ -183,10 +187,16 @@ def main() -> int:
         write_config(daemon.config, daemon.directory, log_level="not-a-level", prune=30)
         text = daemon.sighup("config reload failed")
         # The warning is emitted in more than one write, and the first read may
-        # contain the final fragment already or it may arrive later. Do not
-        # assume either timing, or the test becomes flaky on a fast machine.
+        # contain the final fragment already or it may arrive later. Drain the
+        # complete outcome before the next SIGHUP so its tail cannot leak into
+        # the repeat_sighup check.
         if "keeping current configuration" not in text:
             text += daemon.wait_log("keeping current configuration")
+        # Give the event loop a moment to finish the failed reload before the
+        # next SIGHUP raises the OR-flag again.
+        daemon.log_text()
+        time.sleep(0.15)
+        daemon.log_text()
         daemon.request("io.sessd.Status", {})
         check("invalid_config", "keeping current configuration" in text)
 
