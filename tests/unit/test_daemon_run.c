@@ -38,6 +38,36 @@ static bool fake_poll_failure;
  * pipe alone is not enough: a full pipe can drop the notification byte. */
 static int reload_notify_fd = -1;
 
+/* Every forked daemon child is registered here so that an assertion failure
+ * or watchdog abort cannot leave it alive holding Meson's stdout pipe open. */
+static volatile sig_atomic_t g_active_daemon_pid;
+
+static void
+register_daemon_child(pid_t pid)
+{
+	g_active_daemon_pid = (sig_atomic_t)pid;
+}
+
+static void
+reap_daemon_child(pid_t pid)
+{
+	if (g_active_daemon_pid == (sig_atomic_t)pid) {
+		g_active_daemon_pid = 0;
+	}
+}
+
+static void
+cleanup_active_daemon(void)
+{
+	pid_t pid = (pid_t)g_active_daemon_pid;
+
+	if (pid > 0) {
+		(void)kill(pid, SIGKILL);
+		(void)waitpid(pid, NULL, WNOHANG);
+		g_active_daemon_pid = 0;
+	}
+}
+
 static int
 reload_notifier(void *userdata)
 {
@@ -240,6 +270,9 @@ start_daemon(struct daemon_fixture *fixture)
 	ASSERT_EQ_INT(pipe(ready_pipe), 0);
 	pid = fork();
 	ASSERT_TRUE(pid >= 0);
+	if (pid > 0) {
+		register_daemon_child(pid);
+	}
 	if (pid == 0) {
 		int rc;
 
@@ -251,6 +284,7 @@ start_daemon(struct daemon_fixture *fixture)
 		_exit(rc == 0 ? 0 : 1);
 	}
 	(void)close(ready_pipe[1]);
+	register_daemon_child(pid);
 	ASSERT_EQ_INT(wait_for_ready(ready_pipe[0]), 0);
 	(void)close(ready_pipe[0]);
 	return pid;
@@ -437,6 +471,9 @@ test_pending_sigterm_before_run(void)
 	ASSERT_EQ_INT(fixture_start(&fixture, 1000), 0);
 	pid = fork();
 	ASSERT_TRUE(pid >= 0);
+	if (pid > 0) {
+		register_daemon_child(pid);
+	}
 	if (pid == 0) {
 		int rc;
 
@@ -450,6 +487,7 @@ test_pending_sigterm_before_run(void)
 		_exit(rc == 0 ? 0 : 1);
 	}
 	ASSERT_TRUE(wait_for_child_bounded(pid, &status) == pid);
+	reap_daemon_child(pid);
 	ASSERT_TRUE(WIFEXITED(status));
 	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
 	fixture_destroy(&fixture);
@@ -468,6 +506,7 @@ test_shutdown_sigterm(void)
 	ASSERT_EQ_INT(wait_for_socket(fixture.socket_path), 0);
 	ASSERT_EQ_INT(kill(pid, SIGTERM), 0);
 	ASSERT_TRUE(wait_for_child_bounded(pid, &status) == pid);
+	reap_daemon_child(pid);
 	ASSERT_TRUE(WIFEXITED(status));
 	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
 	fixture_destroy(&fixture);
@@ -486,6 +525,7 @@ test_shutdown_sigint(void)
 	ASSERT_EQ_INT(wait_for_socket(fixture.socket_path), 0);
 	ASSERT_EQ_INT(kill(pid, SIGINT), 0);
 	ASSERT_TRUE(wait_for_child_bounded(pid, &status) == pid);
+	reap_daemon_child(pid);
 	ASSERT_TRUE(WIFEXITED(status));
 	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
 	fixture_destroy(&fixture);
@@ -511,6 +551,7 @@ test_sighup_does_not_exit(void)
 	ASSERT_EQ_INT(kill(pid, 0), 0);
 	ASSERT_EQ_INT(kill(pid, SIGTERM), 0);
 	ASSERT_TRUE(wait_for_child_bounded(pid, &status) == pid);
+	reap_daemon_child(pid);
 	ASSERT_TRUE(WIFEXITED(status));
 	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
 	fixture_destroy(&fixture);
@@ -542,6 +583,7 @@ test_five_clients(void)
 	}
 	ASSERT_EQ_INT(kill(pid, SIGTERM), 0);
 	ASSERT_TRUE(wait_for_child_bounded(pid, &status) == pid);
+	reap_daemon_child(pid);
 	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
 	fixture_destroy(&fixture);
 	return 0;
@@ -574,6 +616,7 @@ test_eof_mid_request(void)
 	}
 	ASSERT_EQ_INT(kill(pid, SIGTERM), 0);
 	ASSERT_TRUE(wait_for_child_bounded(pid, &status) == pid);
+	reap_daemon_child(pid);
 	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
 	fixture_destroy(&fixture);
 	return 0;
@@ -609,6 +652,7 @@ test_message_too_large(void)
 	(void)close(fd);
 	ASSERT_EQ_INT(kill(pid, SIGTERM), 0);
 	ASSERT_TRUE(wait_for_child_bounded(pid, &status) == pid);
+	reap_daemon_child(pid);
 	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
 	fixture_destroy(&fixture);
 	return 0;
@@ -649,6 +693,7 @@ test_too_many_connections(void)
 	}
 	ASSERT_EQ_INT(kill(pid, SIGTERM), 0);
 	ASSERT_TRUE(wait_for_child_bounded(pid, &status) == pid);
+	reap_daemon_child(pid);
 	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
 	fixture_destroy(&fixture);
 	return 0;
@@ -677,6 +722,7 @@ test_idle_timeout(void)
 	(void)close(fd);
 	ASSERT_EQ_INT(kill(pid, SIGTERM), 0);
 	ASSERT_TRUE(wait_for_child_bounded(pid, &status) == pid);
+	reap_daemon_child(pid);
 	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
 	fixture_destroy(&fixture);
 	return 0;
@@ -716,6 +762,7 @@ test_db_degraded_continues(void)
 
 	ASSERT_EQ_INT(kill(pid, SIGTERM), 0);
 	ASSERT_TRUE(wait_for_child_bounded(pid, &status) == pid);
+	reap_daemon_child(pid);
 	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
 	fixture_destroy(&fixture);
 	return 0;
@@ -734,6 +781,7 @@ test_double_shutdown(void)
 	ASSERT_EQ_INT(kill(pid, SIGTERM), 0);
 	ASSERT_EQ_INT(kill(pid, SIGTERM), 0);
 	ASSERT_TRUE(wait_for_child_bounded(pid, &status) == pid);
+	reap_daemon_child(pid);
 	ASSERT_TRUE(WIFEXITED(status));
 	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
 	fixture_destroy(&fixture);
@@ -761,6 +809,7 @@ test_sighup_then_request(void)
 	(void)close(fd);
 	ASSERT_EQ_INT(kill(pid, SIGTERM), 0);
 	ASSERT_TRUE(wait_for_child_bounded(pid, &status) == pid);
+	reap_daemon_child(pid);
 	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
 	fixture_destroy(&fixture);
 	return 0;
@@ -801,6 +850,7 @@ test_slow_reader_gets_queued_response(void)
 	(void)close(fd);
 	ASSERT_EQ_INT(kill(pid, SIGTERM), 0);
 	ASSERT_TRUE(wait_for_child_bounded(pid, &status) == pid);
+	reap_daemon_child(pid);
 	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
 	fixture_destroy(&fixture);
 	return 0;
@@ -826,6 +876,7 @@ test_shutdown_drains_queued_response(void)
 	ASSERT_TRUE(strstr(response, "\"sessions\"") != NULL);
 	(void)close(fd);
 	ASSERT_TRUE(wait_for_child_bounded(pid, &status) == pid);
+	reap_daemon_child(pid);
 	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
 	fixture_destroy(&fixture);
 	return 0;
@@ -857,6 +908,7 @@ test_partial_frame_completion(void)
 	(void)close(fd);
 	ASSERT_EQ_INT(kill(pid, SIGTERM), 0);
 	ASSERT_TRUE(wait_for_child_bounded(pid, &status) == pid);
+	reap_daemon_child(pid);
 	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
 	fixture_destroy(&fixture);
 	return 0;
@@ -890,6 +942,7 @@ test_client_reconnect_reuses_slot(void)
 	(void)close(fd);
 	ASSERT_EQ_INT(kill(pid, SIGTERM), 0);
 	ASSERT_TRUE(wait_for_child_bounded(pid, &status) == pid);
+	reap_daemon_child(pid);
 	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
 	fixture_destroy(&fixture);
 	return 0;
@@ -924,6 +977,7 @@ test_client_close_before_response(void)
 	(void)close(fd);
 	ASSERT_EQ_INT(kill(pid, SIGTERM), 0);
 	ASSERT_TRUE(wait_for_child_bounded(pid, &status) == pid);
+	reap_daemon_child(pid);
 	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
 	fixture_destroy(&fixture);
 	return 0;
@@ -945,6 +999,7 @@ test_accept_then_shutdown(void)
 	ASSERT_EQ_INT(kill(pid, SIGTERM), 0);
 	(void)close(fd);
 	ASSERT_TRUE(wait_for_child_bounded(pid, &status) == pid);
+	reap_daemon_child(pid);
 	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
 	fixture_destroy(&fixture);
 	return 0;
@@ -973,6 +1028,7 @@ test_two_clients_independent(void)
 	(void)close(second);
 	ASSERT_EQ_INT(kill(pid, SIGTERM), 0);
 	ASSERT_TRUE(wait_for_child_bounded(pid, &status) == pid);
+	reap_daemon_child(pid);
 	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
 	fixture_destroy(&fixture);
 	return 0;
@@ -1004,6 +1060,7 @@ test_sigterm_drains_two_clients(void)
 	(void)close(first);
 	(void)close(second);
 	ASSERT_TRUE(wait_for_child_bounded(pid, &status) == pid);
+	reap_daemon_child(pid);
 	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
 	fixture_destroy(&fixture);
 	return 0;
@@ -1025,6 +1082,7 @@ test_sighup_multiple(void)
 	ASSERT_EQ_INT(kill(pid, 0), 0);
 	ASSERT_EQ_INT(kill(pid, SIGTERM), 0);
 	ASSERT_TRUE(wait_for_child_bounded(pid, &status) == pid);
+	reap_daemon_child(pid);
 	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
 	fixture_destroy(&fixture);
 	return 0;
@@ -1112,6 +1170,9 @@ test_maintenance_without_pid_monitor(void)
 
 	pid = fork();
 	ASSERT_TRUE(pid >= 0);
+	if (pid > 0) {
+		register_daemon_child(pid);
+	}
 	if (pid == 0) {
 		int child_rc = daemon_run(&ctx);
 
@@ -1138,6 +1199,7 @@ test_maintenance_without_pid_monitor(void)
 	}
 	ASSERT_EQ_INT(kill(pid, SIGTERM), 0);
 	ASSERT_TRUE(wait_for_child_bounded(pid, &status) == pid);
+	reap_daemon_child(pid);
 	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
 	ASSERT_EQ_INT(sessd_db_open(db_path, &db), 0);
 	ASSERT_EQ_INT(sessd_db_event_find_by_session_id(db, "no-monitor-pending", &lookup), 0);
@@ -1172,6 +1234,9 @@ test_sighup_invokes_reload_callback(void)
 
 	pid = fork();
 	ASSERT_TRUE(pid >= 0);
+	if (pid > 0) {
+		register_daemon_child(pid);
+	}
 	if (pid == 0) {
 		int rc;
 
@@ -1203,6 +1268,7 @@ test_sighup_invokes_reload_callback(void)
 
 	ASSERT_EQ_INT(kill(pid, SIGTERM), 0);
 	ASSERT_TRUE(wait_for_child_bounded(pid, &status) == pid);
+	reap_daemon_child(pid);
 	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
 	(void)close(notify[0]);
 	fixture_destroy(&fixture);
@@ -1267,6 +1333,9 @@ test_pidfd_exit_closes_session_before_socket_hangup(void)
 	ASSERT_EQ_INT(pipe(ready), 0);
 	pid = fork();
 	ASSERT_TRUE(pid >= 0);
+	if (pid > 0) {
+		register_daemon_child(pid);
+	}
 	if (pid == 0) {
 		char value[16];
 
@@ -1294,6 +1363,9 @@ test_pidfd_exit_closes_session_before_socket_hangup(void)
 	 * daemon's SO_PEERPIDFD and socket hangup readable in the same cycle. */
 	child = fork();
 	ASSERT_TRUE(child >= 0);
+	if (child > 0) {
+		register_daemon_child(child);
+	}
 	if (child == 0) {
 		char reply[4096];
 		int  client;
@@ -1344,6 +1416,7 @@ test_pidfd_exit_closes_session_before_socket_hangup(void)
 
 	ASSERT_EQ_INT(kill(child, SIGKILL), 0);
 	ASSERT_TRUE(wait_for_child(child, &status) == child);
+	reap_daemon_child(child);
 
 	/* Give the daemon time to service the socket hangup and the pidfd exit,
 	 * then shut it down cleanly. */
@@ -1367,6 +1440,7 @@ test_pidfd_exit_closes_session_before_socket_hangup(void)
 	}
 	ASSERT_EQ_INT(kill(pid, SIGTERM), 0);
 	ASSERT_TRUE(wait_for_child_bounded(pid, &status) == pid);
+	reap_daemon_child(pid);
 	ASSERT_EQ_INT(WEXITSTATUS(status), 0);
 	fixture_destroy(&fixture);
 	sessd_pid_monitor_destroy(&monitor);
@@ -1376,7 +1450,6 @@ test_pidfd_exit_closes_session_before_socket_hangup(void)
 	{
 		sqlite3_stmt *statement = NULL;
 
-		observed = 0;
 		ASSERT_EQ_INT(
 			sqlite3_prepare_v2(
 				reader,
@@ -1460,6 +1533,7 @@ case_watchdog(int signo)
 	ssize_t ignored;
 
 	(void)signo;
+	cleanup_active_daemon();
 	for (size_t index = 0; index < sizeof(prefix) - 1U && length < sizeof(marker); ++index) {
 		marker[length++] = prefix[index];
 	}
@@ -1498,6 +1572,7 @@ main(void)
 		(void)alarm(20);
 		rc = cases[index].function();
 		(void)alarm(0);
+		cleanup_active_daemon();
 		if (g_case_timed_out) {
 			printf("not ok %zu - %s (watchdog timeout)\n", index + 1U,
 			       cases[index].name);
