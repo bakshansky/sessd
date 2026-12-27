@@ -149,8 +149,13 @@ rm -f /var/lib/sessd/fill
 # so root PAM cannot create its spool entry there. Use a root-owned 0770 spool
 # on the underlying filesystem (outside the full tmpfs).
 PAM_SPOOL="$TMP/pam-spool"
-if ! getent group sessd >/dev/null 2>&1; then
-	groupadd --system sessd 2>/dev/null || true
+if ! id sessd >/dev/null 2>&1; then
+	if command -v useradd >/dev/null 2>&1; then
+		useradd --system --no-create-home --shell /usr/sbin/nologin sessd 2>/dev/null || true
+	elif command -v adduser >/dev/null 2>&1; then
+		addgroup -S sessd 2>/dev/null || true
+		adduser -S -D -H -G sessd sessd 2>/dev/null || true
+	fi
 fi
 install -d -m 2770 -o root -g sessd "$PAM_SPOOL"
 install -d -m 755 /etc/pam.d

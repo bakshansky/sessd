@@ -57,8 +57,13 @@ case "$systemd_state" in
 esac
 [ -x "$SESSD" ] || fail "daemon not found: $SESSD"
 [ -f "$PAM_MODULE" ] || fail "PAM module not found: $PAM_MODULE"
-if ! getent group sessd >/dev/null 2>&1; then
-	groupadd --system sessd 2>/dev/null || true
+if ! id sessd >/dev/null 2>&1; then
+	if command -v useradd >/dev/null 2>&1; then
+		useradd --system --no-create-home --shell /usr/sbin/nologin sessd 2>/dev/null || true
+	elif command -v adduser >/dev/null 2>&1; then
+		addgroup -S sessd 2>/dev/null || true
+		adduser -S -D -H -G sessd sessd 2>/dev/null || true
+	fi
 fi
 install -d -m 2770 -o root -g sessd "$SPOOL"
 rm -f "$SPOOL"/*.json "$SPOOL"/*.state
@@ -137,14 +142,20 @@ fi
 wait "$SU_PID" || fail "su failed"
 # Under the pidfd model the PAM helper exits after pam_open_session and the
 # daemon observes the peer exit asynchronously; poll Who for the closed state.
+# The PAM row is the ground truth for the su session: pam_systemd may keep a
+# logind session alive briefly after pam_close_session, so poll the PAM counter
+# and the closed history row rather than requiring every logind row to vanish.
 i=0
 while [ "$i" -lt 300 ]; do
-	who_count=$(who_count)
-	[ "$who_count" -eq 0 ] && break
+	pam_count=$(status_field active_sessions_pam)
+	[ "$pam_count" -eq 0 ] && break
 	sleep 0.1
 	i=$((i + 1))
 done
-[ "$who_count" -eq 0 ] || fail "su session did not close"
+[ "$pam_count" -eq 0 ] || fail "su PAM session did not close (Status: $(status_field active_sessions_pam)/$(status_field active_sessions_logind))"
+python3 "$CALL" "$TMP/io.sessd" io.sessd.Last '{}' |
+	python3 -c 'import json,sys; s=json.load(sys.stdin)["parameters"]["sessions"]; assert not any(x["still_logged_in"] for x in s), s' ||
+	fail "su session still open in Last"
 cp "$TMP/su.pam.orig" /etc/pam.d/su
 
 # Coverage of the idle-true branch. logind only accepts SetIdleHint on a

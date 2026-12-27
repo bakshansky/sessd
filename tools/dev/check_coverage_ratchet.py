@@ -131,7 +131,16 @@ def parse_coverage(path: Path) -> dict[str, FileStats]:
         lines_valid = 0
         branches_covered = 0
         branches_valid = 0
-        for line in element.iter():
+        # Count only the class-level <lines> element. gcovr 7.x puts lines
+        # only in <class>, while gcovr 8.x repeats them inside <methods> too;
+        # iterating over every descendant would double-count on 8.x and make
+        # the baseline incompatible with the CI 7.x report.
+        lines_element = None
+        for child in element:
+            if local_name(child.tag) == "lines":
+                lines_element = child
+                break
+        for line in lines_element if lines_element is not None else ():
             if local_name(line.tag) != "line":
                 continue
             lines_valid += 1

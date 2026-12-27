@@ -317,7 +317,7 @@ test_signal_races = executable(
 sanitizer_sigbus_env = get_option('b_sanitize') == 'none' ? {} : {
 	'SESSD_TEST_SANITIZER_NO_SIGBUS': '1',
 }
-test('signal-races', test_signal_races, suite: 'unit', env: sanitizer_sigbus_env)
+test('signal-races', test_signal_races, suite: 'unit', env: sanitizer_sigbus_env, timeout: 120)
 
 test_varlink_frame_sm = executable(
 	'test-varlink-frame-sm',

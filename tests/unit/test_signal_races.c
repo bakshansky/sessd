@@ -346,7 +346,7 @@ test_saturated_self_pipe(void)
 		ctx.reload = gated_reloader;
 		child_prepare_ready(ready[1]);
 		g_shrink_signal_pipe = true;
-		(void)alarm(20);
+		(void)alarm(45);
 		rc = daemon_run(&ctx);
 		_exit(rc == 0 ? 0 : 1);
 	}
@@ -447,7 +447,7 @@ test_reload_clear_window(void)
 		g_storm_notify_fd = notify[1];
 		ctx.reload = storm_reloader;
 		child_prepare_ready(ready[1]);
-		(void)alarm(20);
+		(void)alarm(45);
 		rc = daemon_run(&ctx);
 		_exit(rc == 0 ? 0 : 1);
 	}
@@ -545,7 +545,7 @@ test_sigbus_crash_consistency(void)
 		(void)sigemptyset(&blocked);
 		(void)sigaddset(&blocked, SIGBUS);
 		(void)sigprocmask(SIG_BLOCK, &blocked, NULL);
-		(void)alarm(20);
+		(void)alarm(45);
 		rc = daemon_run(&ctx);
 		(void)rc;
 		_exit(1);

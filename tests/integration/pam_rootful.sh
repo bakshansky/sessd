@@ -53,8 +53,13 @@ trap cleanup 0 1 2 15
 [ -x "$HARNESS" ] || fail "PAM harness not found: $HARNESS"
 [ -x "$LASTB2" ] || fail "lastb2 not found: $LASTB2"
 [ -f "$PAM_MODULE" ] || fail "PAM module not found: $PAM_MODULE"
-if ! getent group sessd >/dev/null 2>&1; then
-	groupadd --system sessd 2>/dev/null || true
+if ! id sessd >/dev/null 2>&1; then
+	if command -v useradd >/dev/null 2>&1; then
+		useradd --system --no-create-home --shell /usr/sbin/nologin sessd 2>/dev/null || true
+	elif command -v adduser >/dev/null 2>&1; then
+		addgroup -S sessd 2>/dev/null || true
+		adduser -S -D -H -G sessd sessd 2>/dev/null || true
+	fi
 fi
 install -d -m 2770 -o root -g sessd "$SPOOL"
 rm -f "$SPOOL"/*.json "$SPOOL"/*.state

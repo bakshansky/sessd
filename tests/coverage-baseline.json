@@ -2,572 +2,580 @@
   "_spdx": "MIT OR Apache-2.0",
   "files": {
     "clients/client_args.c": {
-      "branch_percent": 85.96,
-      "branches_covered": 98,
-      "branches_valid": 114,
-      "line_percent": 98.86,
-      "lines_covered": 174,
-      "lines_valid": 176
+      "branch_percent": 84.71,
+      "branches_covered": 72,
+      "branches_valid": 85,
+      "line_percent": 98.17,
+      "lines_covered": 107,
+      "lines_valid": 109
     },
     "clients/client_common.c": {
-      "branch_percent": 77.11,
-      "branches_covered": 310,
-      "branches_valid": 402,
-      "line_percent": 97.73,
-      "lines_covered": 430,
-      "lines_valid": 440
+      "branch_percent": 77.45,
+      "branches_covered": 158,
+      "branches_valid": 204,
+      "line_percent": 97.77,
+      "lines_covered": 219,
+      "lines_valid": 224
     },
     "clients/last2.c": {
-      "branch_percent": 72.22,
-      "branches_covered": 234,
-      "branches_valid": 324,
-      "line_percent": 86.5,
-      "lines_covered": 410,
-      "lines_valid": 474
+      "branch_percent": 72.29,
+      "branches_covered": 120,
+      "branches_valid": 166,
+      "line_percent": 87.87,
+      "lines_covered": 210,
+      "lines_valid": 239
     },
     "clients/lastb2.c": {
       "branch_percent": 55.22,
-      "branches_covered": 148,
-      "branches_valid": 268,
-      "line_percent": 76.39,
-      "lines_covered": 330,
-      "lines_valid": 432
+      "branches_covered": 74,
+      "branches_valid": 134,
+      "line_percent": 77.06,
+      "lines_covered": 168,
+      "lines_valid": 218
     },
     "clients/lastlog2.c": {
       "branch_percent": 79.41,
-      "branches_covered": 54,
-      "branches_valid": 68,
+      "branches_covered": 27,
+      "branches_valid": 34,
       "line_percent": 95.31,
-      "lines_covered": 122,
-      "lines_valid": 128
+      "lines_covered": 61,
+      "lines_valid": 64
     },
     "clients/who2.c": {
       "branch_percent": 76.19,
-      "branches_covered": 64,
-      "branches_valid": 84,
+      "branches_covered": 32,
+      "branches_valid": 42,
       "line_percent": 92.13,
-      "lines_covered": 164,
-      "lines_valid": 178
+      "lines_covered": 82,
+      "lines_valid": 89
     },
     "src/cli.c": {
-      "branch_percent": 100.0,
-      "branches_covered": 60,
-      "branches_valid": 60,
+      "branch_percent": 96.88,
+      "branches_covered": 31,
+      "branches_valid": 32,
       "line_percent": 100.0,
-      "lines_covered": 96,
-      "lines_valid": 96
+      "lines_covered": 52,
+      "lines_valid": 52
     },
     "src/config.c": {
-      "branch_percent": 99.28,
-      "branches_covered": 276,
-      "branches_valid": 278,
-      "line_percent": 100.0,
-      "lines_covered": 356,
-      "lines_valid": 356
+      "branch_percent": 98.29,
+      "branches_covered": 115,
+      "branches_valid": 117,
+      "line_percent": 97.55,
+      "lines_covered": 159,
+      "lines_valid": 163
     },
     "src/daemon.c": {
-      "branch_percent": 45.49,
-      "branches_covered": 222,
-      "branches_valid": 488,
-      "line_percent": 68.17,
-      "lines_covered": 544,
-      "lines_valid": 798
+      "branch_percent": 45.83,
+      "branches_covered": 110,
+      "branches_valid": 240,
+      "line_percent": 69.77,
+      "lines_covered": 270,
+      "lines_valid": 387
     },
     "src/db.c": {
-      "branch_percent": 93.66,
-      "branches_covered": 1182,
-      "branches_valid": 1262,
-      "line_percent": 98.45,
-      "lines_covered": 2034,
-      "lines_valid": 2066
+      "branch_percent": 90.87,
+      "branches_covered": 577,
+      "branches_valid": 635,
+      "line_percent": 97.24,
+      "lines_covered": 1024,
+      "lines_valid": 1053
     },
     "src/db_migrate.c": {
-      "branch_percent": 96.3,
-      "branches_covered": 104,
-      "branches_valid": 108,
+      "branch_percent": 93.55,
+      "branches_covered": 58,
+      "branches_valid": 62,
       "line_percent": 100.0,
-      "lines_covered": 214,
-      "lines_valid": 214
+      "lines_covered": 115,
+      "lines_valid": 115
     },
     "src/live_state.c": {
-      "branch_percent": 72.55,
-      "branches_covered": 296,
-      "branches_valid": 408,
-      "line_percent": 94.38,
-      "lines_covered": 470,
-      "lines_valid": 498
+      "branch_percent": 72.38,
+      "branches_covered": 152,
+      "branches_valid": 210,
+      "line_percent": 94.42,
+      "lines_covered": 237,
+      "lines_valid": 251
     },
     "src/log.c": {
-      "branch_percent": 59.52,
-      "branches_covered": 100,
-      "branches_valid": 168,
-      "line_percent": 75.7,
-      "lines_covered": 352,
-      "lines_valid": 465
+      "branch_percent": 57.14,
+      "branches_covered": 48,
+      "branches_valid": 84,
+      "line_percent": 74.15,
+      "lines_covered": 175,
+      "lines_valid": 236
     },
     "src/main.c": {
-      "branch_percent": 51.01,
-      "branches_covered": 252,
-      "branches_valid": 494,
-      "line_percent": 69.23,
-      "lines_covered": 603,
-      "lines_valid": 871
+      "branch_percent": 62.5,
+      "branches_covered": 150,
+      "branches_valid": 240,
+      "line_percent": 78.72,
+      "lines_covered": 333,
+      "lines_valid": 423
     },
     "src/maintenance.c": {
       "branch_percent": 76.92,
-      "branches_covered": 40,
-      "branches_valid": 52,
+      "branches_covered": 20,
+      "branches_valid": 26,
       "line_percent": 100.0,
-      "lines_covered": 72,
-      "lines_valid": 72
+      "lines_covered": 37,
+      "lines_valid": 37
     },
     "src/pam/pam_sessd.c": {
-      "branch_percent": 71.8,
-      "branches_covered": 494,
-      "branches_valid": 688,
-      "line_percent": 92.39,
-      "lines_covered": 826,
-      "lines_valid": 894
+      "branch_percent": 71.85,
+      "branches_covered": 217,
+      "branches_valid": 302,
+      "line_percent": 93.84,
+      "lines_covered": 381,
+      "lines_valid": 406
     },
     "src/pam/proc_identity.c": {
-      "branch_percent": 81.49,
-      "branches_covered": 339,
-      "branches_valid": 416,
-      "line_percent": 94.81,
-      "lines_covered": 438,
-      "lines_valid": 462
+      "branch_percent": 82.76,
+      "branches_covered": 192,
+      "branches_valid": 232,
+      "line_percent": 95.88,
+      "lines_covered": 233,
+      "lines_valid": 243
     },
     "src/pam/spool.c": {
-      "branch_percent": 70.95,
-      "branches_covered": 674,
-      "branches_valid": 950,
-      "line_percent": 86.41,
-      "lines_covered": 1068,
-      "lines_valid": 1236
+      "branch_percent": 71.69,
+      "branches_covered": 352,
+      "branches_valid": 491,
+      "line_percent": 85.78,
+      "lines_covered": 561,
+      "lines_valid": 654
     },
     "src/pam/varlink_client.c": {
       "branch_percent": 50.0,
-      "branches_covered": 2,
-      "branches_valid": 4,
+      "branches_covered": 1,
+      "branches_valid": 2,
       "line_percent": 80.0,
-      "lines_covered": 8,
-      "lines_valid": 10
+      "lines_covered": 4,
+      "lines_valid": 5
     },
     "src/pid_monitor.c": {
-      "branch_percent": 69.92,
-      "branches_covered": 330,
-      "branches_valid": 472,
-      "line_percent": 88.2,
-      "lines_covered": 628,
-      "lines_valid": 712
+      "branch_percent": 77.71,
+      "branches_covered": 129,
+      "branches_valid": 166,
+      "line_percent": 91.57,
+      "lines_covered": 163,
+      "lines_valid": 178
     },
     "src/session.c": {
-      "branch_percent": 70.9,
-      "branches_covered": 268,
-      "branches_valid": 378,
-      "line_percent": 94.7,
-      "lines_covered": 500,
-      "lines_valid": 528
+      "branch_percent": 70.05,
+      "branches_covered": 138,
+      "branches_valid": 197,
+      "line_percent": 94.42,
+      "lines_covered": 254,
+      "lines_valid": 269
     },
     "src/spool_replay.c": {
-      "branch_percent": 62.5,
-      "branches_covered": 50,
-      "branches_valid": 80,
-      "line_percent": 94.05,
-      "lines_covered": 158,
-      "lines_valid": 168
+      "branch_percent": 48.44,
+      "branches_covered": 31,
+      "branches_valid": 64,
+      "line_percent": 79.27,
+      "lines_covered": 65,
+      "lines_valid": 82
     },
     "src/util_string.c": {
       "branch_percent": 91.67,
-      "branches_covered": 88,
-      "branches_valid": 96,
-      "line_percent": 96.69,
-      "lines_covered": 117,
-      "lines_valid": 121
+      "branches_covered": 44,
+      "branches_valid": 48,
+      "line_percent": 96.83,
+      "lines_covered": 61,
+      "lines_valid": 63
     },
     "src/util_time.c": {
       "branch_percent": 100.0,
-      "branches_covered": 16,
-      "branches_valid": 16,
+      "branches_covered": 8,
+      "branches_valid": 8,
       "line_percent": 100.0,
-      "lines_covered": 28,
-      "lines_valid": 28
+      "lines_covered": 14,
+      "lines_valid": 14
     },
     "src/util_uuid.c": {
       "branch_percent": 78.48,
-      "branches_covered": 124,
-      "branches_valid": 158,
-      "line_percent": 96.91,
-      "lines_covered": 376,
-      "lines_valid": 388
+      "branches_covered": 62,
+      "branches_valid": 79,
+      "line_percent": 96.98,
+      "lines_covered": 193,
+      "lines_valid": 199
     },
     "src/util_wtmp.c": {
-      "branch_percent": 96.71,
-      "branches_covered": 294,
-      "branches_valid": 304,
-      "line_percent": 99.22,
-      "lines_covered": 510,
-      "lines_valid": 514
+      "branch_percent": 92.35,
+      "branches_covered": 169,
+      "branches_valid": 183,
+      "line_percent": 96.38,
+      "lines_covered": 293,
+      "lines_valid": 304
     },
     "src/varlink/varlink_dispatch.c": {
-      "branch_percent": 65.04,
-      "branches_covered": 735,
-      "branches_valid": 1130,
-      "line_percent": 78.44,
-      "lines_covered": 1324,
-      "lines_valid": 1688
+      "branch_percent": 66.23,
+      "branches_covered": 353,
+      "branches_valid": 533,
+      "line_percent": 82.87,
+      "lines_covered": 629,
+      "lines_valid": 759
     },
     "src/varlink/varlink_server.c": {
-      "branch_percent": 74.84,
-      "branches_covered": 464,
-      "branches_valid": 620,
-      "line_percent": 87.3,
-      "lines_covered": 866,
-      "lines_valid": 992
+      "branch_percent": 73.84,
+      "branches_covered": 254,
+      "branches_valid": 344,
+      "line_percent": 87.48,
+      "lines_covered": 468,
+      "lines_valid": 535
     },
     "src/varlink_call.c": {
       "branch_percent": 66.44,
-      "branches_covered": 194,
-      "branches_valid": 292,
-      "line_percent": 81.86,
-      "lines_covered": 352,
-      "lines_valid": 430
+      "branches_covered": 97,
+      "branches_valid": 146,
+      "line_percent": 81.94,
+      "lines_covered": 177,
+      "lines_valid": 216
     },
     "tests/integration/pam_harness.c": {
-      "branch_percent": 0.0,
-      "branches_covered": 0,
-      "branches_valid": 84,
-      "line_percent": 0.0,
-      "lines_covered": 0,
-      "lines_valid": 136
+      "branch_percent": 12.5,
+      "branches_covered": 6,
+      "branches_valid": 48,
+      "line_percent": 21.92,
+      "lines_covered": 16,
+      "lines_valid": 73
     },
     "tests/integration/pam_latency.c": {
       "branch_percent": 0.0,
       "branches_covered": 0,
-      "branches_valid": 64,
+      "branches_valid": 32,
       "line_percent": 0.0,
       "lines_covered": 0,
-      "lines_valid": 149
+      "lines_valid": 77
+    },
+    "tests/integration/test_pid_monitor_pidfd.c": {
+      "branch_percent": 50.0,
+      "branches_covered": 17,
+      "branches_valid": 34,
+      "line_percent": 58.11,
+      "lines_covered": 43,
+      "lines_valid": 74
     },
     "tests/unit/harness.h": {
-      "branch_percent": 70.0,
-      "branches_covered": 14,
-      "branches_valid": 20,
-      "line_percent": 94.64,
-      "lines_covered": 53,
-      "lines_valid": 56
+      "branch_percent": 71.43,
+      "branches_covered": 10,
+      "branches_valid": 14,
+      "line_percent": 94.59,
+      "lines_covered": 35,
+      "lines_valid": 37
     },
     "tests/unit/harness_probe.c": {
       "branch_percent": 70.0,
-      "branches_covered": 28,
-      "branches_valid": 40,
-      "line_percent": 81.03,
-      "lines_covered": 94,
-      "lines_valid": 116
+      "branches_covered": 14,
+      "branches_valid": 20,
+      "line_percent": 80.7,
+      "lines_covered": 46,
+      "lines_valid": 57
     },
     "tests/unit/test_cleanup_property.c": {
       "branch_percent": 0.0,
       "branches_covered": 0,
-      "branches_valid": 304,
+      "branches_valid": 173,
       "line_percent": 0.0,
       "lines_covered": 0,
-      "lines_valid": 625
+      "lines_valid": 319
     },
     "tests/unit/test_cli.c": {
-      "branch_percent": 50.66,
-      "branches_covered": 230,
-      "branches_valid": 454,
+      "branch_percent": 50.88,
+      "branches_covered": 116,
+      "branches_valid": 228,
       "line_percent": 100.0,
-      "lines_covered": 423,
-      "lines_valid": 423
+      "lines_covered": 216,
+      "lines_valid": 216
     },
     "tests/unit/test_client_common.c": {
       "branch_percent": 47.37,
-      "branches_covered": 180,
-      "branches_valid": 380,
+      "branches_covered": 90,
+      "branches_valid": 190,
       "line_percent": 91.36,
-      "lines_covered": 444,
-      "lines_valid": 486
+      "lines_covered": 222,
+      "lines_valid": 243
     },
     "tests/unit/test_client_timestamp.c": {
       "branch_percent": 50.0,
-      "branches_covered": 102,
-      "branches_valid": 204,
+      "branches_covered": 51,
+      "branches_valid": 102,
       "line_percent": 100.0,
-      "lines_covered": 110,
-      "lines_valid": 110
+      "lines_covered": 55,
+      "lines_valid": 55
     },
     "tests/unit/test_config.c": {
-      "branch_percent": 51.02,
-      "branches_covered": 500,
-      "branches_valid": 980,
-      "line_percent": 91.68,
-      "lines_covered": 860,
-      "lines_valid": 938
+      "branch_percent": 51.25,
+      "branches_covered": 205,
+      "branches_valid": 400,
+      "line_percent": 90.35,
+      "lines_covered": 365,
+      "lines_valid": 404
     },
     "tests/unit/test_config_property.c": {
-      "branch_percent": 60.0,
-      "branches_covered": 360,
-      "branches_valid": 600,
-      "line_percent": 93.1,
-      "lines_covered": 688,
-      "lines_valid": 739
+      "branch_percent": 61.11,
+      "branches_covered": 176,
+      "branches_valid": 288,
+      "line_percent": 91.28,
+      "lines_covered": 335,
+      "lines_valid": 367
     },
     "tests/unit/test_container_identity_property.c": {
-      "branch_percent": 64.91,
-      "branches_covered": 296,
-      "branches_valid": 456,
-      "line_percent": 98.3,
-      "lines_covered": 692,
-      "lines_valid": 704
+      "branch_percent": 64.22,
+      "branches_covered": 140,
+      "branches_valid": 218,
+      "line_percent": 98.88,
+      "lines_covered": 352,
+      "lines_valid": 356
     },
     "tests/unit/test_daemon_detach.c": {
       "branch_percent": 41.3,
-      "branches_covered": 38,
-      "branches_valid": 92,
+      "branches_covered": 19,
+      "branches_valid": 46,
       "line_percent": 52.56,
-      "lines_covered": 82,
-      "lines_valid": 156
+      "lines_covered": 41,
+      "lines_valid": 78
     },
     "tests/unit/test_daemon_run.c": {
-      "branch_percent": 49.83,
-      "branches_covered": 570,
-      "branches_valid": 1144,
-      "line_percent": 91.68,
-      "lines_covered": 1278,
-      "lines_valid": 1394
+      "branch_percent": 44.02,
+      "branches_covered": 287,
+      "branches_valid": 652,
+      "line_percent": 81.46,
+      "lines_covered": 659,
+      "lines_valid": 809
     },
     "tests/unit/test_db.c": {
-      "branch_percent": 51.73,
-      "branches_covered": 2668,
-      "branches_valid": 5158,
+      "branch_percent": 51.78,
+      "branches_covered": 1312,
+      "branches_valid": 2534,
       "line_percent": 99.92,
-      "lines_covered": 4808,
-      "lines_valid": 4812
+      "lines_covered": 2378,
+      "lines_valid": 2380
     },
     "tests/unit/test_db_fault_sweep.c": {
-      "branch_percent": 64.29,
-      "branches_covered": 108,
-      "branches_valid": 168,
-      "line_percent": 82.4,
-      "lines_covered": 281,
-      "lines_valid": 341
+      "branch_percent": 63.86,
+      "branches_covered": 53,
+      "branches_valid": 83,
+      "line_percent": 83.61,
+      "lines_covered": 153,
+      "lines_valid": 183
     },
     "tests/unit/test_degraded_axioms.c": {
-      "branch_percent": 43.19,
-      "branches_covered": 184,
-      "branches_valid": 426,
-      "line_percent": 75.15,
-      "lines_covered": 490,
-      "lines_valid": 652
+      "branch_percent": 53.49,
+      "branches_covered": 115,
+      "branches_valid": 215,
+      "line_percent": 83.05,
+      "lines_covered": 289,
+      "lines_valid": 348
     },
     "tests/unit/test_dispatch.c": {
-      "branch_percent": 51.26,
-      "branches_covered": 568,
-      "branches_valid": 1108,
+      "branch_percent": 51.42,
+      "branches_covered": 289,
+      "branches_valid": 562,
       "line_percent": 99.76,
-      "lines_covered": 1640,
-      "lines_valid": 1644
+      "lines_covered": 835,
+      "lines_valid": 837
     },
     "tests/unit/test_live_state.c": {
       "branch_percent": 56.29,
-      "branches_covered": 340,
-      "branches_valid": 604,
-      "line_percent": 99.14,
-      "lines_covered": 809,
-      "lines_valid": 816
+      "branches_covered": 170,
+      "branches_valid": 302,
+      "line_percent": 98.88,
+      "lines_covered": 441,
+      "lines_valid": 446
     },
     "tests/unit/test_live_state_dedup.c": {
-      "branch_percent": 44.44,
-      "branches_covered": 256,
-      "branches_valid": 576,
-      "line_percent": 86.28,
-      "lines_covered": 717,
-      "lines_valid": 831
+      "branch_percent": 53.12,
+      "branches_covered": 153,
+      "branches_valid": 288,
+      "line_percent": 96.4,
+      "lines_covered": 402,
+      "lines_valid": 417
     },
     "tests/unit/test_log.c": {
       "branch_percent": 53.17,
-      "branches_covered": 134,
-      "branches_valid": 252,
+      "branches_covered": 67,
+      "branches_valid": 126,
       "line_percent": 92.21,
-      "lines_covered": 284,
-      "lines_valid": 308
+      "lines_covered": 142,
+      "lines_valid": 154
     },
     "tests/unit/test_main.c": {
-      "branch_percent": 39.41,
-      "branches_covered": 186,
-      "branches_valid": 472,
-      "line_percent": 79.14,
-      "lines_covered": 387,
-      "lines_valid": 489
+      "branch_percent": 35.92,
+      "branches_covered": 102,
+      "branches_valid": 284,
+      "line_percent": 71.76,
+      "lines_covered": 216,
+      "lines_valid": 301
     },
     "tests/unit/test_main_helpers.c": {
-      "branch_percent": 43.1,
-      "branches_covered": 50,
-      "branches_valid": 116,
-      "line_percent": 94.64,
-      "lines_covered": 106,
-      "lines_valid": 112
+      "branch_percent": 46.3,
+      "branches_covered": 25,
+      "branches_valid": 54,
+      "line_percent": 94.83,
+      "lines_covered": 55,
+      "lines_valid": 58
     },
     "tests/unit/test_main_lifecycle.c": {
       "branch_percent": 63.64,
-      "branches_covered": 28,
-      "branches_valid": 44,
+      "branches_covered": 14,
+      "branches_valid": 22,
       "line_percent": 90.0,
-      "lines_covered": 72,
-      "lines_valid": 80
+      "lines_covered": 36,
+      "lines_valid": 40
     },
     "tests/unit/test_maintenance.c": {
       "branch_percent": 51.22,
-      "branches_covered": 168,
-      "branches_valid": 328,
+      "branches_covered": 84,
+      "branches_valid": 164,
       "line_percent": 100.0,
-      "lines_covered": 320,
-      "lines_valid": 320
+      "lines_covered": 161,
+      "lines_valid": 161
     },
     "tests/unit/test_pam.c": {
-      "branch_percent": 48.59,
-      "branches_covered": 1102,
-      "branches_valid": 2268,
-      "line_percent": 87.15,
-      "lines_covered": 2781,
-      "lines_valid": 3191
+      "branch_percent": 48.22,
+      "branches_covered": 568,
+      "branches_valid": 1178,
+      "line_percent": 86.67,
+      "lines_covered": 1417,
+      "lines_valid": 1635
     },
     "tests/unit/test_pam_contract_property.c": {
-      "branch_percent": 57.21,
-      "branches_covered": 627,
-      "branches_valid": 1096,
-      "line_percent": 95.65,
-      "lines_covered": 1538,
-      "lines_valid": 1608
+      "branch_percent": 54.24,
+      "branches_covered": 358,
+      "branches_valid": 660,
+      "line_percent": 95.11,
+      "lines_covered": 836,
+      "lines_valid": 879
     },
     "tests/unit/test_pam_stack.c": {
       "branch_percent": 59.26,
-      "branches_covered": 64,
-      "branches_valid": 108,
+      "branches_covered": 32,
+      "branches_valid": 54,
       "line_percent": 91.03,
-      "lines_covered": 142,
-      "lines_valid": 156
+      "lines_covered": 71,
+      "lines_valid": 78
     },
     "tests/unit/test_pid_monitor.c": {
-      "branch_percent": 51.87,
-      "branches_covered": 278,
-      "branches_valid": 536,
-      "line_percent": 100.0,
-      "lines_covered": 633,
-      "lines_valid": 633
+      "branch_percent": 51.77,
+      "branches_covered": 205,
+      "branches_valid": 396,
+      "line_percent": 98.33,
+      "lines_covered": 354,
+      "lines_valid": 360
     },
     "tests/unit/test_session.c": {
       "branch_percent": 50.58,
-      "branches_covered": 348,
-      "branches_valid": 688,
+      "branches_covered": 174,
+      "branches_valid": 344,
       "line_percent": 100.0,
-      "lines_covered": 627,
-      "lines_valid": 627
+      "lines_covered": 319,
+      "lines_valid": 319
     },
     "tests/unit/test_session_sm.c": {
       "branch_percent": 62.32,
-      "branches_covered": 344,
-      "branches_valid": 552,
-      "line_percent": 99.29,
-      "lines_covered": 558,
-      "lines_valid": 562
+      "branches_covered": 172,
+      "branches_valid": 276,
+      "line_percent": 98.97,
+      "lines_covered": 287,
+      "lines_valid": 290
     },
     "tests/unit/test_signal_races.c": {
-      "branch_percent": 41.3,
-      "branches_covered": 266,
-      "branches_valid": 644,
-      "line_percent": 63.2,
-      "lines_covered": 651,
-      "lines_valid": 1030
+      "branch_percent": 41.45,
+      "branches_covered": 97,
+      "branches_valid": 234,
+      "line_percent": 62.21,
+      "lines_covered": 214,
+      "lines_valid": 344
     },
     "tests/unit/test_spool_replay.c": {
-      "branch_percent": 53.82,
-      "branches_covered": 620,
-      "branches_valid": 1152,
-      "line_percent": 96.49,
-      "lines_covered": 1210,
-      "lines_valid": 1254
+      "branch_percent": 52.55,
+      "branches_covered": 309,
+      "branches_valid": 588,
+      "line_percent": 95.96,
+      "lines_covered": 618,
+      "lines_valid": 644
     },
     "tests/unit/test_time_skew.c": {
-      "branch_percent": 51.97,
-      "branches_covered": 211,
-      "branches_valid": 406,
-      "line_percent": 92.49,
-      "lines_covered": 591,
-      "lines_valid": 639
+      "branch_percent": 51.98,
+      "branches_covered": 105,
+      "branches_valid": 202,
+      "line_percent": 97.37,
+      "lines_covered": 296,
+      "lines_valid": 304
     },
     "tests/unit/test_toctou_paths.c": {
-      "branch_percent": 49.6,
-      "branches_covered": 374,
-      "branches_valid": 754,
-      "line_percent": 78.28,
-      "lines_covered": 710,
-      "lines_valid": 907
+      "branch_percent": 53.63,
+      "branches_covered": 155,
+      "branches_valid": 289,
+      "line_percent": 77.84,
+      "lines_covered": 302,
+      "lines_valid": 388
     },
     "tests/unit/test_util.c": {
-      "branch_percent": 56.17,
-      "branches_covered": 182,
-      "branches_valid": 324,
+      "branch_percent": 54.94,
+      "branches_covered": 89,
+      "branches_valid": 162,
       "line_percent": 98.64,
-      "lines_covered": 290,
-      "lines_valid": 294
+      "lines_covered": 145,
+      "lines_valid": 147
     },
     "tests/unit/test_util_wtmp.c": {
-      "branch_percent": 52.0,
-      "branches_covered": 546,
-      "branches_valid": 1050,
-      "line_percent": 97.87,
-      "lines_covered": 1284,
-      "lines_valid": 1312
+      "branch_percent": 51.91,
+      "branches_covered": 299,
+      "branches_valid": 576,
+      "line_percent": 98.04,
+      "lines_covered": 701,
+      "lines_valid": 715
     },
     "tests/unit/test_varlink.c": {
-      "branch_percent": 44.32,
-      "branches_covered": 734,
-      "branches_valid": 1656,
-      "line_percent": 79.71,
-      "lines_covered": 1846,
-      "lines_valid": 2316
+      "branch_percent": 42.91,
+      "branches_covered": 369,
+      "branches_valid": 860,
+      "line_percent": 79.03,
+      "lines_covered": 927,
+      "lines_valid": 1173
     },
     "tests/unit/test_varlink_frame_sm.c": {
-      "branch_percent": 60.19,
-      "branches_covered": 390,
-      "branches_valid": 648,
-      "line_percent": 92.17,
-      "lines_covered": 824,
-      "lines_valid": 894
+      "branch_percent": 60.43,
+      "branches_covered": 197,
+      "branches_valid": 326,
+      "line_percent": 92.34,
+      "lines_covered": 422,
+      "lines_valid": 457
     },
     "tests/unit/test_wtmp_property.c": {
-      "branch_percent": 60.29,
-      "branches_covered": 246,
-      "branches_valid": 408,
-      "line_percent": 98.02,
-      "lines_covered": 692,
-      "lines_valid": 706
+      "branch_percent": 61.71,
+      "branches_covered": 137,
+      "branches_valid": 222,
+      "line_percent": 98.14,
+      "lines_covered": 369,
+      "lines_valid": 376
     },
     "tools/sessd-inspect.c": {
-      "branch_percent": 73.53,
-      "branches_covered": 150,
-      "branches_valid": 204,
-      "line_percent": 90.95,
-      "lines_covered": 442,
-      "lines_valid": 486
+      "branch_percent": 73.08,
+      "branches_covered": 95,
+      "branches_valid": 130,
+      "line_percent": 90.67,
+      "lines_covered": 243,
+      "lines_valid": 268
     },
     "tools/sessd-migrate.c": {
-      "branch_percent": 75.47,
-      "branches_covered": 566,
-      "branches_valid": 750,
-      "line_percent": 89.02,
-      "lines_covered": 1200,
-      "lines_valid": 1348
+      "branch_percent": 76.49,
+      "branches_covered": 309,
+      "branches_valid": 404,
+      "line_percent": 91.5,
+      "lines_covered": 624,
+      "lines_valid": 682
     },
     "tools/tool_common.c": {
       "branch_percent": 0.0,
       "branches_covered": 0,
       "branches_valid": 0,
       "line_percent": 100.0,
-      "lines_covered": 42,
-      "lines_valid": 42
+      "lines_covered": 21,
+      "lines_valid": 21
     }
   },
   "generator": "check_coverage_ratchet.py",
