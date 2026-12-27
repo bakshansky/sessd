@@ -10,8 +10,8 @@
 # it here (the caller is already root; never invoke sudo from this helper).
 if [ "$(id -u)" -eq 0 ]; then
 	if ! id sessd >/dev/null 2>&1; then
-		if ! command -v useradd >/dev/null 2>&1; then
-			echo "daemon_launcher: useradd is required when running as root" >&2
+		if ! command -v useradd >/dev/null 2>&1 && ! command -v adduser >/dev/null 2>&1; then
+			echo "daemon_launcher: useradd or adduser is required when running as root" >&2
 			exit 1
 		fi
 		# Multiple integration tests may race to create the account; retry
@@ -19,8 +19,13 @@ if [ "$(id -u)" -eq 0 ]; then
 		# attempt so a concurrent winner is not treated as an error.
 		i=0
 		while [ "$i" -lt 20 ]; do
-			if useradd --system --no-create-home --shell /usr/sbin/nologin sessd 2>/dev/null ||
-				id sessd >/dev/null 2>&1; then
+			if command -v useradd >/dev/null 2>&1; then
+				useradd --system --no-create-home --shell /usr/sbin/nologin sessd 2>/dev/null || true
+			else
+				adduser -S -D -H -G sessd sessd 2>/dev/null ||
+					(addgroup -S sessd 2>/dev/null || true; adduser -S -D -H sessd 2>/dev/null || true)
+			fi
+			if id sessd >/dev/null 2>&1; then
 				break
 			fi
 			i=$((i + 1))
@@ -52,25 +57,28 @@ if [ "$(id -u)" -eq 0 ]; then
 		fi
 		prev=$arg
 	done
-	if [ -n "$config_dir" ] && [ -d "$config_dir" ]; then
-		chown -R sessd:sessd "$config_dir" || {
-			echo "daemon_launcher: cannot chown $config_dir to sessd" >&2
-			exit 1
-		}
+	if [ -n "$config_dir" ] && [ -d "$config_dir" ] &&
+		[ "$(stat -c '%U' "$config_dir")" != "sessd" ]; then
+		# chmod before chown: restricted root (without CAP_DAC_OVERRIDE)
+		# cannot chmod a directory after handing ownership to sessd.
 		chmod -R u+rwX "$config_dir" || {
 			echo "daemon_launcher: cannot chmod $config_dir for sessd" >&2
+			exit 1
+		}
+		chown -R sessd:sessd "$config_dir" || {
+			echo "daemon_launcher: cannot chown $config_dir to sessd" >&2
 			exit 1
 		}
 	fi
 	# Fixed daemon spool dir is root:root 0700 in rootful CI; hand it to
 	# sessd so PAM spool replay can read it (zero-cap daemon, no root).
 	if [ -d /var/lib/sessd/spool ]; then
-		chown sessd:sessd /var/lib/sessd/spool || {
-			echo "daemon_launcher: cannot chown /var/lib/sessd/spool to sessd" >&2
-			exit 1
-		}
 		chmod u+rwx /var/lib/sessd/spool || {
 			echo "daemon_launcher: cannot chmod /var/lib/sessd/spool for sessd" >&2
+			exit 1
+		}
+		chown sessd:sessd /var/lib/sessd/spool || {
+			echo "daemon_launcher: cannot chown /var/lib/sessd/spool to sessd" >&2
 			exit 1
 		}
 	fi

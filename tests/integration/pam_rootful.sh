@@ -33,7 +33,6 @@ fail() {
 	done
 	exit 1
 }
-trap 'rc=$?; set +e; fail "uncaught error at line $LINENO (rc=$rc): $BASH_COMMAND"' ERR
 
 cleanup() {
 	[ -n "$SSH_PIDS" ] && kill $SSH_PIDS 2>/dev/null || true
@@ -54,6 +53,9 @@ trap cleanup 0 1 2 15
 [ -x "$HARNESS" ] || fail "PAM harness not found: $HARNESS"
 [ -x "$LASTB2" ] || fail "lastb2 not found: $LASTB2"
 [ -f "$PAM_MODULE" ] || fail "PAM module not found: $PAM_MODULE"
+if ! getent group sessd >/dev/null 2>&1; then
+	groupadd --system sessd 2>/dev/null || true
+fi
 install -d -m 2770 -o root -g sessd "$SPOOL"
 rm -f "$SPOOL"/*.json "$SPOOL"/*.state
 

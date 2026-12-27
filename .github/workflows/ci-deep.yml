@@ -1630,7 +1630,7 @@ jobs:
           mkdir -p musl-out
           sudo -n podman run --rm \
             --cap-drop=ALL \
-            --cap-add=CHOWN,SETUID,SETGID \
+            --cap-add=CHOWN,SETUID,SETGID,KILL,DAC_READ_SEARCH,DAC_OVERRIDE \
             --security-opt=no-new-privileges \
             --tmpfs /tmp:rw,size=2g \
             -v "$PWD:/src:ro" \
@@ -1639,7 +1639,7 @@ jobs:
             alpine:3.22 -c '
               set -e
               apk add --no-cache --no-chown meson ninja gcc musl-dev linux-headers \
-                sqlite-dev jansson-dev audit-dev linux-pam-dev libcap bash
+                sqlite-dev jansson-dev audit-dev linux-pam-dev libcap util-linux bash
               # /tmp is a tmpfs without CAP_FOWNER: cp -a cannot preserve
               # ownership or mode, so copy the contents and make them writable.
               mkdir -p /tmp/sessd-src

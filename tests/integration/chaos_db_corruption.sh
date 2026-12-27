@@ -25,7 +25,6 @@ fail() {
 	[ -f "$TMP/daemon.err" ] && tail -40 "$TMP/daemon.err" >&2
 	exit 1
 }
-trap 'rc=$?; set +e; fail "uncaught error at line $LINENO (rc=$rc): $BASH_COMMAND"' ERR
 
 cleanup() {
 	[ -n "$DAEMON_PID" ] && kill -TERM "$DAEMON_PID" 2>/dev/null || true
@@ -36,7 +35,15 @@ cleanup() {
 	fi
 	rm -rf "$TMP" 2>/dev/null || true
 }
-trap cleanup 0 1 2 15
+on_exit() {
+	rc=$?
+	if [ "$rc" -ne 0 ] && [ -f "$TMP/daemon.err" ]; then
+		echo "chaos-db-corruption: daemon.err tail:" >&2
+		tail -40 "$TMP/daemon.err" >&2
+	fi
+	cleanup
+}
+trap on_exit 0 1 2 15
 
 [ "$(id -u)" -eq 0 ] || {
 	echo "chaos-db-corruption: SKIP requires root"
@@ -156,6 +163,9 @@ assert json.load(sys.stdin).get("error") == "io.sessd.Error.DatabaseUnavailable"
 # the WAL record for replay. Verify that no replayable leftover remains in the
 # shared daemon spool after the degraded window.
 PAM_SPOOL="$TMP/pam-spool"
+if ! getent group sessd >/dev/null 2>&1; then
+	groupadd --system sessd 2>/dev/null || true
+fi
 install -d -m 2770 -o root -g sessd "$PAM_SPOOL"
 install -d -m 755 /etc/pam.d
 if [ -f "$PAM_SERVICE" ]; then
@@ -177,7 +187,6 @@ done
 [ -z "$(ls -A "$SPOOL"/ 2>/dev/null)" ] || fail "PAM spooled an API-level DB error into the shared replay spool"
 
 set +e
-trap - ERR
 "$INSPECT" --db "$TMP/history.db" >"$TMP/inspect.out" 2>"$TMP/inspect.err"
 inspect_rc=$?
 set -e

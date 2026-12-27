@@ -239,6 +239,18 @@ def daemon_probe_wrapper():
     setpriv = shutil.which("setpriv")
     if setpriv is None:
         return None
+    # BusyBox provides a setpriv stub without --bounding-set; only the
+    # util-linux implementation can clear the capability bounding set.
+    probe = subprocess.run(
+        [setpriv, "--bounding-set=-all", "--no-new-privs", "--", "/bin/true"],
+        capture_output=True, text=True, timeout=TIMEOUT, check=False,
+    )
+    if probe.returncode != 0 and os.geteuid() != 0:
+        # Non-root runners can still clear CapInh/NoNewPrivs with BusyBox
+        # setpriv or capsh, which is enough for require_unprivileged().
+        return [setpriv, "--inh-caps=-all", "--no-new-privs"]
+    if probe.returncode != 0:
+        return None
     if os.geteuid() == 0:
         import pwd
 
@@ -246,12 +258,25 @@ def daemon_probe_wrapper():
             account = pwd.getpwnam("sessd")
         except KeyError:
             useradd = shutil.which("useradd")
-            if useradd is None:
-                return None
-            subprocess.run(
-                [useradd, "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "sessd"],
-                capture_output=True, text=True, timeout=TIMEOUT, check=False,
-            )
+            if useradd is not None:
+                subprocess.run(
+                    [useradd, "--system", "--no-create-home", "--shell", "/usr/sbin/nologin",
+                     "sessd"],
+                    capture_output=True, text=True, timeout=TIMEOUT, check=False,
+                )
+            else:
+                adduser = shutil.which("adduser")
+                if adduser is not None:
+                    addgroup = shutil.which("addgroup")
+                    if addgroup is not None:
+                        subprocess.run(
+                            [addgroup, "-S", "sessd"],
+                            capture_output=True, text=True, timeout=TIMEOUT, check=False,
+                        )
+                    subprocess.run(
+                        [adduser, "-S", "-D", "-H", "-G", "sessd", "sessd"],
+                        capture_output=True, text=True, timeout=TIMEOUT, check=False,
+                    )
             try:
                 account = pwd.getpwnam("sessd")
             except KeyError:
@@ -286,12 +311,11 @@ def t3_exit_matrix(rep, bins, tmp):
         r = run(daemon, "--bogus")
         rep.check("T3:daemon:usage2", r.returncode == 2, r.returncode)
         wrapped = daemon_probe_wrapper()
-        if wrapped:
-            def run_wrapped(*args):
+        def run_wrapped(*args):
+            if wrapped:
                 cmd = [*wrapped, daemon, *args]
                 return subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT, check=False)
-        else:
-            run_wrapped = run
+            return run(daemon, *args)
 
         r = run_wrapped("--config", os.path.join(tmp, "no-such-config.conf"))
         rep.check("T3:daemon:config-usage2", r.returncode == 2, r.returncode)

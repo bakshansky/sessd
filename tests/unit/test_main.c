@@ -449,12 +449,19 @@ test_zero_cap_daemon_starts(void)
 	}
 	ASSERT_TRUE(strstr(err, "CAP_NET_ADMIN") == NULL);
 	ASSERT_TRUE(strstr(err, "CAP_SYS_PTRACE") == NULL);
-	ASSERT_TRUE(strstr(err, "capabilit") == NULL);
-	ASSERT_TRUE(strstr(err, "NoNewPrivs") == NULL);
 	if (WIFEXITED(status) && WEXITSTATUS(status) != 0) {
 		/* Any non-root config/DB startup failure is fine; a root refusal
-		 * must only appear when this test itself runs as root. */
+		 * must only appear when this test itself runs as root. When running
+		 * as root the wrapper cannot drop UID 0, so the daemon's root
+		 * refusal legitimately mentions capabilities and NoNewPrivs. */
 		ASSERT_TRUE(strstr(err, "must not run as root") == NULL || geteuid() == 0);
+		if (geteuid() != 0) {
+			ASSERT_TRUE(strstr(err, "capabilit") == NULL);
+			ASSERT_TRUE(strstr(err, "NoNewPrivs") == NULL);
+		}
+	} else {
+		ASSERT_TRUE(strstr(err, "capabilit") == NULL);
+		ASSERT_TRUE(strstr(err, "NoNewPrivs") == NULL);
 	}
 
 	/* A root process must still be refused. */

@@ -126,8 +126,8 @@ CONF
 # Simulate an existing database from an older install with a permissive mode;
 # upgrading must fix the mode instead of trusting how the file was created.
 : >"$TMP/foreground.db"
-chown "$SESSD_UID:$SESSD_GID" "$TMP/foreground.db"
 chmod 0644 "$TMP/foreground.db"
+chown "$SESSD_UID:$SESSD_GID" "$TMP/foreground.db"
 run_as_sessd "$SESSD" --foreground --config "$TMP/foreground.conf" >"$TMP/foreground.out" \
 	2>"$TMP/foreground.err" &
 DAEMON_PID=$!

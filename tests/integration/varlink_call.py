@@ -55,11 +55,9 @@ for attempt in range(MAX_ATTEMPTS):
     try:
         response = call(path, request)
         break
-    except OSError as exc:
-        if exc.errno not in RETRY_ERRNOS:
+    except (OSError, ConnectionError) as exc:
+        if isinstance(exc, OSError) and exc.errno not in RETRY_ERRNOS:
             raise
-        last_error = exc
-    except ConnectionError as exc:
         last_error = exc
         if attempt + 1 < MAX_ATTEMPTS:
             time.sleep(RETRY_DELAY_S)

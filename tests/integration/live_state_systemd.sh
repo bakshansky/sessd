@@ -25,7 +25,6 @@ fail() {
 	[ -f "$TMP/daemon.err" ] && tail -40 "$TMP/daemon.err" >&2
 	exit 1
 }
-trap 'rc=$?; set +e; fail "uncaught error at line $LINENO (rc=$rc): $BASH_COMMAND"' ERR
 cleanup() {
 	if [ -n "$IDLE_SESSION" ]; then
 		busctl call org.freedesktop.login1 \
@@ -58,6 +57,9 @@ case "$systemd_state" in
 esac
 [ -x "$SESSD" ] || fail "daemon not found: $SESSD"
 [ -f "$PAM_MODULE" ] || fail "PAM module not found: $PAM_MODULE"
+if ! getent group sessd >/dev/null 2>&1; then
+	groupadd --system sessd 2>/dev/null || true
+fi
 install -d -m 2770 -o root -g sessd "$SPOOL"
 rm -f "$SPOOL"/*.json "$SPOOL"/*.state
 systemctl start dbus.service

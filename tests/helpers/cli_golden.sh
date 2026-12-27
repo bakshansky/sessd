@@ -88,15 +88,9 @@ CONF
 }
 
 cli_golden_start() {
-	if [ "$(awk '/^NoNewPrivs:/{print $2}' /proc/self/status)" != "1" ] &&
-	   command -v capsh >/dev/null 2>&1; then
-		"$CLI_GOLDEN_SOURCE/tests/helpers/daemon_launcher.sh" \
-			"$CLI_GOLDEN_SESSD" --foreground --config "$CLI_GOLDEN_TMP/sessd.conf" \
-			>"$CLI_GOLDEN_TMP/daemon.out" 2>"$CLI_GOLDEN_TMP/daemon.err" &
-	else
+	"$CLI_GOLDEN_SOURCE/tests/helpers/daemon_launcher.sh" \
 		"$CLI_GOLDEN_SESSD" --foreground --config "$CLI_GOLDEN_TMP/sessd.conf" \
-			>"$CLI_GOLDEN_TMP/daemon.out" 2>"$CLI_GOLDEN_TMP/daemon.err" &
-	fi
+		>"$CLI_GOLDEN_TMP/daemon.out" 2>"$CLI_GOLDEN_TMP/daemon.err" &
 	CLI_GOLDEN_DAEMON_PID=$!
 	i=0
 	while [ "$i" -lt 100 ]; do
