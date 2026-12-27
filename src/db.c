@@ -391,6 +391,14 @@ sessd_db_raw_handle(struct sessd_db *db)
 	return db == NULL ? NULL : db->handle;
 }
 
+static int grow_array(void **array, size_t *capacity, size_t needed, size_t element_size);
+
+int
+sessd_db_grow_array_for_test(void **array, size_t *capacity, size_t needed, size_t element_size)
+{
+	return grow_array(array, capacity, needed, element_size);
+}
+
 int
 sessd_db_open(const char *path, struct sessd_db **out)
 {
@@ -1472,20 +1480,15 @@ grow_array(void **array, size_t *capacity, size_t needed, size_t element_size)
 	if (needed <= *capacity) {
 		return 0;
 	}
-	if (needed > SIZE_MAX / element_size) { /* LCOV_EXCL_LINE: impossible row count */
-		return -ENOMEM;                 /* LCOV_EXCL_LINE */
-	}
-	if (*capacity >
-	    SIZE_MAX / 2U) {    /* LCOV_EXCL_LINE: capacity is bounded by a prior allocation */
-		return -ENOMEM; /* LCOV_EXCL_LINE */
+	if (*capacity > SIZE_MAX / 2U) {
+		return -ENOMEM; /* LCOV_EXCL_LINE: capacity is bounded by a prior allocation */
 	}
 	new_capacity = *capacity == 0U ? 8U : *capacity * 2U;
 	if (new_capacity < needed) {
 		new_capacity = needed;
 	}
-	if (new_capacity > /* LCOV_EXCL_LINE: covered by the needed check above */
-	    SIZE_MAX / element_size) {
-		return -ENOMEM; /* LCOV_EXCL_LINE */
+	if (new_capacity > SIZE_MAX / element_size) {
+		return -ENOMEM;
 	}
 	grown = realloc(*array, new_capacity * element_size);
 	if (grown == NULL) {

@@ -366,6 +366,12 @@ sessd_spool_init(struct sessd_spool *spool, const char *directory)
 		 * has to be root:sessd 2770: the daemon keeps read access through the
 		 * group, and setgid makes new event files inherit that group. A
 		 * plain 0700 dir would lock the daemon out completely. */
+		if (chmod(directory, 02770) != 0) {
+			int saved_errno = errno;
+
+			(void)rmdir(directory);
+			return -saved_errno;
+		}
 		if (geteuid() == 0) {
 			struct group *group = getgrnam("sessd");
 
@@ -373,18 +379,14 @@ sessd_spool_init(struct sessd_spool *spool, const char *directory)
 				(void)rmdir(directory);
 				return -EACCES;
 			}
+			/* Change mode while root still owns the new directory: a
+			 * root process without CAP_FOWNER cannot chmod it after chown. */
 			if (chown(directory, 0, group->gr_gid) != 0) {
 				int saved_errno = errno;
 
 				(void)rmdir(directory);
 				return -saved_errno;
 			}
-		}
-		if (chmod(directory, 02770) != 0) {
-			int saved_errno = errno;
-
-			(void)rmdir(directory);
-			return -saved_errno;
 		}
 	}
 	/* Open the directory with O_NOFOLLOW and inspect it through the fd:

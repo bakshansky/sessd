@@ -1891,6 +1891,19 @@ test_injected_allocation_failures(void)
 }
 
 static int
+test_grow_array_overflow(void)
+{
+	void  *array = NULL;
+	size_t capacity = 0;
+
+	ASSERT_EQ_INT(sessd_db_grow_array_for_test(&array, &capacity, SIZE_MAX / 8U + 1U, 8U),
+	              -ENOMEM);
+	ASSERT_TRUE(array == NULL);
+	ASSERT_EQ_INT(capacity, 0U);
+	return 0;
+}
+
+static int
 test_injected_timeout_and_pragma_failures(void)
 {
 	char             path[] = "/tmp/sessd-db-timeout-XXXXXX";
@@ -3630,6 +3643,7 @@ static const struct sessd_test_case cases[] = {
 	RUN_TEST(test_not_a_database_paths),
 	RUN_TEST(test_quick_check_message_buffer),
 	RUN_TEST(test_injected_allocation_failures),
+	RUN_TEST(test_grow_array_overflow),
 	RUN_TEST(test_injected_timeout_and_pragma_failures),
 	RUN_TEST(test_injected_bind_failures),
 	RUN_TEST(test_full_disk_write_failure),

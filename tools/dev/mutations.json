@@ -47,11 +47,11 @@
       "id": "M005",
       "test": "db",
       "file": "src/db.c",
-      "find": "if (needed > SIZE_MAX / element_size) { /* LCOV_EXCL_LINE: impossible row count */",
+      "find": "if (new_capacity > SIZE_MAX / element_size) {",
       "replace": "if (0) { /* LCOV_EXCL_LINE: mutation - overflow guard removed */",
-      "expected_fail_signature": "not ok [0-9]+ - test_injected_allocation_failures",
+      "expected_fail_signature": "not ok [0-9]+ - test_grow_array_overflow",
       "p0": false,
-      "note": "Remove the overflow guard hidden behind LCOV_EXCL_LINE."
+      "note": "Remove the SIZE_MAX overflow guard in grow_array(); test_grow_array_overflow must fail with -ENOMEM."
     },
     {
       "id": "M006",

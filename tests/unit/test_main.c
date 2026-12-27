@@ -308,6 +308,9 @@ run_argv_timed(char *const argv[], char *out, size_t out_size, char *err, size_t
 				*child_exited = 1;
 			} else {
 				rc = -errno;
+				(void)fprintf(stderr,
+				              "run_argv_timed: kill(SIGKILL, %ld) failed: %s\n",
+				              (long)pid, strerror(errno));
 			}
 			break;
 		}
@@ -320,9 +323,17 @@ run_argv_timed(char *const argv[], char *out, size_t out_size, char *err, size_t
 	if (rc == 0) {
 		rc = read_all(out_pipe[0], out, out_size);
 	}
+	if (rc != 0) {
+		(void)fprintf(stderr, "run_argv_timed: read_all(stdout) failed: %s\n",
+		              strerror(-rc));
+	}
 	close_test_fd(out_pipe[0]);
 	if (rc == 0) {
 		rc = read_all(err_pipe[0], err, err_size);
+	}
+	if (rc != 0) {
+		(void)fprintf(stderr, "run_argv_timed: read_all(stderr) failed: %s\n",
+		              strerror(-rc));
 	}
 	close_test_fd(err_pipe[0]);
 	return rc;
@@ -446,6 +457,11 @@ test_zero_cap_daemon_starts(void)
 	free(resolved);
 	(void)unlink(config);
 	(void)rmdir(directory);
+	if (rc != 0) {
+		(void)fprintf(stderr,
+		              "test_zero_cap_daemon_starts: rc=%d (%s), wrapper=%s, err=%s\n", rc,
+		              strerror(-rc), arg0, err);
+	}
 	ASSERT_EQ_INT(rc, 0);
 	ASSERT_TRUE(reaped == 1);
 	ASSERT_TRUE(WIFEXITED(status) || WIFSIGNALED(status));
