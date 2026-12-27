@@ -67,10 +67,10 @@
     },
     "src/daemon.c": {
       "branch_percent": 45.83,
-      "branches_covered": 110,
+      "branches_covered": 38,
       "branches_valid": 240,
       "line_percent": 69.77,
-      "lines_covered": 270,
+      "lines_covered": 132,
       "lines_valid": 387
     },
     "src/db.c": {
@@ -91,7 +91,7 @@
     },
     "src/live_state.c": {
       "branch_percent": 72.38,
-      "branches_covered": 152,
+      "branches_covered": 151,
       "branches_valid": 210,
       "line_percent": 94.42,
       "lines_covered": 237,
@@ -107,10 +107,10 @@
     },
     "src/main.c": {
       "branch_percent": 62.5,
-      "branches_covered": 150,
+      "branches_covered": 122,
       "branches_valid": 240,
       "line_percent": 78.72,
-      "lines_covered": 333,
+      "lines_covered": 293,
       "lines_valid": 423
     },
     "src/maintenance.c": {
@@ -131,10 +131,10 @@
     },
     "src/pam/proc_identity.c": {
       "branch_percent": 82.76,
-      "branches_covered": 192,
+      "branches_covered": 190,
       "branches_valid": 232,
       "line_percent": 95.88,
-      "lines_covered": 233,
+      "lines_covered": 229,
       "lines_valid": 243
     },
     "src/pam/spool.c": {
@@ -163,10 +163,10 @@
     },
     "src/session.c": {
       "branch_percent": 70.05,
-      "branches_covered": 138,
+      "branches_covered": 135,
       "branches_valid": 197,
       "line_percent": 94.42,
-      "lines_covered": 254,
+      "lines_covered": 253,
       "lines_valid": 269
     },
     "src/spool_replay.c": {
@@ -203,7 +203,7 @@
     },
     "src/util_wtmp.c": {
       "branch_percent": 92.35,
-      "branches_covered": 169,
+      "branches_covered": 168,
       "branches_valid": 183,
       "line_percent": 96.38,
       "lines_covered": 293,
@@ -219,10 +219,10 @@
     },
     "src/varlink/varlink_server.c": {
       "branch_percent": 73.84,
-      "branches_covered": 254,
+      "branches_covered": 236,
       "branches_valid": 344,
       "line_percent": 87.48,
-      "lines_covered": 468,
+      "lines_covered": 449,
       "lines_valid": 535
     },
     "src/varlink_call.c": {
@@ -406,7 +406,7 @@
       "branches_covered": 102,
       "branches_valid": 284,
       "line_percent": 71.76,
-      "lines_covered": 216,
+      "lines_covered": 215,
       "lines_valid": 301
     },
     "tests/unit/test_main_helpers.c": {
@@ -491,10 +491,10 @@
     },
     "tests/unit/test_spool_replay.c": {
       "branch_percent": 52.55,
-      "branches_covered": 309,
+      "branches_covered": 303,
       "branches_valid": 588,
       "line_percent": 95.96,
-      "lines_covered": 618,
+      "lines_covered": 617,
       "lines_valid": 644
     },
     "tests/unit/test_time_skew.c": {

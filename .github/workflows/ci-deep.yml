@@ -1639,7 +1639,7 @@ jobs:
             alpine:3.22 -c '
               set -e
               apk add --no-cache --no-chown meson ninja gcc musl-dev linux-headers \
-                sqlite-dev jansson-dev audit-dev linux-pam-dev libcap util-linux bash
+                sqlite-dev jansson-dev audit-dev linux-pam-dev libcap util-linux bash shadow
               # /tmp is a tmpfs without CAP_FOWNER: cp -a cannot preserve
               # ownership or mode, so copy the contents and make them writable.
               mkdir -p /tmp/sessd-src
@@ -1649,7 +1649,9 @@ jobs:
               rm -rf build build-verify build-fuzz build-cov
               meson setup build -Dtests=true
               ninja -C build
-              meson test -C build --no-rebuild --print-errorlogs --num-processes 1
+              adduser -D -H runner
+              chown -R runner:runner /tmp/sessd-src
+              su -s /bin/sh runner -c "meson test -C build --no-rebuild --print-errorlogs --num-processes 1"
               cp -f build/meson-logs/testlog.json /out/testlog.json
               cp -f build/meson-logs/testlog.txt /out/testlog.txt
             '

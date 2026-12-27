@@ -40,8 +40,18 @@ case "$pid" in
 	fail "MainPID is empty"
 	;;
 esac
-uid=$(awk '/^Uid:/{print $2}' "/proc/$pid/status")
 expected_uid=$(id -u sessd)
+# systemd may briefly expose the forked child with UID 0 before it applies
+# User=sessd; poll for a short bounded window so the check observes the
+# running daemon rather than the transient fork.
+uid=""
+i=0
+while [ "$i" -lt 50 ]; do
+	uid=$(awk '/^Uid:/{print $2}' "/proc/$pid/status" 2>/dev/null || true)
+	[ "$uid" = "$expected_uid" ] && break
+	sleep 0.1
+	i=$((i + 1))
+done
 [ "$uid" = "$expected_uid" ] || fail "daemon uid $uid is not sessd ($expected_uid)"
 
 unit=$(systemctl show sessd.service) || fail "cannot inspect unit"
