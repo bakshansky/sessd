@@ -1424,4 +1424,92 @@ static const struct sessd_test_case cases[] = {
 	RUN_TEST(test_pidfd_exit_closes_session_before_socket_hangup),
 };
 
-TEST_MAIN(cases)
+/* Emit each TAP line immediately so a hung case leaves the exact failing
+ * case name in the runner log instead of being lost in stdio buffers. */
+static volatile sig_atomic_t g_case_timed_out;
+static volatile sig_atomic_t g_current_case_index;
+
+/* Async-signal-safe decimal formatter for the watchdog marker. */
+static size_t
+watchdog_decimal(size_t value, char *out, size_t size)
+{
+	char   digits[32];
+	size_t count = 0;
+	size_t index;
+
+	do {
+		digits[count++] = (char)('0' + (value % 10U));
+		value /= 10U;
+	} while (value != 0U && count < sizeof(digits));
+	if (size <= count + 1U) {
+		return 0;
+	}
+	for (index = 0; index < count; ++index) {
+		out[index] = digits[count - 1U - index];
+	}
+	return count;
+}
+
+static void
+case_watchdog(int signo)
+{
+	char    prefix[] = "daemon-run: watchdog timeout in case ";
+	char    marker[128];
+	size_t  length = 0;
+	size_t  digits;
+	ssize_t ignored;
+
+	(void)signo;
+	for (size_t index = 0; index < sizeof(prefix) - 1U && length < sizeof(marker); ++index) {
+		marker[length++] = prefix[index];
+	}
+	digits = watchdog_decimal((size_t)g_current_case_index, marker + length,
+	                          sizeof(marker) - length);
+	if (digits == 0U) {
+		_exit(99);
+	}
+	length += digits;
+	marker[length++] = '\n';
+	ignored = write(STDERR_FILENO, marker, length);
+	(void)ignored;
+	g_case_timed_out = 1;
+	_exit(99);
+}
+
+int
+main(void)
+{
+	struct sigaction action = { 0 };
+	size_t           index;
+
+	action.sa_handler = case_watchdog;
+	sigemptyset(&action.sa_mask);
+	if (sigaction(SIGALRM, &action, NULL) != 0) {
+		return 1;
+	}
+	(void)setvbuf(stdout, NULL, _IONBF, 0);
+	printf("1..%zu\n", SESSD_ARRAY_SIZE(cases));
+	for (index = 0; index < SESSD_ARRAY_SIZE(cases); ++index) {
+		int rc;
+
+		(void)alarm(0);
+		atomic_store(&harness_assert_count, 0U);
+		g_current_case_index = (int)index + 1;
+		(void)alarm(20);
+		rc = cases[index].function();
+		(void)alarm(0);
+		if (g_case_timed_out) {
+			printf("not ok %zu - %s (watchdog timeout)\n", index + 1U,
+			       cases[index].name);
+			return 99;
+		}
+		if (rc != 0) {
+			printf("not ok %zu - %s\n", index + 1U, cases[index].name);
+		} else if (atomic_load(&harness_assert_count) == 0U) {
+			printf("not ok %zu - %s (no assertions)\n", index + 1U, cases[index].name);
+		} else {
+			printf("ok %zu - %s\n", index + 1U, cases[index].name);
+		}
+	}
+	return 0;
+}
