@@ -402,12 +402,12 @@
       "lines_valid": 154
     },
     "tests/unit/test_main.c": {
-      "branch_percent": 35.92,
-      "branches_covered": 102,
+      "branch_percent": 36.27,
+      "branches_covered": 103,
       "branches_valid": 284,
-      "line_percent": 71.76,
+      "line_percent": 71.19,
       "lines_covered": 215,
-      "lines_valid": 301
+      "lines_valid": 302
     },
     "tests/unit/test_main_helpers.c": {
       "branch_percent": 46.3,

@@ -53,12 +53,17 @@ REGISTRY_NAME = "mutations.json"
 DEFAULT_SANDBOX_ROOT = "/tmp/sessd-scratch"
 IGNORE_NAMES = {
     ".git",
+    "ai",
     "build",
     "__pycache__",
     ".pytest_cache",
     ".mypy_cache",
 }
-IGNORE_SUFFIXES = (".pyc", ".pyo")
+# Builds created by earlier CI steps (e.g. build-cov under sudo) can contain
+# root-only .gcda files. They are never part of a fresh sandbox build, so skip
+# them instead of failing the copy on a permission error.
+BUILD_DIR_PREFIXES = ("build", "musl-out")
+IGNORE_SUFFIXES = (".pyc", ".pyo", ".gcda", ".gcno")
 
 
 class GateError(Exception):
@@ -154,7 +159,7 @@ def make_sandbox(root: Path, sandbox_parent: Path, mutation: Mutation) -> Path:
     for item in root.iterdir():
         if item.name in IGNORE_NAMES:
             continue
-        if item.name.endswith(IGNORE_SUFFIXES):
+        if item.name.endswith(IGNORE_SUFFIXES) or item.name.startswith(BUILD_DIR_PREFIXES):
             continue
         dest = sandbox / item.name
         if item.is_symlink():

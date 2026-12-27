@@ -18,7 +18,9 @@
 #include "sessd/cli.h"
 
 /* Deadline for the foreground zero-capability daemon startup probe. */
-#define TEST_ZERO_CAP_TIMEOUT_SEC 2
+/* 10 s gives loaded musl runners room for capsh plus daemon startup while
+ * keeping the probe bounded well below the meson test timeout. */
+#define TEST_ZERO_CAP_TIMEOUT_SEC 10
 
 static const char *g_sessd_path = NULL;
 
@@ -375,14 +377,13 @@ test_zero_cap_daemon_starts(void)
 	char            err[2048];
 	char            out[256];
 	struct timespec deadline;
-	char            arg0[] = "capsh";
+	char            arg0[SESSD_MAX_PATH_LEN];
 	char            arg1[] = "--caps=";
 	char            arg2[] = "--no-new-privs";
 	char            arg3[] = "--";
 	char            arg4[] = "-c";
 	char            fg[] = "--foreground";
 	char            cfg_flag[] = "--config";
-	char            sp[] = "setpriv";
 	char            nnp[] = "--no-new-privs";
 	char           *resolved;
 	int             written;
@@ -404,6 +405,15 @@ test_zero_cap_daemon_starts(void)
 		return -errno;
 	}
 	deadline.tv_sec += TEST_ZERO_CAP_TIMEOUT_SEC;
+	/* capsh lives in /usr/sbin on Alpine, which is not always in PATH for
+	 * an unprivileged runner; use the absolute path we probed. */
+	if (access("/usr/sbin/capsh", X_OK) == 0) {
+		(void)snprintf(arg0, sizeof(arg0), "%s", "/usr/sbin/capsh");
+	} else if (access("/usr/bin/capsh", X_OK) == 0) {
+		(void)snprintf(arg0, sizeof(arg0), "%s", "/usr/bin/capsh");
+	} else {
+		(void)snprintf(arg0, sizeof(arg0), "%s", "setpriv");
+	}
 	if (access("/usr/sbin/capsh", X_OK) == 0 || access("/usr/bin/capsh", X_OK) == 0) {
 		char  wrapper[SESSD_MAX_PATH_LEN * 3U];
 		char *wargv[7];
@@ -423,7 +433,7 @@ test_zero_cap_daemon_starts(void)
 	} else {
 		char *argv[8];
 
-		argv[0] = sp;
+		argv[0] = arg0;
 		argv[1] = nnp;
 		argv[2] = resolved;
 		argv[3] = fg;
